@@ -1,0 +1,82 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: rbm
+          POSTGRES_PASSWORD: rbm
+          POSTGRES_DB: rbm_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U rbm -d rbm_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      DATABASE_URL: postgresql://rbm:rbm@localhost:5432/rbm_test?schema=public
+      TEST_DATABASE_URL: postgresql://rbm:rbm@localhost:5432/rbm_test?schema=public
+      API_ORIGIN: http://localhost:3000
+      AUTH_JWT_SECRET: ci-only-secret-at-least-32-characters
+      INTERNAL_JOB_TOKEN: ci-only-internal-job-token
+      S3_REGION: us-east-1
+      S3_BUCKET: rbm-ci-private
+      S3_ACCESS_KEY_ID: rbm-ci
+      S3_SECRET_ACCESS_KEY: rbm-ci-secret
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Generate Prisma client
+        run: pnpm --filter @rbm/api db:generate
+
+      - name: Apply database migrations
+        run: pnpm --filter @rbm/api db:deploy
+
+      - name: Seed reference data
+        run: pnpm --filter @rbm/api db:seed
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Test
+        run: pnpm test
+
+      - name: Build
+        run: pnpm build

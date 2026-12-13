@@ -1,0 +1,725 @@
+# API ERROR & RESPONSE SPECIFICATION
+
+Teacher-School Hiring Platform | RBMTutorHire
+
+Version 2.7 | Status: ERROR CONTRACT CLOSED; CUSTOM AUTH ALIGNED 2026-11-30; SIGNUP/LEGAL ALIGNED 2026-12-01; ONBOARDING ALIGNED 2026-12-05; SCHOOL VERIFICATION ALIGNED 2026-12-06; ADMIN MASTER DATA ALIGNED 2026-12-06; ADMIN MASTER FILTERS ALIGNED 2026-12-06. Routes and codes derive from `docs/API.md` v1.5, the sole API contract; `API_SPECIFICATION.txt` v2.9 was reconciled and retired on 2026-11-30. `apps/api/prisma/migrations/0001_baseline/migration.sql` v9 is the baseline, `docs/TECHNOLOGY.md` v1.0 is the approved blueprint, and `SYSTEM_ARCHITECTURE.md` v1.1 is superseded. Registry: 47 codes (43 active, 3 retired, 1 removed); school verification introduces no new error code.
+
+---
+
+## 0. WHAT THIS DOCUMENT IS, AND WHAT IT IS NOT
+
+This is a **machine-readable restatement of the error contract** owned by `docs/API.md` v1.5
+§2.2 (envelope), §2.3 (statuses), §2.3a (request correlation), §3.11 (provider mapping),
+§11 (code registry) and §11a (guard order).
+
+At v1.0 this document had five gaps of its own — shapes the canonical spec never defined — all
+marked `PROPOSED`. **They are now decided and merged into the retired API source at v2.8 and carried by `docs/API.md` v1.5.** This file
+has no open items except one it is not permitted to close.
+
+**It is the machine-readable restatement.** Where it and `docs/API.md` differ, `docs/API.md` wins.
+
+### 0.1 Document set
+
+| Document | Version | Status |
+|---|---|---|
+| `docs/API.md` | v1.5 | **AUTHORITATIVE for routes, guards, auth and codes.** Supersedes the retired API v2.9 source. |
+| `docs/BUSINESS_RULES.md` | v1.2 | AUTHORITATIVE for *which* errors a rule raises. |
+| `docs/PERMISSIONS.md` | v1.7 | AUTHORITATIVE for who may trigger 403. |
+| `docs/ADMIN_SOP.md` | v1.2 | AUTHORITATIVE for admin remedies. |
+| `docs/PRD.md` | v1.5 | AUTHORITATIVE for the requirement a rule serves. |
+| `apps/api/prisma/migrations/0001_baseline/migration.sql` | v9 | BASELINE where a CHECK is the enforcement point; Prisma Migrate owns go-forward schema. |
+| `docs/TECHNOLOGY.md` | v1.0 | APPROVED build blueprint and schema authority. |
+| `SYSTEM_ARCHITECTURE.md` | v1.1 | SUPERSEDED 2026-11-24; historical only. |
+| `apps/api/prisma/seed.sql` | v8 | Template keys and seeded master data. |
+
+### 0.2 The five gaps, and where each now lives
+
+| # | Gap at v1.0 | Resolution | Now specified in |
+|---|---|---|---|
+| 1 | `"fields": []` with no element shape | **DECIDED** — `{ field, issue }`, all failing fields in one 400 | API §2.2 |
+| 2 | No list/pagination response shape | **DECIDED** — `data = { items, pagination }` | API §2.2 |
+| 3 | No 5xx codes registered at all | **DECIDED** — `INTERNAL_ERROR` (500) added; `UPSTREAM_UNAVAILABLE` **deliberately not added** | API §11 |
+| 4 | `SCHOOL_BLOCKED` and `NOT_VERIFIED` had no raising endpoint | **DECIDED** — `SCHOOL_BLOCKED` assigned to the school writes; `NOT_VERIFIED` **retired** | API §8.0(c), §11 |
+| 5 | No `request_id` anywhere | **DECIDED** — `X-Request-Id` on every response, plus in the error body on 500 | API §2.3a |
+
+### 0.3 What was deliberately NOT changed
+
+- **No `422`.** §2.3 does not list it and no code sits at 422. Business-rule violations are
+  **409** (`INVALID_STAGE_TRANSITION`, `AGREEMENT_REQUIRED`, `SCHOOL_NOT_VERIFIED`,
+  `COMMISSION_NOT_ELIGIBLE`). Do not "improve" a 409 into a 422.
+- **`COMMISSION_RANGE` stays 400**, not 409. §11 and §9.0 both said 400; v2.3 corrected it.
+- **`DUPLICATE_INVOICE_NUMBER` stays RETIRED**, not deleted, so a v2.7 client still recognises it.
+- **`PAYOUT_GUARD_BLOCKED` stays REMOVED.** No school receivable exists to guard.
+- **`NOT_VERIFIED` is RETIRED, not deleted**, for the same compatibility reason.
+- **Legacy business routes were not renumbered.** The custom-auth change adds 9 auth operations and changes endpoint 1 to `POST /v1/auth/register`; all other endpoint numbers are preserved. No business permission changed and no surviving code was renamed.
+
+### 0.4 CHANGELOG
+
+**v2.7 - admin master filters aligned 2026-12-06.** Re-pinned to API v1.5 (125 endpoint ids; 124 live), SCHEMA v1.6 (38 tables) and PERMISSIONS v1.7. Invalid filters return 400 `VALIDATION_ERROR` with field issues; empty and beyond-last pages return 200. No new error code. Registry unchanged: 47 codes (43 active, 3 retired, 1 removed).
+
+**v2.6 - admin master data aligned 2026-12-06.** Re-pinned to API v1.4 (123 endpoint ids; 122 live) and SCHEMA v1.6 (38 tables). Admin master reads/writes reuse the existing 409 `ALREADY_EXISTS` and 404 codes; no new error code. Registry unchanged: 47 codes (43 active, 3 retired, 1 removed).
+
+**v2.5 - school verification aligned 2026-12-06.** Re-pinned to API v1.3 (120 operations), SCHEMA v1.5 (35 tables), PERMISSIONS v1.5 and MESSAGES v1.4. `SCHOOL_NOT_VERIFIED` now covers 6.1/6.4/6.5 and 8.1/8.12 as well as the existing send gates; `INVALID_STAGE_TRANSITION` covers 7.9 when the school is not pending with a submission. No new error code. Registry unchanged: 47 codes (43 active, 3 retired, 1 removed).
+
+**v2.4 - onboarding aligned 2026-12-05.** Re-pinned to API v1.1 (110 operations), SCHEMA v1.3 (32 tables) and PERMISSIONS v1.3. The onboarding additions reuse existing codes and introduce no new error code. Registry unchanged: 47 codes (43 active, 3 retired, 1 removed).
+
+**v2.3 — signup/legal aligned 2026-12-01.** Added `LEGAL_VERSION_OUTDATED` (409) for 4.1
+registration when a consent version is missing, unknown or stale; the client refetches 5.24 and
+resubmits. Registry: 47 codes (43 active, 3 retired, 1 removed).
+
+**v2.2 — custom auth aligned 2026-11-30.** Supabase is removed. Added `EMAIL_NOT_VERIFIED`,
+`ACCOUNT_SUSPENDED`, `ACCOUNT_LOCKED`, `AUTH_TOKEN_INVALID` and `AUTH_TOKEN_EXPIRED`; retired
+`AUTH_PROVIDER_ERROR`; moved `ALREADY_EXISTS` to the auth section; updated request correlation to
+500 only; replaced the Supabase provider mapping with local-auth conditions; removed `AUTH_EXPIRED`'s
+Supabase refresh wording; updated the Express 5 implementation sketch, guard order, constraints and
+references. Registry: 46 codes (42 active, 3 retired, 1 removed).
+
+**v2.1 — two defects in this file repaired, and one upstream change absorbed.** No code, status,
+field shape or raiser changed except the single enumeration below. This file now restates
+the retired API v2.9 source.
+- **§5 `SCHOOL_BLOCKED` table: the read column named two writes** — "7.8 read a thread" and "8.7
+  read stage history", both of which are `POST` routes already listed as writes in the same table.
+  Corrected, with the reason written out so nobody re-derives it wrongly. No caller's behaviour
+  changes: this was a self-contradicting description, not a guard.
+- **§9 sample emitted `requestId`; the contract is `request_id`.** A service copied from the sample
+  would have returned a body the contract does not describe. Fixed, and the log key aligned to
+  `request_id` so one token correlates header, body and log line.
+- **§9 also stated the header on the error path only.** API 2.3a requires `X-Request-Id` on *every*
+  response, so the sample is now accompanied by the note that it belongs in middleware or an
+  interceptor, generated once and reused. This is the defect most likely to have shipped silently,
+  because a missing header on a 200 breaks no test that only asserts failures.
+- **Absorbed from v2.9:** `PATCH /v1/messages/{id}/seen` is enumerated under `SCHOOL_BLOCKED` for a
+  school caller. That is the only behaviour change in this version, and it closes a hole in the
+  "every school write is refused" rule rather than moving a guard.
+
+**v2.0 — first issue.** Five interface gaps of its own closed and merged into
+the retired API source at v2.8: `fields[]` element shape, the list envelope, a registered 5xx,
+`SCHOOL_BLOCKED` assignment, and `request_id`.
+
+---
+
+## 1. RESPONSE ENVELOPE
+
+### 1.1 Success
+
+```json
+{ "success": true, "data": { } }
+```
+
+| Rule | Detail |
+|---|---|
+| `success` | Always `true`. Never omitted. |
+| `data` | Always present. An empty collection is `[]`, never `null`. |
+| `data: null` | Only for 204 No Content, which sends no body. |
+
+### 1.2 Error
+
+```json
+{
+  "success": false,
+  "error": {
+    "code": "COMMISSION_NOT_ELIGIBLE",
+    "message": "Commission 9f2c… is not eligible yet: first salary not recorded, 30-day retention incomplete.",
+    "fields": [
+      { "field": "first_salary_received", "issue": "false" },
+      { "field": "retention_period_completed", "issue": "false" }
+    ]
+  }
+}
+```
+
+### 1.3 List endpoints — DECIDED at v2.8
+
+```json
+{
+  "success": true,
+  "data": {
+    "items": [ ],
+    "pagination": { "page": 1, "limit": 50, "total": 137, "total_pages": 3 }
+  }
+}
+```
+
+| Key | Rule |
+|---|---|
+| `items` | The page of records. `[]` when empty — never `null`. |
+| `pagination.page` | Echoes the **effective** page after clamping. |
+| `pagination.limit` | Echoes the effective limit after clamping to max 200 (API §2.1). |
+| `pagination.total` | Unpinned row count for the whole filter, not the page. |
+| `pagination.total_pages` | `ceil(total / limit)`. |
+| sorting | Newest-first by `created_at` unless the endpoint states otherwise (API §13). |
+
+**Why the echo matters:** a client that sends `limit=500` and renders `total_pages` must not
+divide by 500. Echoing the clamped value means the client never has to know the max.
+
+---
+
+## 2. HTTP STATUS → MEANING
+
+| Status | Meaning here | Example code |
+|---|---|---|
+| 200 | Success, incl. idempotent repeat | 9.6 repeat returns the existing invoice |
+| 201 | Resource created | 5.1 requirement created |
+| 204 | Success, no body | — |
+| **400** | Malformed / invalid input | `VALIDATION_ERROR`, `OTP_INVALID`, `COMMISSION_RANGE` |
+| **401** | Not authenticated, or token invalid/expired | `AUTH_INVALID`, `AUTH_EXPIRED`, `INVALID_CREDENTIALS` |
+| **403** | Authenticated, lacks the capability, or account state refuses it | `FORBIDDEN`, `NO_LOCAL_ACCOUNT`, `ADMIN_SELF_REGISTRATION`, `EMAIL_NOT_VERIFIED`, `ACCOUNT_SUSPENDED` |
+| **404** | Not found, **or not yours** | `NOT_FOUND`, `CANDIDATE_NOT_FOUND` |
+| **409** | State conflict / business-rule violation | `INVALID_STAGE_TRANSITION`, `AGREEMENT_REQUIRED`, `LEGAL_VERSION_OUTDATED` |
+| **429** | Rate limited or locked | `RATE_LIMITED`, `ACCOUNT_LOCKED` |
+| **500** | Unhandled server fault | `INTERNAL_ERROR` |
+| **502** | Infrastructure-level only | No active business code; do not invent one |
+
+### 2.1 Rules already decided — restated so they are not re-litigated
+
+1. **Business-rule violations are 409.** 422 is not in this system.
+2. **Out-of-scope resources are 404, never 403** (§5).
+3. **`AUTH_EXPIRED` is not a failure.** The client calls `POST /v1/auth/refresh` once and retries the original request; it does not send the user back to login unless refresh fails.
+4. **`INVALID_CREDENTIALS` never reveals whether an account exists** (§4.2).
+5. **`SCHOOL_NOT_VERIFIED` is 409, not 403.** A 403 would tell the admin the school exists but is
+   unapproved — a different fact from "this action is refused".
+
+---
+
+## 3. THE `error` OBJECT CONTRACT
+
+| Field | Type | Required | Meaning |
+|---|---|---|---|
+| `code` | string | **always** | Registered in §5. Machine-readable. Stable. Branch on this, never on `message`. |
+| `message` | string | **always** | Human-readable English, safe to show a signed-in user. |
+| `fields` | array | 400 only | Per-field validation detail (§4). Omitted when there are no field problems. |
+| `request_id` | string | **500** | Correlates a user-reported failure to a server log line. |
+| `details` | object | never | Named extra values needed to act. Registered on **exactly one** code — `INVOICE_EXISTS` (§5.6). |
+
+### 3.1 Rules
+
+1. **`code` is the contract. `message` is not.** Re-word a message freely; never parse it.
+2. **`code` is UPPER_SNAKE_CASE.** No spaces, no hyphens, no leading digit.
+3. **Exactly one `code` per response.** If several guards could fire, evaluate in §5.8 and return
+   the first.
+4. **`message` never confirms existence.** Not "no teacher with id 9f2c…" — that makes absence
+   meaningful. Use "Teacher not found".
+5. **Never return a raw provider error.** Map it (§6).
+6. **`message` is written for a teacher or a school.** There is no developer-facing variant.
+7. **An unhandled exception never becomes a 200.** It becomes a 500 with a generic message.
+8. **`request_id` is never a fourth top-level envelope key.** It lives in the error body and in the
+   `X-Request-Id` header, so the §2.2 envelope shape is unchanged.
+
+### 3.2 Request correlation — DECIDED at v2.8
+
+Every response carries `X-Request-Id`. The server generates a UUID when the request supplied none,
+and returns it in that header on success and on failure. On a **500** it is also placed
+inside the error body — those are the failures a user will report, and a header is not something
+they can read off a screen. The same value is logged on every line of the request.
+
+---
+
+## 4. VALIDATION ERRORS
+
+### 4.1 Element shape — DECIDED at v2.8
+
+```json
+"fields": [
+  { "field": "mobile",          "issue": "must be 10 digits" },
+  { "field": "salary_max",      "issue": "must be >= salary_min" },
+  { "field": "commission_rate", "issue": "does not match the published applicable rate" }
+]
+```
+
+| Key | Rule |
+|---|---|
+| `field` | The **request** field name exactly as the caller sent it (snake_case). Nested paths use dots: `address.pincode`. Never the database column name where the two differ. |
+| `issue` | Short imperative description. Values are **not** echoed unless they are not sensitive. |
+
+Three hard rules:
+
+1. **Return every failing field in ONE 400** — not one error per field. A form with five bad inputs
+   gets one response, not five round trips.
+2. **Never echo a password, token, OTP or full mobile** into `issue`. Mask it: `98•••••21`.
+3. **The sole exception is `COMMISSION_RATE_MISMATCH`** (4.6 accept), which echoes both rates. The
+   caller cannot act on it otherwise, and neither value is sensitive. This is the only sanctioned
+   echo in the system.
+
+---
+
+## 5. CODE REGISTRY
+
+Derived from `docs/API.md` §13 for business codes and §4 for custom auth.
+**47 codes: 43 active, 3 retired, 1 removed.** No duplicates.
+
+Every active code has at least one named raiser.
+
+### 5.1 Authentication / session (custom-owned)
+
+The auth routes and their numbering are owned by `docs/API.md` §4. Legacy references to a bootstrap
+or provider-owned session in v2.9 do not apply.
+
+| Code | Status | Raised when |
+|---|---|---|
+| `AUTH_INVALID` | 401 | Access token missing, malformed, wrong audience or bad signature; refresh token missing, expired, revoked, replaced or unknown |
+| `AUTH_EXPIRED` | 401 | Access token past `exp`. Client calls 4.8 refresh once and retries |
+| `INVALID_CREDENTIALS` | 401 | 4.7 wrong email/password; 4.14 wrong current password. One generic response |
+| `NO_LOCAL_ACCOUNT` | 403 | Valid access token whose `users` row was deleted. Defensive; registration always creates the row |
+| `ADMIN_SELF_REGISTRATION` | 403 | 4.1 register posted `role = "admin"`. Admin is invite-only |
+| `EMAIL_NOT_VERIFIED` | 403 | 4.7 login before 4.10 verifies the email |
+| `ACCOUNT_SUSPENDED` | 403 | 4.7 login for a suspended account |
+| `ACCOUNT_LOCKED` | 429 | 4.7 five failed logins in 15 minutes; `Retry-After` names the unlock time |
+| `AUTH_TOKEN_INVALID` | 400 | 4.10/4.13/4.15 unknown, used or tampered email/reset/invite token |
+| `AUTH_TOKEN_EXPIRED` | 400 | 4.10 after 24 hours; 4.13 after 1 hour; 4.15 after 7 days |
+| `ALREADY_EXISTS` | 409 | 4.1 duplicate email or mobile; 4.5 invited email already exists; 10.3 duplicate template key/channel |
+| `LEGAL_VERSION_OUTDATED` | 409 | 4.1 consent version missing, unknown or no longer current; client refetches 5.24 and resubmits |
+
+### 5.2 General
+
+| Code | Status | Raised when |
+|---|---|---|
+| `VALIDATION_ERROR` | 400 | Missing or invalid fields. Carries `fields[]` (§4.1) |
+| `FORBIDDEN` | 403 | Authenticated role has no permission (RBAC matrix) |
+| `NOT_FOUND` | 404 | Resource missing, **or belongs to another school** (§5.7) |
+| `RATE_LIMITED` | 429 | Rate limit hit |
+
+### 5.3 5xx — closed at v2.8
+
+There is exactly **one active 5xx code**:
+
+| Code | Status | Notes |
+|---|---|---|
+| `INTERNAL_ERROR` | 500 | Unhandled exception. Generic message + `request_id`; cause logged only. |
+
+**502 is not a business code.** `AUTH_PROVIDER_ERROR` is retired because there is no auth provider:
+the database is RDS and auth is application-owned. A reverse proxy or load balancer may emit a 502
+when the API is unreachable, but that response is infrastructure-level and must not be modelled as
+`AUTH_PROVIDER_ERROR` or `UPSTREAM_UNAVAILABLE`.
+
+**`UPSTREAM_UNAVAILABLE` (502) was considered and deliberately NOT registered.** No endpoint waits
+on Meta, Resend or S3; auth verification, reset and invite emails also go through the outbox. A
+pipeline or auth action writes a `notification_logs` row with `status = 'pending'` inside its own
+transaction and returns. A provider failure is a failed row and nothing more — it never rolls back
+the action that enqueued it.
+
+A registered code with no raiser is exactly what produced gaps 4 and 5. If a future endpoint
+genuinely blocks on another provider, register a code for it *then*.
+
+### 5.4 Commission terms (4.6 accept / 4.6a publish)
+
+| Code | Status | Raised when |
+|---|---|---|
+| `COMMISSION_RATE_MISMATCH` | 400 | Posted `commission_rate` ≠ published `commission_rate_applicable` |
+| `TERMS_BAND_INVALID` | 409 | Publish: quoted rate outside the promised band |
+| `TERMS_VERSION_EXISTS` | 409 | Publish: `terms_version` is not new |
+| `TERMS_VERSION_STALE` | 409 | Accept: posted version is not the current one |
+| `AGREEMENT_REQUIRED` | 409 | Teacher has not accepted the **current** terms |
+
+### 5.5 Pipeline & sourcing
+
+| Code | Status | Raised when |
+|---|---|---|
+| `INVALID_STAGE_TRANSITION` | 409 | Illegal pipeline move |
+| `TEACHER_NOT_APPROVED` | 409 | Teacher not approved yet |
+| `ALREADY_REQUESTED` | 409 | A **live** row exists for this (requirement, teacher) pair |
+| `REQUIREMENT_CLOSED` | 409 | Requirement is not open (5.4) |
+| `SCHOOL_NOT_VERIFIED` | 409 | **6.1/6.4/6.5** requirements and **8.1/8.12** send gates, school `approval_status != 'approved'` |
+| `SCHOOL_BLOCKED` | 409 | School blocked (`is_active = false`). See below |
+| `CANDIDATE_NOT_FOUND` | 404 | Candidate id not in the caller's shared stage set (§5.7) |
+| `UNSUPPORTED_DOC_TYPE` | 400 | 4.2 upload: type is not png/jpg or pdf |
+
+**`SCHOOL_BLOCKED` — assigned at v2.8.** It was registered with no endpoint raising it.
+
+| Raises `SCHOOL_BLOCKED` | Does **not** |
+|---|---|
+| 5.1 create requirement | 5.2 list requirements *(read)* |
+| 5.4 update requirement | 5.3 requirement detail *(read)* |
+| 5.5 change requirement status | 8.2 list pipeline for one requirement *(read)* |
+| 7.8 school messages (`POST .../messages`) | 8.2 `GET /v1/school/pipeline/{id}` — card, stage history, thread *(read)* |
+| 8.3 select · 8.4 reject | `PATCH /v1/messages/{id}/seen` **when the caller is a school** *(a write — added at v2.9; see below)* |
+| 8.5 schedule interview | |
+| 8.6 interview-complete · no-show | |
+| 8.7 final-select · 8.8 mark-joined | |
+
+**CORRECTED at v2.1 (this table was wrong in v2.0).** Its read column named "7.8 read a thread" and
+"8.7 read stage history". Both labels were false: 7.8 is `POST /v1/school/requirements/{id}/messages`
+and 8.7 is `POST /v1/school/pipeline/{id}/final-select`, and the same table already listed both as
+writes two rows above. Reading a stage history or a thread happens inside `GET
+/v1/school/pipeline/{id}` (8.2), which is why there is one read entry for both. The retired API v2.9 source
+8.0(c) carried the same mislabelling and was corrected at v2.9; this file derives from it and now
+agrees. **Behaviour is unchanged for every caller the rule already covered** — this fixes a
+description that contradicted itself, it does not move a guard.
+
+**`PATCH /v1/messages/{id}/seen` is new to the write column.** It is a school-reachable PATCH, so
+under "every school write is refused" it had to be a raiser; v2.8 left the hole open. A blocked
+school now gets 409 `SCHOOL_BLOCKED` there. Teacher and admin callers are unaffected, because
+`is_active` is a school lever. Marking a message seen is not a pipeline, trust or money action, so
+nothing the school is entitled to do while blocked is lost.
+
+**Writes are refused; reads stay open.** PRD F4.7 scopes `is_active = false` to "stops sourcing +
+requirement creation" — it stops the school *acting*. It does not hide the school from its own
+history. A blocked school that cannot read its own requirements cannot work out what it was blocked
+for, or ask the admin to undo it. Resolve the school **from the token** (`users.id → schools.user_id`),
+never from the body.
+
+Block and verification stay orthogonal: a blocked school is blocked whatever its `approval_status`,
+and block does not change approval. Admin sends are not block-gated, so an approved but blocked school
+can still be sent a candidate; do not use `SCHOOL_NOT_VERIFIED` for block.
+
+**`ALREADY_REQUESTED` fires only when a live row exists.** `rejected` and `expired` rows are re-used
+by 7.1, so re-sourcing those is a success, not a 409.
+
+### 5.6 Commission & invoice (teacher-paid)
+
+| Code | Status | Raised when |
+|---|---|---|
+| `COMMISSION_RANGE` | **400** | Rate outside 30–50. **400, not 409** |
+| `COMMISSION_NOT_ELIGIBLE` | 409 | First salary not received **and/or** 30-day retention incomplete |
+| `COMMISSION_NOT_CONFIRMED` | 409 | Cannot invoice before the commission is confirmed |
+| `INVALID_COMMISSION_TRANSITION` | 409 | Illegal commission move, **including direct → paid** |
+| `INVOICE_ALREADY_EXISTS` | 409 | 9.6 create genuinely refused — an active invoice exists |
+| `INVOICE_EXISTS` | 409 | 9.12 cancel refused — commission has a live invoice |
+| `PAYMENT_CONFLICT` | 409 | Payment data conflicts with an already-recorded payment |
+| `TEACHER_DELETED` | 409 | 6.4 manual override on a soft-deleted teacher |
+
+**`INVOICE_ALREADY_EXISTS` vs `INVOICE_EXISTS` — not a typo.** Different refusals:
+
+- `ALREADY_EXISTS` = *create* refused.
+- `INVOICE_EXISTS` = *cancel* refused, and the **only** code permitted to carry `details`:
+
+```json
+{ "code": "INVOICE_EXISTS",
+  "message": "Cancel invoice RBM-INV-2026-000042 first, then cancel the commission.",
+  "details": { "invoice_id": "…", "invoice_number": "RBM-INV-2026-000042" } }
+```
+
+`docs/ADMIN_SOP.md` section 7.4 names this same code. The remedy is always "cancel the invoice (9.8) first".
+
+### 5.7 404 vs 403 — the decision procedure
+
+This is the most consequential rule in the document. Getting it wrong turns a UUID into an
+enumeration oracle.
+
+> **A resource the caller may not see returns `404`, not `403`.**
+
+`403` answers "this exists, you just can't have it". Given for ids the caller did not legitimately
+receive, an id becomes a probe.
+
+**School scope (API 8.0) — all three checks, on reads and writes:**
+
+```
+(a) OWNERSHIP   requirement belongs to the caller's school -> else 404 NOT_FOUND
+(b) STAGE       candidate is in the shared set             -> else 404 CANDIDATE_NOT_FOUND
+(c) BLOCK       school blocked?                            -> refuse WRITES with 409
+```
+
+Shared stage set: `sent_to_school`, `selected`, `interview_scheduled`, `interview_completed`,
+`final_selected`, `joined`, **plus `rejected` only when `reason_source = 'school'`** — their own
+rejection, which they should see in their history.
+
+Never visible to any school: `sourced`, `sent`, `interested`, `expired`, and `rejected` by the
+teacher or by an admin. There is no global teacher pool for a school to browse.
+
+**Field minimisation on top of (a)+(b).** A school sees name, photo, subjects, classes, districts,
+experience, salary expectation, verification status. It never sees documents, verification history,
+strikes, agreement terms, or any commission/financial record. A strike is a trust signal about the
+teacher, not placement information — a school acting on it would be a school punishing a teacher.
+
+**403 is correct only for a capability the caller legitimately knows they lack:** `FORBIDDEN`,
+`NO_LOCAL_ACCOUNT`, `ADMIN_SELF_REGISTRATION`, `EMAIL_NOT_VERIFIED`, `ACCOUNT_SUSPENDED`, and a bad
+`X-Internal-Token` on §14.
+
+### 5.8 Guard evaluation order
+
+```
+1. token valid?            -> 401 AUTH_INVALID / AUTH_EXPIRED
+2. local account exists?   -> 403 NO_LOCAL_ACCOUNT
+3. account state?          -> 403 ACCOUNT_SUSPENDED / EMAIL_NOT_VERIFIED
+4. role has permission?    -> 403 FORBIDDEN
+5. visible?                -> 404 NOT_FOUND / CANDIDATE_NOT_FOUND / CLASS_NOT_FOUND
+6. block / gate?           -> 409 SCHOOL_BLOCKED (writes only) / SCHOOL_NOT_VERIFIED
+                              / TEACHER_NOT_APPROVED / AGREEMENT_REQUIRED / REQUIREMENT_CLOSED
+7. body valid?             -> 400 VALIDATION_ERROR
+8. state allows this move? -> 409 INVALID_STAGE_TRANSITION / INVALID_COMMISSION_TRANSITION
+                              / COMMISSION_NOT_ELIGIBLE / COMMISSION_NOT_CONFIRMED
+                              / INVOICE_ALREADY_EXISTS / INVOICE_EXISTS / PAYMENT_CONFLICT
+```
+
+Gates sit at step 6, **before** body validation, and that order is load-bearing in three places:
+
+- **7.1's `SCHOOL_NOT_VERIFIED` check runs before any write**, so a refused send creates no
+  `requirement_teachers` row, mints no `short_code` and increments no `source_count`. The send *is*
+  the insert here — a guard placed after it would leak a row and a live 48h deadline on every
+  refusal.
+- **7.1's `AGREEMENT_REQUIRED` check precedes the body check**, so a teacher who has not accepted
+  current terms is told that, not "your `personal_note` is too long".
+- **`INVOICE_EXISTS` is reached only after the invoice lookup**, because its `details` body names
+  the invoice that caused the refusal.
+
+**5 before 7:** validating the body of a resource the caller may not see leaks that it exists.
+**8.0's checks run before any candidate payload is assembled**, so a refused school call never
+reveals a stage, name or document.
+
+### 5.9 Master data
+
+| Code | Status | Raised when |
+|---|---|---|
+| `CLASS_NOT_FOUND` | 404 | 4.5 mapping references a non-existent class |
+| `SUBJECT_NOT_FOUND` | 404 | 4.5 mapping references a non-existent subject |
+| `CLASS_SUBJECT_EXISTS` | 409 | 4.5 mapping already exists (composite PK) |
+
+### 5.10 OTP (ours — WhatsApp only)
+
+| Code | Status | Raised when |
+|---|---|---|
+| `OTP_INVALID` | 400 | Wrong code |
+| `OTP_EXPIRED` | 400 | Past its 10-minute expiry |
+
+**There is no email OTP.** WhatsApp OTP is used only for mobile verification; email verification and
+password reset are token links handled by 4.10/4.13. `otp_logs` is written only for WhatsApp.
+
+### 5.11 Retired and removed — do not use
+
+| Code | Status | Why |
+|---|---|---|
+| `NOT_VERIFIED` | 403 | **RETIRED at v2.8.** Had **no raiser**. The obvious one — refusing a caller whose phone is unverified — would break a teacher browsing the site before verifying their number. The `whatsapp_verified` gate lives at the worker: **the worker skips an unverified recipient** (§10.4, §10.5). If an endpoint ever needs to refuse on verification state, register a code with a named raiser rather than reviving this one silently. |
+| `DUPLICATE_INVOICE_NUMBER` | 409 | **RETIRED at v2.7.** Unreachable: no client supplies a number. Kept listed so a v2.7 client recognises it. The column `UNIQUE` stays as defence in depth. |
+| `PAYOUT_GUARD_BLOCKED` | 409 | **REMOVED.** No school receivable exists. 5.1 never returns it. |
+| `AUTH_PROVIDER_ERROR` | 502 | **RETIRED at v2.2.** Supabase is removed. Auth is local; auth emails are outbox deliveries. No auth endpoint waits on a provider. |
+| `REFRESH_INVALID` / `REFRESH_REVOKED` | — | **NOT SEPARATE CODES.** Custom refresh exists, but a bad, expired, revoked or replaced refresh token returns `401 AUTH_INVALID`. Do not add new refresh codes. |
+| any `422` code | — | **422 is not in this system.** Use 409. |
+
+---
+
+## 6. PROVIDER ERROR MAPPING
+
+Never return a provider error verbatim. Map it.
+
+### 6.1 Custom auth (local)
+
+There is no auth provider to map. The API owns password verification, JWT issuance and token
+storage.
+
+| Local condition | Our response |
+|---|---|
+| Access token missing, malformed, wrong audience or bad signature | 401 `AUTH_INVALID` |
+| Access token expired | 401 `AUTH_EXPIRED` |
+| Refresh token missing, expired, revoked, replaced or unknown | 401 `AUTH_INVALID` |
+| Wrong email/password; wrong current password | 401 `INVALID_CREDENTIALS` *(never reveal existence)* |
+| Email not verified | 403 `EMAIL_NOT_VERIFIED` |
+| Account suspended | 403 `ACCOUNT_SUSPENDED` |
+| Five failed logins in 15 minutes | 429 `ACCOUNT_LOCKED` with `Retry-After` |
+| Unknown, used or tampered email/reset/invite token | 400 `AUTH_TOKEN_INVALID` |
+| Expired email/reset/invite token | 400 `AUTH_TOKEN_EXPIRED` |
+| Duplicate email/mobile/invite | 409 `ALREADY_EXISTS` |
+
+### 6.2 Meta / Resend / S3 — not in the response path
+
+Per §10.5, **no endpoint waits on a provider.** Therefore:
+
+- **A provider failure never fails the business action.** The `notification_logs` row goes to
+  `failed`; nothing rolls back.
+- **Auth emails are outbox deliveries.** Verification, password reset and admin invite enqueue
+  `auth_verify_email`, `auth_reset_password` and `auth_admin_invite`; a failed email never rolls back
+  registration, reset or invite.
+- **Email fallback is best-effort**, not guaranteed: if the WhatsApp send fails, or the template is
+  not `approved`, the email variant is used **where one exists**. `admin_teacher_response`
+  deliberately has no email variant, which is why the fallback is best-effort rather than certain.
+- **An unapproved WhatsApp template is skipped, not attempted.** `notification_templates.approval_status`
+  is the gate — not a provider error at send time.
+- **An unverified recipient is skipped, not refused.** This is where the retired `NOT_VERIFIED`
+  constraint now lives.
+- **S3** surfaces only through 4.2's `UNSUPPORTED_DOC_TYPE`, or a pre-signed-URL problem. Pre-signing
+  is a local cryptographic operation, so it makes no network call. The API never proxies file bytes
+  and never sees file content.
+
+---
+
+## 7. NEVER LEAK
+
+| Never in a response | Why |
+|---|---|
+| Stack traces, file paths, line numbers | Attack surface |
+| Raw SQL, constraint names, Postgres error text | Schema disclosure. A `chk_*` violation becomes its registered 4xx, **never a 500** |
+| Auth internals / Meta / Resend / S3 error bodies | §6. Never return a password hash, JWT secret, refresh token, OTP or token hash |
+| "No teacher with id 9f2c…" | Makes absence meaningful. §7 |
+| `schools.approval_status` to a non-admin | Leaks the verification pipeline |
+| Documents, strikes, or financials to a school | §5.7 field minimisation |
+| Commission/invoice data to a school | The school has **no** commission permission at all, not even read |
+| Another teacher's records | Teacher-scoped queries only |
+| The school name to a teacher before `joined` | Identity is revealed only at `teacher_joined_reveal` |
+
+**The school-name rule is a data leak, not an error code**, but it has bitten implementers: no
+teacher-facing payload anywhere (7.3, 7.4, and every notification except `teacher_joined_reveal`)
+may contain `{{school_name}}`.
+
+---
+
+## 8. IDEMPOTENT REPEATS — 200 vs 409
+
+Several endpoints are idempotent, and the spec distinguishes "repeat is fine" from "genuinely
+refused". Getting these apart is a correctness requirement, not a nicety.
+
+| Endpoint | Repeat, identical data | Repeat, conflicting data |
+|---|---|---|
+| 4.1 register | Not idempotent | 409 `ALREADY_EXISTS` (duplicate email or mobile) |
+| 4.7 login | New session family each time | 401 `INVALID_CREDENTIALS` |
+| 4.8 refresh | One-time rotation | 401 `AUTH_INVALID` on reuse; family revoked |
+| 4.9 logout | **204** even if already revoked | — |
+| 5.22 agreement accept | **200**, no second row (`UNIQUE teacher_id + terms_version`) | — |
+| 8.8 mark-joined | **200**, no second commission (`UNIQUE requirement_id + teacher_id`) | — |
+| 9.2 first-salary | **200**, updates same row | — |
+| 9.6 invoice | **200** + existing invoice. **Must not claim a new number** | — |
+| 9.9 mark-paid | **200** | 409 `PAYMENT_CONFLICT` |
+
+**9.6 is the sharpest edge.** Idempotency takes priority over numbering. Check for an existing
+active invoice *before* claiming a sequence value, or claim it inside a transaction that rolls back
+on the unique index. Either way, **a retried 9.6 must leave `invoice_number_counters`
+byte-identical.** `INVOICE_ALREADY_EXISTS` fires only when create is *genuinely* refused — which,
+given the idempotent path, is rare. It is not the normal outcome of a retry.
+
+---
+
+## 9. IMPLEMENTATION MAPPING (Express 5 / TypeScript)
+
+Suggested, so all handlers raise codes identically. Consistency is the point; the exact classes are
+not mandated. This replaces the earlier NestJS sketch, which conflicts with the approved Express 5
+stack.
+
+```ts
+export class DomainError extends Error {
+  constructor(
+    readonly code: ErrorCode,
+    message: string,
+    readonly status: number,
+    readonly details?: object,
+  ) { super(message); }
+}
+
+throw new DomainError('SCHOOL_NOT_VERIFIED', 'School is awaiting verification', 409);
+```
+
+```ts
+// One error boundary. Handlers never build an envelope by hand.
+import type { ErrorRequestHandler } from 'express';
+
+export const errorHandler: ErrorRequestHandler = (err, req, res, next) => {
+  const requestId = String(req.headers['x-request-id'] ?? req.requestId);
+  res.setHeader('X-Request-Id', requestId);
+
+  if (err instanceof DomainError) {
+    return res.status(err.status).json({
+      success: false,
+      error: {
+        code: err.code,
+        message: err.message,
+        ...(err.details && { details: err.details }),
+      },
+    });
+  }
+
+  if (err instanceof QueryFailedError) {
+    return mapDatabaseConstraint(err); // registered 4xx code, never a leaked constraint
+  }
+
+  logger.error({ request_id: requestId, err }); // full cause, server-side only
+  return res.status(500).json({
+    success: false,
+    error: {
+      code: 'INTERNAL_ERROR',
+      message: 'Something went wrong. Please try again.',
+      request_id: requestId,
+    },
+  });
+};
+```
+
+**The field name is `request_id`, not `requestId`.** The header is `X-Request-Id`. The log key is
+`request_id` too, so one token correlates header, body and log line.
+
+**Set the header on SUCCESS as well.** Use middleware before routing, read the same value in the
+error boundary, and generate it only when the inbound request did not supply one. Never generate it
+twice.
+
+### 9.1 Validation
+
+`class-validator` failures become **one** `400 VALIDATION_ERROR` with every failing field in
+`fields[]`. Map `ConstraintViolation` → the §4.1 shape. **Do not let Nest's default validation
+response escape** — it does not use this envelope.
+
+### 9.2 Database constraints are 4xx, not 500
+
+Business names are verified against `apps/api/prisma/migrations/0001_baseline/migration.sql` v9; auth names are the target
+in `docs/SCHEMA.md` after migration `0002_custom_auth`.
+
+| Constraint | → |
+|---|---|
+| `chk_invoice_paid_requires_verification` (L856) | 400 `VALIDATION_ERROR` — missing verifier fields |
+| `chk_cancelled_before_first_salary_owes_nothing` (L795) | 409 `INVOICE_EXISTS` *(the §9.12 refusal)* |
+| `uq_invoice_active_per_commission` (L875) | 409 `INVOICE_ALREADY_EXISTS` |
+| `uq_users_email_lower` / `users_email_key` | 409 `ALREADY_EXISTS` |
+| `auth_sessions_refresh_hash_key` / `auth_tokens_token_hash_key` | `500 INTERNAL_ERROR` for a hash collision; a used token is `400 AUTH_TOKEN_INVALID` |
+| `chk_acceptance_rate_band` (L970) | 400 `COMMISSION_RANGE` |
+| `chk_invoice_number_format` (L823) | 400 `VALIDATION_ERROR` — an **internal bug**, not a caller error |
+| `uq_agreement_current_per_teacher` (L974) | **200** — a repeat accept is idempotent |
+
+**A constraint violation must never reach the client as a 500.** The user did nothing wrong.
+
+---
+
+## 10. OPEN ITEMS
+
+| # | Item | Status |
+|---|---|---|
+| 1 | GST / TDS / withholding treatment | **OPEN — accountant. Cannot be closed by a specification.** See below. |
+| 2 | Pre-launch verification: RDS connectivity, Argon2id/JWT secrets, auth-session revocation on ban, and the Meta webhook signature against a live event | **OPEN — one-time check** (`AUTH_ROLES_RBAC` §7, `docs/TECHNOLOGY.md` §11.7) |
+
+Everything else in this document is decided. There are no `PROPOSED` markers left.
+
+### 10.1 On GST/TDS — what *can* be stated, and what cannot
+
+This is a **compliance fact, not an interface decision**, so it is the one item no specification can
+close. What can be stated precisely, so that nobody mistakes it for a code problem:
+
+- **It is NOT technically blocking.** `tax_treatment` is nullable on **both** `commissions`
+  (schema L759) and `invoices` (schema L839), with no `NOT NULL` and no `CHECK`. Nothing in the
+  schema prevents an invoice being created, issued or marked paid while `tax_treatment IS NULL`,
+  and **no endpoint may reject it for that reason.**
+- **It IS a business sign-off gate.** "BLOCKING" means the owner will not issue a real first bill
+  until the accountant answers. It is a human decision, and it lives outside the API by design.
+- **Why it was deferred rather than assumed.** Inventing a tax treatment to unblock a sprint would
+  put a fabricated compliance claim on a real bill, and would then have to be rewritten across
+  issued invoices. The nullable column exists precisely so the decision can be applied *later*
+  without rewriting financial history — the opposite of what guessing would have bought.
+- **When the answer arrives:** write `tax_treatment` on new invoices, backfill existing rows if the
+  CA requires it, and add a `CHECK` or `NOT NULL` only at that point. **No migration is needed for
+  the write, and no endpoint changes.**
+
+---
+
+## 11. REFERENCES
+
+| Document | Version |
+|---|---|
+| `docs/API.md` | v1.5 (125 endpoint ids, 124 live; custom auth §4; master data §5.14-§5.20; legal §5.24; onboarding §5.27/§7.14) |
+| `docs/DECISIONS.md` | v1.6 (A13/ADR-017 custom auth; A14 signup/legal; A15 onboarding; A17 school verification) |
+| `docs/SCHEMA.md` | v1.6 (38-table target; auth, legal, onboarding, school-verification and admin-master tables) |
+| `docs/PERMISSIONS.md` | v1.7 |
+| `docs/BUSINESS_RULES.md` | v1.2 |
+| `docs/ADMIN_SOP.md` | v1.2 |
+| `docs/PRD.md` | v1.5 |
+| `apps/api/prisma/migrations/0001_baseline/migration.sql` | v9 (baseline; Prisma Migrate owns go-forward) |
+| `docs/TECHNOLOGY.md` | v1.0 (approved build blueprint; owns logging, metrics and alerts) |
+| `apps/api/prisma/seed.sql` | v8 |
+| `SYSTEM_ARCHITECTURE.md` | v1.1 (superseded 2026-11-24; historical) |
+
+Sections of the retired API v2.9 source restated above: §2.1 pagination params · §2.2 envelope,
+`fields[]`, list envelope, never-leak · §2.3 statuses and the 404-vs-403 rule · §2.3a request
+correlation · §4.2 documents · §4.5 master data ·
+§4.6 / 4.6a agreement · §4.7 agreement gate · §5.1–5.5 requirements · §6.4 teacher override ·
+§7.1 send request · §7.8 school messages and PATCH seen · §8.0 school scope (a)(b)(c)(d) ·
+§8.1–8.8 pipeline · §9.0–9.13 commissions and invoices · §10.4–10.5 notifications · §11 registry ·
+§11a guard order · §12 rate limits · §14 internal jobs.
+
+---
+
+**Document status: Complete.** All five interface gaps closed at API v2.8; the
+two defects in this file repaired at v2.1 against API v2.9; custom auth aligned at v2.2 on 2026-11-30;
+legal aligned at v2.3 on 2026-12-01; onboarding aligned at v2.4 on 2026-12-05; school verification aligned at v2.5 on 2026-12-06; admin master data aligned at v2.6 on 2026-12-06; admin master filters aligned at v2.7 on 2026-12-06. One item (§10.1,
+GST/TDS) remains open and is not a specification's to close. The registry is 47 codes: 43 active,
+3 retired, 1 removed.

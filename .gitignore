@@ -1,0 +1,17 @@
+node_modules/
+dist/
+.next/
+coverage/
+.turbo/
+deploy/
+test-results/
+playwright-report/
+blob-report/
+.env
+.env.*
+!.env.example
+*.log
+*.tsbuildinfo
+.DS_Store
+Thumbs.db
+apps/api/prisma/migrations/*.sql.tmp

@@ -1,0 +1,17 @@
+node_modules
+dist
+.next
+coverage
+.turbo
+test-results
+playwright-report
+blob-report
+apps/api/src/generated
+apps/web/next-env.d.ts
+*.tsbuildinfo
+pnpm-lock.yaml
+docs
+*.md
+*.sql
+*.txt
+*.docx

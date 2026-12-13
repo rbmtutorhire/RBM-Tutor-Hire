@@ -1,0 +1,945 @@
+import type {
+  AcceptInviteRequest,
+  AdminSchoolBlockRequest,
+  AdminSchoolDetail,
+  AdminSchoolListQuery,
+  AdminSchoolListResponse,
+  AdminMasterClassSubject,
+  AdminMasterClassSubjectCreateRequest,
+  AdminMasterClassSubjectGroupPageResponse,
+  AdminMasterClassSubjectPageResponse,
+  AdminMasterClassSubjectQuery,
+  AdminMasterItem,
+  AdminMasterListQuery,
+  AdminMasterListResponse,
+  AdminMasterPageResponse,
+  AdminMasterType,
+  AdminMasterWriteRequest,
+  AdminSchoolVerifyRequest,
+  AdminTeacherBulkRequest,
+  AdminTeacherBulkResponse,
+  AdminTeacherCorrectionRequest,
+  AdminTeacherDetail,
+  AdminTeacherDocumentPreviewResponse,
+  AdminTeacherListQuery,
+  AdminTeacherListResponse,
+  AdminTeacherRejectRequest,
+  AdminTeacherStrikeRequest,
+  AdminTeacherStrikeResponse,
+  AcceptInviteResponse,
+  ChangeMobileRequest,
+  ChangeMobileResponse,
+  ChangePasswordRequest,
+  EmailTokenRequest,
+  ErrorCode,
+  ErrorField,
+  ForgotPasswordRequest,
+  ForgotPasswordResponse,
+  LegalCurrentResponse,
+  LoginRequest,
+  LoginResponse,
+  MasterBoardsResponse,
+  MasterClassesResponse,
+  MasterClassSubjectsResponse,
+  MasterDistrictsResponse,
+  MasterPincodeResponse,
+  MasterPincodesResponse,
+  MasterQualificationsResponse,
+  MasterSchoolTypesResponse,
+  MasterStatesResponse,
+  MasterSubjectsResponse,
+  MeResponse,
+  OnboardingEventRequest,
+  OnboardingFunnelQuery,
+  OnboardingFunnelResponse,
+  PasswordChangedResponse,
+  RefreshResponse,
+  RegisterRequest,
+  RegisterResponse,
+  RequirementCreateRequest,
+  RequirementListQuery,
+  RequirementListResponse,
+  RequirementStatusRequest,
+  RequirementSummary,
+  RequirementUpdateRequest,
+  ResendOtpRequest,
+  ResendOtpResponse,
+  ResendVerificationRequest,
+  ResendVerificationResponse,
+  ResetPasswordRequest,
+  SchoolCompleteResponse,
+  SchoolContactEmailRequestResponse,
+  SchoolContactEmailVerifyRequest,
+  SchoolContactEmailVerifyResponse,
+  SchoolContactPhoneOtpRequestResponse,
+  SchoolContactPhoneVerifyRequest,
+  SchoolContactPhoneVerifyResponse,
+  SchoolDocument,
+  SchoolDocumentListResponse,
+  SchoolDocumentPreviewResponse,
+  SchoolDocumentRecordRequest,
+  SchoolDocumentUploadUrlRequest,
+  SchoolDocumentUploadUrlResponse,
+  SchoolProfileUpdateRequest,
+  SchoolSummary,
+  SessionUser,
+  TeacherAgreementAcceptance,
+  TeacherAgreementAcceptRequest,
+  TeacherAgreementCurrent,
+  TeacherBaseRequest,
+  TeacherCompleteResponse,
+  TeacherDocument,
+  TeacherDocumentListResponse,
+  TeacherDocumentPreviewResponse,
+  TeacherDocumentRegisterRequest,
+  TeacherDocumentUploadUrlRequest,
+  TeacherDocumentUploadUrlResponse,
+  TeacherDomainRequest,
+  TeacherLocationsRequest,
+  TeacherSummary,
+  VerifyEmailResponse,
+  VerifyMobileRequest,
+  VerifyMobileResponse,
+  WhatsappCampaign,
+  WhatsappCampaignAction,
+  WhatsappCampaignCreate,
+  WhatsappCampaignListQuery,
+  WhatsappCampaignListResponse,
+  WhatsappCampaignPreview,
+  WhatsappCampaignPreviewResponse,
+  WhatsappContact,
+  WhatsappContactArchive,
+  WhatsappContactArchiveResponse,
+  WhatsappContactDetail,
+  WhatsappContactListQuery,
+  WhatsappContactListResponse,
+  WhatsappContactRestore,
+  WhatsappContactRestoreResponse,
+  WhatsappContactTagListResponse,
+  WhatsappContactTagUsage,
+  WhatsappContactUpdate,
+  WhatsappConversation,
+  WhatsappConversationListQuery,
+  WhatsappConversationListResponse,
+  WhatsappConversationMessageSend,
+  WhatsappConversationMessageSendResponse,
+  WhatsappConversationNoteCreate,
+  WhatsappConversationNoteCreateResponse,
+  WhatsappConversationStateUpdate,
+  WhatsappConversationThreadResponse,
+  WhatsappMediaRetryResponse,
+  WhatsappImportCommitResponse,
+  WhatsappImportListQuery,
+  WhatsappImportListResponse,
+  WhatsappImportMapping,
+  WhatsappImportPreviewResponse,
+  WhatsappNumberHealth,
+  WhatsappRecipientListQuery,
+  WhatsappRecipientListResponse,
+  WhatsappSettings,
+  WhatsappSettingsUpdate,
+  WhatsappSummary,
+  WhatsappTagAction,
+  WhatsappTagActionResponse,
+  WhatsappTagCreate,
+  WhatsappTemplate,
+  WhatsappTemplateCreate,
+  WhatsappTemplateListQuery,
+  WhatsappTemplateListResponse,
+  WhatsappTemplateUpdate,
+} from '@rbm/contracts';
+
+export type ApiErrorCode = ErrorCode | 'NETWORK_ERROR' | 'UNKNOWN_ERROR';
+
+interface ApiErrorOptions {
+  fields?: ErrorField[];
+  details?: Record<string, unknown>;
+  requestId?: string;
+  retryAfterSeconds?: number;
+}
+
+export class ApiError extends Error {
+  readonly code: ApiErrorCode;
+  readonly status: number;
+  readonly fields?: ErrorField[];
+  readonly details?: Record<string, unknown>;
+  readonly requestId?: string;
+  readonly retryAfterSeconds?: number;
+
+  constructor(code: ApiErrorCode, status: number, message: string, options: ApiErrorOptions = {}) {
+    super(message);
+    this.name = 'ApiError';
+    this.code = code;
+    this.status = status;
+    this.fields = options.fields;
+    this.details = options.details;
+    this.requestId = options.requestId;
+    this.retryAfterSeconds = options.retryAfterSeconds;
+  }
+}
+
+interface ErrorBody {
+  code: ApiErrorCode;
+  message: string;
+  fields?: ErrorField[];
+  details?: Record<string, unknown>;
+  request_id?: string;
+}
+
+interface RequestOptions {
+  method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+  body?: unknown;
+  formData?: FormData;
+  auth?: boolean;
+  retry?: boolean;
+  reportError?: boolean;
+}
+
+function toQueryString(query: object): string {
+  const params = new URLSearchParams();
+
+  for (const [key, value] of Object.entries(query)) {
+    if (value !== undefined) {
+      params.set(key, String(value));
+    }
+  }
+
+  return params.toString();
+}
+
+let accessToken: string | null = null;
+let refreshPromise: Promise<string> | null = null;
+
+export function setAccessToken(token: string | null): void {
+  accessToken = token;
+}
+
+export function clearAccessToken(): void {
+  accessToken = null;
+}
+
+export function getAccessToken(): string | null {
+  return accessToken;
+}
+
+function apiOrigin(): string {
+  return (process.env.API_ORIGIN ?? 'http://localhost:3000').replace(/\/+$/, '');
+}
+
+function retryAfter(response: Response): number | undefined {
+  const header = response.headers.get('Retry-After');
+  if (header === null) {
+    return undefined;
+  }
+
+  const seconds = Number.parseInt(header, 10);
+  return Number.isFinite(seconds) ? seconds : undefined;
+}
+
+function parsePayload(text: string): unknown {
+  if (text.length === 0) {
+    return undefined;
+  }
+
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return undefined;
+  }
+}
+
+async function send<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const headers: Record<string, string> = { Accept: 'application/json' };
+
+  if (options.body !== undefined && options.formData === undefined) {
+    headers['Content-Type'] = 'application/json';
+  }
+
+  if (options.auth !== false && accessToken !== null) {
+    headers.Authorization = `Bearer ${accessToken}`;
+  }
+
+  let response: Response;
+
+  try {
+    response = await fetch(`${apiOrigin()}${path}`, {
+      method: options.method ?? 'GET',
+      headers,
+      body:
+        options.formData ?? (options.body === undefined ? undefined : JSON.stringify(options.body)),
+      credentials: 'include',
+      cache: 'no-store',
+    });
+  } catch {
+    throw new ApiError(
+      'NETWORK_ERROR',
+      0,
+      'We could not reach the server. Check your connection and try again.',
+    );
+  }
+
+  if (response.status === 204) {
+    return undefined as T;
+  }
+
+  const text = await response.text();
+  const payload = parsePayload(text);
+
+  if (!response.ok) {
+    const error = (payload as { error?: ErrorBody } | undefined)?.error;
+
+    throw new ApiError(
+      error?.code ?? 'UNKNOWN_ERROR',
+      response.status,
+      error?.message ?? 'The request could not be completed.',
+      {
+        fields: error?.fields,
+        details: error?.details,
+        requestId: error?.request_id,
+        retryAfterSeconds: retryAfter(response),
+      },
+    );
+  }
+
+  if (
+    payload === null ||
+    typeof payload !== 'object' ||
+    (payload as { success?: unknown }).success !== true
+  ) {
+    throw new ApiError('UNKNOWN_ERROR', 502, 'The server returned an unexpected response.');
+  }
+
+  return (payload as { data: T }).data;
+}
+
+async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  try {
+    return await send<T>(path, options);
+  } catch (error) {
+    const canRefresh =
+      error instanceof ApiError &&
+      error.status === 401 &&
+      options.auth !== false &&
+      options.retry !== false;
+
+    if (!canRefresh) {
+      if (error instanceof ApiError && options.reportError !== false) {
+        reportApiError(error, path, options);
+      }
+
+      throw error;
+    }
+
+    try {
+      await refreshAccessToken();
+    } catch {
+      clearAccessToken();
+      notifySessionExpired();
+      throw error;
+    }
+
+    try {
+      return await send<T>(path, { ...options, retry: false });
+    } catch (retryError) {
+      const sessionExpired = retryError instanceof ApiError && retryError.status === 401;
+
+      if (sessionExpired) {
+        clearAccessToken();
+        notifySessionExpired();
+      } else if (retryError instanceof ApiError && options.reportError !== false) {
+        reportApiError(retryError, path, options);
+      }
+
+      throw retryError;
+    }
+  }
+}
+
+async function sendBlob(path: string): Promise<Blob> {
+  async function attempt(): Promise<Response> {
+    try {
+      return await fetch(`${apiOrigin()}${path}`, {
+        headers: {
+          Accept: 'text/csv',
+          ...(accessToken === null ? {} : { Authorization: `Bearer ${accessToken}` }),
+        },
+        credentials: 'include',
+        cache: 'no-store',
+      });
+    } catch {
+      throw new ApiError(
+        'NETWORK_ERROR',
+        0,
+        'We could not reach the server. Check your connection and try again.',
+      );
+    }
+  }
+
+  let response = await attempt();
+
+  if (response.status === 401) {
+    try {
+      await refreshAccessToken();
+    } catch {
+      clearAccessToken();
+      notifySessionExpired();
+      throw new ApiError('AUTH_EXPIRED', 401, 'Your session has expired. Sign in again.');
+    }
+
+    response = await attempt();
+  }
+
+  if (!response.ok) {
+    const payload = parsePayload(await response.text()) as { error?: ErrorBody } | undefined;
+
+    throw new ApiError(
+      payload?.error?.code ?? 'UNKNOWN_ERROR',
+      response.status,
+      payload?.error?.message ?? 'The file could not be downloaded.',
+      {
+        fields: payload?.error?.fields,
+        details: payload?.error?.details,
+        requestId: payload?.error?.request_id,
+      },
+    );
+  }
+
+  return response.blob();
+}
+
+export const SESSION_EXPIRED_EVENT = 'rbm:session-expired';
+export const API_ERROR_EVENT = 'rbm:api-error';
+
+export interface ApiErrorEventDetail {
+  code: ApiErrorCode;
+  status: number;
+  message: string;
+  method: string;
+  path: string;
+  requestId?: string;
+}
+
+function reportApiError(error: ApiError, path: string, options: RequestOptions): void {
+  if (typeof window === 'undefined') {
+    return;
+  }
+
+  window.dispatchEvent(
+    new CustomEvent<ApiErrorEventDetail>(API_ERROR_EVENT, {
+      detail: {
+        code: error.code,
+        status: error.status,
+        message: error.message,
+        method: options.method ?? 'GET',
+        path,
+        ...(error.requestId === undefined ? {} : { requestId: error.requestId }),
+      },
+    }),
+  );
+}
+
+function notifySessionExpired(): void {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT));
+  }
+}
+
+export async function refreshAccessToken(): Promise<string> {
+  if (refreshPromise === null) {
+    refreshPromise = (async () => {
+      const data = await send<RefreshResponse>('/v1/auth/refresh', {
+        method: 'POST',
+        auth: false,
+      });
+      setAccessToken(data.access_token);
+      return data.access_token;
+    })().finally(() => {
+      refreshPromise = null;
+    });
+  }
+
+  return refreshPromise;
+}
+
+export function fieldErrors(error: unknown): Record<string, string> {
+  if (!(error instanceof ApiError) || error.fields === undefined) {
+    return {};
+  }
+
+  return Object.fromEntries(error.fields.map((field) => [field.field, field.issue]));
+}
+
+export const api = {
+  legal: {
+    current: () => request<LegalCurrentResponse>('/v1/legal/current', { auth: false }),
+  },
+  me: {
+    get: () => request<MeResponse>('/v1/me'),
+    school: {
+      updateProfile: (body: SchoolProfileUpdateRequest) =>
+        request<SchoolSummary>('/v1/me/school/profile', { method: 'PUT', body }),
+      complete: () => request<SchoolCompleteResponse>('/v1/me/school/complete', { method: 'POST' }),
+      requestPhoneOtp: () =>
+        request<SchoolContactPhoneOtpRequestResponse>('/v1/me/school/contact/phone/request-otp', {
+          method: 'POST',
+        }),
+      verifyPhoneOtp: (body: SchoolContactPhoneVerifyRequest) =>
+        request<SchoolContactPhoneVerifyResponse>('/v1/me/school/contact/phone/verify-otp', {
+          method: 'POST',
+          body,
+        }),
+      requestEmailVerification: () =>
+        request<SchoolContactEmailRequestResponse>(
+          '/v1/me/school/contact/email/request-verification',
+          { method: 'POST' },
+        ),
+      verifyContactEmail: (body: SchoolContactEmailVerifyRequest) =>
+        request<SchoolContactEmailVerifyResponse>('/v1/me/school/contact/email/verify', {
+          method: 'POST',
+          body,
+          auth: false,
+        }),
+      documents: {
+        list: () => request<SchoolDocumentListResponse>('/v1/me/school/documents'),
+        uploadUrl: (body: SchoolDocumentUploadUrlRequest) =>
+          request<SchoolDocumentUploadUrlResponse>('/v1/me/school/documents/upload-url', {
+            method: 'POST',
+            body,
+          }),
+        record: (body: SchoolDocumentRecordRequest) =>
+          request<SchoolDocument>('/v1/me/school/documents', { method: 'POST', body }),
+        preview: (id: string) =>
+          request<SchoolDocumentPreviewResponse>(`/v1/me/school/documents/${id}/preview-url`, {
+            method: 'POST',
+          }),
+        remove: (id: string) =>
+          request<void>(`/v1/me/school/documents/${id}`, { method: 'DELETE' }),
+      },
+    },
+  },
+  requirements: {
+    list: (query: RequirementListQuery) => {
+      const params = new URLSearchParams();
+
+      for (const [key, value] of Object.entries(query)) {
+        if (value !== undefined) {
+          params.set(key, String(value));
+        }
+      }
+
+      return request<RequirementListResponse>(`/v1/requirements?${params.toString()}`);
+    },
+    get: (id: string) => request<RequirementSummary>(`/v1/requirements/${id}`),
+    create: (body: RequirementCreateRequest) =>
+      request<{ id: string; status: 'draft' | 'open' }>('/v1/requirements', {
+        method: 'POST',
+        body,
+      }),
+    update: (id: string, body: RequirementUpdateRequest) =>
+      request<RequirementSummary>(`/v1/requirements/${id}`, { method: 'PUT', body }),
+    status: (id: string, body: RequirementStatusRequest) =>
+      request<RequirementSummary>(`/v1/requirements/${id}/status`, {
+        method: 'PATCH',
+        body,
+      }),
+  },
+  master: {
+    boards: () => request<MasterBoardsResponse>('/v1/master/boards'),
+    schoolTypes: () => request<MasterSchoolTypesResponse>('/v1/master/school-types'),
+    states: () => request<MasterStatesResponse>('/v1/master/states'),
+    districts: (stateId?: string) =>
+      request<MasterDistrictsResponse>(
+        stateId === undefined
+          ? '/v1/master/districts'
+          : `/v1/master/districts?state_id=${encodeURIComponent(stateId)}`,
+      ),
+    pincode: (pincode: string) =>
+      request<MasterPincodeResponse>(`/v1/master/pincodes/${encodeURIComponent(pincode)}`),
+    pincodesByDistrict: (districtId: string) =>
+      request<MasterPincodesResponse>(
+        `/v1/master/pincodes?district_id=${encodeURIComponent(districtId)}`,
+      ),
+    subjects: () => request<MasterSubjectsResponse>('/v1/master/subjects'),
+    classes: () => request<MasterClassesResponse>('/v1/master/classes'),
+    classSubjects: () => request<MasterClassSubjectsResponse>('/v1/master/class-subjects'),
+    qualifications: () => request<MasterQualificationsResponse>('/v1/master/qualifications'),
+  },
+  teacher: {
+    updateBase: (body: TeacherBaseRequest) =>
+      request<TeacherSummary>('/v1/me/teacher/base', { method: 'PUT', body }),
+    updateDomain: (body: TeacherDomainRequest) =>
+      request<TeacherSummary>('/v1/me/teacher/domain', { method: 'PUT', body }),
+    updateLocations: (body: TeacherLocationsRequest) =>
+      request<TeacherSummary>('/v1/me/teacher/locations', { method: 'PUT', body }),
+    complete: () => request<TeacherCompleteResponse>('/v1/me/teacher/complete', { method: 'POST' }),
+    documents: {
+      list: () => request<TeacherDocumentListResponse>('/v1/me/teacher/documents'),
+      uploadUrl: (body: TeacherDocumentUploadUrlRequest) =>
+        request<TeacherDocumentUploadUrlResponse>('/v1/me/teacher/documents/upload-url', {
+          method: 'POST',
+          body,
+        }),
+      register: (body: TeacherDocumentRegisterRequest) =>
+        request<TeacherDocument>('/v1/me/teacher/documents', { method: 'POST', body }),
+      preview: (id: string) =>
+        request<TeacherDocumentPreviewResponse>(`/v1/me/teacher/documents/${id}/preview-url`, {
+          method: 'POST',
+        }),
+    },
+    onboarding: {
+      recordEvent: (body: OnboardingEventRequest) =>
+        request<void>('/v1/me/onboarding/events', { method: 'POST', body }),
+    },
+    agreement: {
+      current: () => request<TeacherAgreementCurrent>('/v1/me/teacher/agreement/current'),
+      accept: (body: TeacherAgreementAcceptRequest) =>
+        request<TeacherAgreementAcceptance>('/v1/me/teacher/agreement/accept', {
+          method: 'POST',
+          body,
+        }),
+    },
+  },
+  admin: {
+    master: {
+      list: () => request<AdminMasterListResponse>('/v1/admin/master'),
+      listPage: (type: AdminMasterType, query: AdminMasterListQuery) =>
+        request<AdminMasterPageResponse>(`/v1/admin/master/${type}?${toQueryString(query)}`),
+      listClassSubjects: (query: AdminMasterClassSubjectQuery) =>
+        request<AdminMasterClassSubjectPageResponse>(
+          `/v1/admin/master/class-subjects?${toQueryString(query)}`,
+        ),
+      listClassSubjectsGrouped: (query: AdminMasterClassSubjectQuery) =>
+        request<AdminMasterClassSubjectGroupPageResponse>(
+          `/v1/admin/master/class-subjects/grouped?${toQueryString(query)}`,
+        ),
+      create: (type: AdminMasterType, body: AdminMasterWriteRequest) =>
+        request<AdminMasterItem>(`/v1/admin/master/${type}`, { method: 'POST', body }),
+      update: (type: AdminMasterType, id: string, body: AdminMasterWriteRequest) =>
+        request<AdminMasterItem>(`/v1/admin/master/${type}/${id}`, { method: 'PUT', body }),
+      addClassSubject: (body: AdminMasterClassSubjectCreateRequest) =>
+        request<AdminMasterClassSubject>('/v1/admin/master/class-subjects', {
+          method: 'POST',
+          body,
+        }),
+      removeClassSubject: (classId: string, subjectId: string) =>
+        request<void>(`/v1/admin/master/class-subjects/${classId}/${subjectId}`, {
+          method: 'DELETE',
+        }),
+    },
+    schools: {
+      list: (query: AdminSchoolListQuery) => {
+        const params = new URLSearchParams();
+
+        for (const [key, value] of Object.entries(query)) {
+          if (value !== undefined) {
+            params.set(key, String(value));
+          }
+        }
+
+        return request<AdminSchoolListResponse>(`/v1/admin/schools?${params.toString()}`);
+      },
+      get: (id: string) => request<AdminSchoolDetail>(`/v1/admin/schools/${id}`),
+      verify: (id: string, body: AdminSchoolVerifyRequest) =>
+        request<SchoolSummary>(`/v1/admin/schools/${id}/verify`, { method: 'POST', body }),
+      block: (id: string, body: AdminSchoolBlockRequest) =>
+        request<SchoolSummary>(`/v1/admin/schools/${id}/block`, { method: 'POST', body }),
+      unblock: (id: string) =>
+        request<SchoolSummary>(`/v1/admin/schools/${id}/unblock`, { method: 'POST' }),
+      previewDocument: (documentId: string) =>
+        request<SchoolDocumentPreviewResponse>(`/v1/school-documents/${documentId}/preview-url`),
+    },
+    teachers: {
+      list: (query: AdminTeacherListQuery) => {
+        const params = new URLSearchParams();
+
+        for (const [key, value] of Object.entries(query)) {
+          if (value !== undefined) {
+            params.set(key, String(value));
+          }
+        }
+
+        return request<AdminTeacherListResponse>(`/v1/admin/teachers?${params.toString()}`);
+      },
+      get: (id: string) => request<AdminTeacherDetail>(`/v1/admin/teachers/${id}`),
+      bulk: (body: AdminTeacherBulkRequest) =>
+        request<AdminTeacherBulkResponse>('/v1/admin/teachers/bulk', {
+          method: 'POST',
+          body,
+        }),
+      previewDocument: (id: string, documentId: string) =>
+        request<AdminTeacherDocumentPreviewResponse>(
+          `/v1/admin/teachers/${id}/documents/${documentId}/preview-url`,
+          { method: 'POST' },
+        ),
+      approve: (id: string) =>
+        request<TeacherSummary>(`/v1/admin/teachers/${id}/approve`, { method: 'POST' }),
+      reject: (id: string, body: AdminTeacherRejectRequest) =>
+        request<TeacherSummary>(`/v1/admin/teachers/${id}/reject`, {
+          method: 'POST',
+          body,
+        }),
+      strike: (id: string, body: AdminTeacherStrikeRequest) =>
+        request<AdminTeacherStrikeResponse>(`/v1/admin/teachers/${id}/strike`, {
+          method: 'POST',
+          body,
+        }),
+      correct: (id: string, body: AdminTeacherCorrectionRequest) =>
+        request<TeacherSummary>(`/v1/admin/teachers/${id}`, {
+          method: 'PATCH',
+          body,
+        }),
+    },
+    onboarding: {
+      funnel: (query: OnboardingFunnelQuery) => {
+        const params = new URLSearchParams();
+
+        for (const [key, value] of Object.entries(query)) {
+          if (value !== undefined) {
+            params.set(key, String(value));
+          }
+        }
+
+        return request<OnboardingFunnelResponse>(
+          `/v1/admin/onboarding/funnel?${params.toString()}`,
+        );
+      },
+    },
+    whatsapp: {
+      summary: () => request<WhatsappSummary>('/v1/admin/whatsapp/summary'),
+      numberHealth: () => request<WhatsappNumberHealth>('/v1/admin/whatsapp/number-health'),
+      syncNumberHealth: () =>
+        request<WhatsappNumberHealth>('/v1/admin/whatsapp/number-health/sync', {
+          method: 'POST',
+        }),
+      conversations: {
+        list: (query: WhatsappConversationListQuery) =>
+          request<WhatsappConversationListResponse>(
+            `/v1/admin/whatsapp/conversations?${toQueryString(query)}`,
+          ),
+        get: (id: string, before?: string) => {
+          const query = toQueryString({ before });
+
+          return request<WhatsappConversationThreadResponse>(
+            `/v1/admin/whatsapp/conversations/${id}${query === '' ? '' : `?${query}`}`,
+          );
+        },
+        markRead: (id: string) =>
+          request<void>(`/v1/admin/whatsapp/conversations/${id}/read`, {
+            method: 'POST',
+          }),
+        send: (id: string, body: WhatsappConversationMessageSend) =>
+          request<WhatsappConversationMessageSendResponse>(
+            `/v1/admin/whatsapp/conversations/${id}/messages`,
+            { method: 'POST', body, reportError: false },
+          ),
+        addNote: (id: string, body: WhatsappConversationNoteCreate) =>
+          request<WhatsappConversationNoteCreateResponse>(
+            `/v1/admin/whatsapp/conversations/${id}/notes`,
+            { method: 'POST', body, reportError: false },
+          ),
+        retryMedia: (id: string, messageId: string) =>
+          request<WhatsappMediaRetryResponse>(
+            `/v1/admin/whatsapp/conversations/${id}/media/${messageId}/retry`,
+            { method: 'POST', reportError: false },
+          ),
+        setState: (id: string, body: WhatsappConversationStateUpdate) =>
+          request<WhatsappConversation>(
+            `/v1/admin/whatsapp/conversations/${id}/state`,
+            { method: 'POST', body },
+          ),
+      },
+      campaigns: {
+        list: (query: WhatsappCampaignListQuery) =>
+          request<WhatsappCampaignListResponse>(
+            `/v1/admin/whatsapp/campaigns?${toQueryString(query)}`,
+          ),
+        get: (id: string) => request<WhatsappCampaign>(`/v1/admin/whatsapp/campaigns/${id}`),
+        create: (body: WhatsappCampaignCreate) =>
+          request<WhatsappCampaign>('/v1/admin/whatsapp/campaigns', {
+            method: 'POST',
+            body,
+            reportError: false,
+          }),
+        preview: (body: WhatsappCampaignPreview) =>
+          request<WhatsappCampaignPreviewResponse>('/v1/admin/whatsapp/campaigns/preview', {
+            method: 'POST',
+            body,
+            reportError: false,
+          }),
+        action: (id: string, body: WhatsappCampaignAction) =>
+          request<WhatsappCampaign>(`/v1/admin/whatsapp/campaigns/${id}/action`, {
+            method: 'POST',
+            body,
+            reportError: false,
+          }),
+        recipients: (id: string, query: WhatsappRecipientListQuery) =>
+          request<WhatsappRecipientListResponse>(
+            `/v1/admin/whatsapp/campaigns/${id}/recipients?${toQueryString(query)}`,
+          ),
+        recipientsCsv: (id: string) =>
+          sendBlob(`/v1/admin/whatsapp/campaigns/${id}/recipients?format=csv`),
+      },
+      tags: {
+        list: () => request<WhatsappContactTagListResponse>('/v1/admin/whatsapp/tags'),
+        create: (body: WhatsappTagCreate) =>
+          request<WhatsappContactTagUsage>('/v1/admin/whatsapp/tags', {
+            method: 'POST',
+            body,
+          }),
+        action: (body: WhatsappTagAction) =>
+          request<WhatsappTagActionResponse>('/v1/admin/whatsapp/tags/action', {
+            method: 'POST',
+            body,
+          }),
+      },
+      contacts: {
+        list: (query: WhatsappContactListQuery) => {
+          const params = new URLSearchParams();
+
+          for (const [key, value] of Object.entries(query)) {
+            if (value === undefined) {
+              continue;
+            }
+
+            if (key === 'tag' && Array.isArray(value)) {
+              for (const tag of value) {
+                params.append('tag', tag);
+              }
+              continue;
+            }
+
+            params.set(key, String(value));
+          }
+
+          return request<WhatsappContactListResponse>(
+            `/v1/admin/whatsapp/contacts?${params.toString()}`,
+          );
+        },
+        get: (id: string) => request<WhatsappContactDetail>(`/v1/admin/whatsapp/contacts/${id}`),
+        update: (id: string, body: WhatsappContactUpdate) =>
+          request<WhatsappContact>(`/v1/admin/whatsapp/contacts/${id}`, { method: 'PUT', body }),
+        archive: (body: WhatsappContactArchive) =>
+          request<WhatsappContactArchiveResponse>('/v1/admin/whatsapp/contacts/archive', {
+            method: 'POST',
+            body,
+          }),
+        restore: (body: WhatsappContactRestore) =>
+          request<WhatsappContactRestoreResponse>('/v1/admin/whatsapp/contacts/restore', {
+            method: 'POST',
+            body,
+          }),
+      },
+      imports: {
+        preview: (file: File, mapping: WhatsappImportMapping) => {
+          const formData = new FormData();
+          formData.set('file', file);
+          formData.set('mapping', JSON.stringify(mapping));
+
+          return request<WhatsappImportPreviewResponse>(
+            '/v1/admin/whatsapp/contacts/import/preview',
+            { method: 'POST', formData, reportError: false },
+          );
+        },
+        commit: (file: File, mapping: WhatsappImportMapping, optIn: boolean, tags: string[]) => {
+          const formData = new FormData();
+          formData.set('file', file);
+          formData.set('mapping', JSON.stringify(mapping));
+          formData.set('opt_in', String(optIn));
+          formData.set('tags', JSON.stringify(tags));
+
+          return request<WhatsappImportCommitResponse>('/v1/admin/whatsapp/contacts/import', {
+            method: 'POST',
+            formData,
+            reportError: false,
+          });
+        },
+        list: (query: WhatsappImportListQuery) =>
+          request<WhatsappImportListResponse>(`/v1/admin/whatsapp/imports?${toQueryString(query)}`),
+      },
+      templates: {
+        list: (query: WhatsappTemplateListQuery) =>
+          request<WhatsappTemplateListResponse>(
+            `/v1/admin/whatsapp/templates?${toQueryString(query)}`,
+          ),
+        get: (id: string) => request<WhatsappTemplate>(`/v1/admin/whatsapp/templates/${id}`),
+        create: (body: WhatsappTemplateCreate) =>
+          request<WhatsappTemplate>('/v1/admin/whatsapp/templates', {
+            method: 'POST',
+            body,
+          }),
+        update: (id: string, body: WhatsappTemplateUpdate) =>
+          request<WhatsappTemplate>(`/v1/admin/whatsapp/templates/${id}`, {
+            method: 'PUT',
+            body,
+          }),
+        submit: (id: string) =>
+          request<WhatsappTemplate>(`/v1/admin/whatsapp/templates/${id}/submit`, {
+            method: 'POST',
+            reportError: false,
+          }),
+        sync: (id: string) =>
+          request<WhatsappTemplate>(`/v1/admin/whatsapp/templates/${id}/sync`, {
+            method: 'POST',
+            reportError: false,
+          }),
+      },
+      settings: {
+        get: () => request<WhatsappSettings>('/v1/admin/whatsapp/settings'),
+        update: (body: WhatsappSettingsUpdate) =>
+          request<WhatsappSettings>('/v1/admin/whatsapp/settings', {
+            method: 'PUT',
+            body,
+          }),
+      },
+    },
+  },
+  auth: {
+    register: (body: RegisterRequest) =>
+      request<RegisterResponse>('/v1/auth/register', { method: 'POST', body, auth: false }),
+    login: (body: LoginRequest) =>
+      request<LoginResponse>('/v1/auth/login', { method: 'POST', body, auth: false }),
+    session: () => request<SessionUser>('/v1/auth/session'),
+    logout: () => request<void>('/v1/auth/logout', { method: 'POST', auth: false }),
+    resendVerification: (body: ResendVerificationRequest) =>
+      request<ResendVerificationResponse>('/v1/auth/resend-verification', {
+        method: 'POST',
+        body,
+        auth: false,
+      }),
+    verifyEmail: (body: EmailTokenRequest) =>
+      request<VerifyEmailResponse>('/v1/auth/verify-email', {
+        method: 'POST',
+        body,
+        auth: false,
+      }),
+    forgotPassword: (body: ForgotPasswordRequest) =>
+      request<ForgotPasswordResponse>('/v1/auth/forgot-password', {
+        method: 'POST',
+        body,
+        auth: false,
+      }),
+    resetPassword: (body: ResetPasswordRequest) =>
+      request<PasswordChangedResponse>('/v1/auth/reset-password', {
+        method: 'POST',
+        body,
+        auth: false,
+      }),
+    changePassword: (body: ChangePasswordRequest) =>
+      request<PasswordChangedResponse>('/v1/auth/change-password', {
+        method: 'POST',
+        body,
+      }),
+    acceptInvite: (body: AcceptInviteRequest) =>
+      request<AcceptInviteResponse>('/v1/auth/invite/accept', {
+        method: 'POST',
+        body,
+        auth: false,
+      }),
+    changeMobile: (body: ChangeMobileRequest) =>
+      request<ChangeMobileResponse>('/v1/auth/change-mobile', { method: 'POST', body }),
+    resendOtp: (body: ResendOtpRequest) =>
+      request<ResendOtpResponse>('/v1/auth/resend-otp', { method: 'POST', body }),
+    verifyMobile: (body: VerifyMobileRequest) =>
+      request<VerifyMobileResponse>('/v1/auth/verify-mobile', { method: 'POST', body }),
+  },
+};

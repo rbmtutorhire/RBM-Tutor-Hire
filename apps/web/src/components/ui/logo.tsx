@@ -1,0 +1,37 @@
+import Link from 'next/link';
+
+import { cn } from '@/lib/utils';
+
+interface LogoProps {
+  inverse?: boolean;
+  href?: string;
+  className?: string;
+}
+
+export function Logo({ inverse = false, href = '/auth/login', className }: LogoProps) {
+  return (
+    <Link
+      href={href}
+      className={cn('inline-flex items-baseline gap-1', className)}
+      aria-label="RBMTutorHire home"
+    >
+      <span
+        className={cn(
+          'font-serif text-2xl font-semibold tracking-tight',
+          inverse ? 'text-ink-inverse' : 'text-primary',
+        )}
+      >
+        RBM
+      </span>
+      <span
+        className={cn(
+          'text-2xl font-semibold tracking-tight',
+          inverse ? 'text-ink-inverse' : 'text-primary',
+        )}
+      >
+        TutorHire
+      </span>
+      <span aria-hidden="true" className="size-1.5 rounded-full bg-accent" />
+    </Link>
+  );
+}

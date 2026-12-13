@@ -1,0 +1,401 @@
+'use client';
+
+import type { MeResponse } from '@rbm/contracts';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ChevronDown, Search, X } from 'lucide-react';
+import { useRouter } from 'next/navigation';
+import { useEffect, useRef, useState } from 'react';
+
+import { Alert } from '@/components/ui/alert';
+import { Card, CardContent, CardHeader } from '@/components/ui/card';
+import { FormField } from '@/components/ui/form-field';
+import { Input } from '@/components/ui/input';
+import { PageLoader } from '@/components/ui/page-loader';
+import { api } from '@/lib/api-client';
+import {
+  nextTeacherOnboardingStep,
+  previousTeacherOnboardingStep,
+  teacherOnboardingPath,
+} from '@/lib/teacher-onboarding';
+
+import { OnboardingActions } from './onboarding-actions';
+import { useOnboardingSaveExit } from './onboarding-save-exit';
+
+const next = nextTeacherOnboardingStep('locations');
+const previous = previousTeacherOnboardingStep('locations');
+
+export function LocationsStep() {
+  const router = useRouter();
+  const queryClient = useQueryClient();
+  const meQuery = useQuery({ queryKey: ['me'], queryFn: api.me.get });
+  const statesQuery = useQuery({ queryKey: ['master', 'states'], queryFn: api.master.states });
+  const districtsQuery = useQuery({
+    queryKey: ['master', 'districts'],
+    queryFn: () => api.master.districts(),
+  });
+  const teacher = meQuery.data?.teacher;
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [expandedStateId, setExpandedStateId] = useState<string | null>(null);
+  const [search, setSearch] = useState('');
+  const [homePincode, setHomePincode] = useState('');
+  const [homeDistrictName, setHomeDistrictName] = useState('');
+  const [homeStateName, setHomeStateName] = useState('');
+  const [pincodeHint, setPincodeHint] = useState<string | null>(null);
+  const [validationError, setValidationError] = useState<string | null>(null);
+  const initializedFor = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (teacher === undefined || initializedFor.current === teacher.teacher_id) {
+      return;
+    }
+
+    initializedFor.current = teacher.teacher_id;
+    setSelectedIds(teacher.districts.map((district) => district.id));
+    setHomePincode(teacher.home_pincode ?? '');
+    setExpandedStateId(teacher.districts[0]?.state_id ?? null);
+
+    if (teacher.home_pincode !== null && teacher.home_pincode !== '') {
+      void api.master
+        .pincode(teacher.home_pincode)
+        .then((resolved) => {
+          setHomeStateName(resolved.state.name);
+          setHomeDistrictName(resolved.district.name);
+        })
+        .catch(() => undefined);
+    }
+  }, [teacher]);
+
+  const mutation = useMutation({
+    mutationFn: api.teacher.updateLocations,
+    onSuccess: (data) => {
+      queryClient.setQueryData<MeResponse>(['me'], (current) =>
+        current === undefined ? current : { ...current, teacher: data },
+      );
+    },
+  });
+
+  async function persist(destination: 'next' | 'dashboard') {
+    if (selectedIds.length === 0) {
+      setValidationError('Choose at least one district before continuing.');
+      return;
+    }
+
+    if (homePincode.trim() !== '' && !/^\d{6}$/.test(homePincode.trim())) {
+      setValidationError('Enter a valid 6-digit home PIN or leave it blank.');
+      return;
+    }
+
+    setValidationError(null);
+
+    try {
+      await mutation.mutateAsync({
+        district_ids: selectedIds,
+        ...(homePincode.trim() === '' ? {} : { home_pincode: homePincode.trim() }),
+      });
+    } catch {
+      return;
+    }
+
+    if (destination === 'dashboard' || next === null) {
+      router.push('/teacher');
+      return;
+    }
+
+    router.push(teacherOnboardingPath(next));
+  }
+
+  useOnboardingSaveExit(async () => persist('dashboard'));
+
+  function toggle(id: string): void {
+    setValidationError(null);
+
+    if (!selectedIds.includes(id) && selectedIds.length >= 10) {
+      return;
+    }
+
+    setSelectedIds((current) =>
+      current.includes(id) ? current.filter((value) => value !== id) : [...current, id],
+    );
+  }
+
+  if (meQuery.isLoading || statesQuery.isLoading || districtsQuery.isLoading) {
+    return <PageLoader label="Loading locations" />;
+  }
+
+  if (
+    meQuery.isError ||
+    statesQuery.isError ||
+    districtsQuery.isError ||
+    teacher === undefined ||
+    statesQuery.data === undefined ||
+    districtsQuery.data === undefined
+  ) {
+    return (
+      <Alert variant="error" title="Could not load locations">
+        Refresh the page and try again.
+      </Alert>
+    );
+  }
+
+  const states = statesQuery.data.items;
+  const districts = districtsQuery.data.items;
+  const districtById = new Map(districts.map((district) => [district.id, district]));
+  const query = search.trim().toLowerCase();
+  const atLimit = selectedIds.length >= 10;
+
+  const groups = states
+    .map((state) => {
+      const items = districts.filter((district) => {
+        if (district.state_id !== state.id) {
+          return false;
+        }
+
+        if (query.length === 0) {
+          return true;
+        }
+
+        return (
+          district.name.toLowerCase().includes(query) || state.name.toLowerCase().includes(query)
+        );
+      });
+
+      return { state, items };
+    })
+    .filter((group) => group.items.length > 0);
+
+  return (
+    <Card>
+      <CardHeader>
+        <h2 className="text-lg font-semibold text-ink">Where can you commute?</h2>
+        <p className="text-sm leading-6 text-ink-secondary">
+          Choose 1 to 10 districts. {selectedIds.length} of 10 selected.
+        </p>
+      </CardHeader>
+      <CardContent className="space-y-6">
+        <div className="space-y-4">
+          <div>
+            <h3 className="text-sm font-semibold text-ink">Home PIN (optional)</h3>
+            <p className="text-sm leading-6 text-ink-secondary">
+              Enter your 6-digit home PIN. State and district are resolved and locked from the PIN.
+            </p>
+          </div>
+          <div className="grid gap-5 sm:grid-cols-2">
+            <FormField id="home-pincode" label="Home PIN code" hint={pincodeHint ?? 'Optional. Enter a 6-digit PIN to save your home area.'}>
+              <Input
+                inputMode="numeric"
+                maxLength={6}
+                value={homePincode}
+                onChange={(event) => {
+                  setHomePincode(event.target.value.replace(/\D/g, '').slice(0, 6));
+                  setHomeDistrictName('');
+                  setHomeStateName('');
+                  setPincodeHint(null);
+                }}
+                onBlur={async () => {
+                  const pin = homePincode.trim();
+                  if (!pin) { setPincodeHint(null); return; }
+                  if (!/^\d{6}$/.test(pin)) { setPincodeHint('Enter a valid 6-digit PIN.'); return; }
+                  try {
+                    const res = await api.master.pincode(pin);
+                    setHomeDistrictName(res.district.name);
+                    setHomeStateName(res.state.name);
+                    setPincodeHint(`${res.locality_name ? res.locality_name + ', ' : ''}${res.district.name}, ${res.state.name}${res.is_launched ? '' : ' (not launched yet)'}.`);
+                    setExpandedStateId(res.state.id);
+                    if (!selectedIds.includes(res.district.id) && selectedIds.length < 10) {
+                      setSelectedIds((current) => (current.includes(res.district.id) ? current : [...current, res.district.id]));
+                    }
+                  } catch (err) {
+                    setPincodeHint(err instanceof Error ? err.message : 'PIN not found.');
+                  }
+                }}
+                placeholder="e.g. 110001"
+              />
+            </FormField>
+            <FormField id="home-state" label="State (locked)">
+              <Input value={homeStateName} disabled placeholder="Resolved from PIN" />
+            </FormField>
+            <FormField id="home-district" label="District (locked)">
+              <Input value={homeDistrictName} disabled placeholder="Resolved from PIN" />
+            </FormField>
+          </div>
+        </div>
+        {validationError !== null ? (
+          <Alert variant="error" title="Could not continue">
+            {validationError}
+          </Alert>
+        ) : null}
+
+        {mutation.isError ? (
+          <Alert variant="error" title="Could not save locations">
+            {mutation.error instanceof Error ? mutation.error.message : 'Try again.'}
+          </Alert>
+        ) : null}
+
+        {selectedIds.length > 0 ? (
+          <div className="space-y-2">
+            <h3 className="text-sm font-semibold text-ink">Selected districts</h3>
+            <ul className="flex flex-wrap gap-2">
+              {selectedIds.map((id) => {
+                const district = districtById.get(id);
+
+                if (district === undefined) {
+                  return null;
+                }
+
+                return (
+                  <li key={id}>
+                    <button
+                      type="button"
+                      className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-accent bg-accent-soft px-3 text-sm font-medium text-accent-text"
+                      onClick={() => toggle(id)}
+                      aria-label={`Remove ${district.name}`}
+                    >
+                      {district.name}
+                      <X aria-hidden="true" className="size-4" />
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        ) : null}
+
+        <FormField
+          id="district-search"
+          label="Search districts or states"
+          hint="Type to filter the list."
+        >
+          <div className="relative">
+            <Search
+              aria-hidden="true"
+              className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-ink-muted"
+            />
+            <Input
+              type="search"
+              className="pl-9"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Search by district or state"
+            />
+          </div>
+        </FormField>
+
+        {atLimit ? (
+          <p className="text-sm text-ink-secondary">
+            You have reached the 10-district limit. Remove a district to choose another.
+          </p>
+        ) : null}
+
+        {groups.length === 0 ? (
+          <p className="rounded-control border border-dashed border-line p-4 text-sm text-ink-secondary">
+            No districts match “{search.trim()}”.
+          </p>
+        ) : query.length > 0 ? (
+          <div className="space-y-5">
+            {groups.map(({ state, items }) => (
+              <fieldset key={state.id} className="space-y-3">
+                <legend className="text-sm font-semibold text-ink">{state.name}</legend>
+                <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                  {items.map((district) => {
+                    const checked = selectedIds.includes(district.id);
+
+                    return (
+                      <label
+                        key={district.id}
+                        className="flex min-h-11 items-center gap-3 rounded-control border border-line px-3 text-sm"
+                      >
+                        <input
+                          type="checkbox"
+                          className="size-5"
+                          checked={checked}
+                          disabled={!checked && atLimit}
+                          onChange={() => toggle(district.id)}
+                        />
+                        {district.name}
+                      </label>
+                    );
+                  })}
+                </div>
+              </fieldset>
+            ))}
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {groups.map(({ state, items }) => {
+              const open = expandedStateId === state.id;
+              const selectedInState = items.filter((district) =>
+                selectedIds.includes(district.id),
+              ).length;
+
+              return (
+                <section
+                  key={state.id}
+                  className="overflow-hidden rounded-control border border-line"
+                  aria-label={`Districts in ${state.name}`}
+                >
+                  <button
+                    type="button"
+                    className="flex min-h-14 w-full items-center justify-between gap-3 px-4 py-3 text-left hover:bg-subtle"
+                    aria-expanded={open}
+                    onClick={() => setExpandedStateId(open ? null : state.id)}
+                  >
+                    <span>
+                      <span className="block text-sm font-semibold text-ink">{state.name}</span>
+                      <span className="mt-0.5 block text-xs text-ink-secondary">
+                        {items.length} {items.length === 1 ? 'district' : 'districts'} ·{' '}
+                        {selectedInState} selected
+                      </span>
+                    </span>
+                    <ChevronDown
+                      aria-hidden="true"
+                      className={`size-4 shrink-0 text-ink-muted transition-transform ${
+                        open ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
+
+                  {open ? (
+                    <div className="grid gap-2 border-t border-line p-4 sm:grid-cols-2 lg:grid-cols-3">
+                      {items.map((district) => {
+                        const checked = selectedIds.includes(district.id);
+
+                        return (
+                          <label
+                            key={district.id}
+                            className="flex min-h-11 items-center gap-3 rounded-control border border-line px-3 text-sm"
+                          >
+                            <input
+                              type="checkbox"
+                              className="size-5"
+                              checked={checked}
+                              disabled={!checked && atLimit}
+                              onChange={() => toggle(district.id)}
+                            />
+                            {district.name}
+                          </label>
+                        );
+                      })}
+                    </div>
+                  ) : null}
+                </section>
+              );
+            })}
+          </div>
+        )}
+
+        <OnboardingActions
+          previous={previous}
+          primaryLabel="Save and continue"
+          primaryLoading={mutation.isPending}
+          primaryDisabled={selectedIds.length === 0}
+          hint={
+            selectedIds.length === 0
+              ? 'Choose at least one district.'
+              : 'Select up to 10 districts you can travel to.'
+          }
+          onPrimary={() => void persist('next')}
+        />
+      </CardContent>
+    </Card>
+  );
+}

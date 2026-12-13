@@ -1,0 +1,34 @@
+[Unit]
+Description=RBMTutorHire API
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=rbm
+Group=rbm
+WorkingDirectory=/opt/rbm/current
+EnvironmentFile=/etc/rbm/api.env
+ExecStart=/usr/bin/node /opt/rbm/current/dist/server.js
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+KillSignal=SIGTERM
+SyslogIdentifier=rbm-api
+StandardOutput=journal
+StandardError=journal
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictRealtime=true
+SystemCallArchitectures=native
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

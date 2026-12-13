@@ -1,0 +1,216 @@
+name: Deploy API
+
+on:
+  workflow_run:
+    workflows:
+      - CI
+    types:
+      - completed
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Target environment
+        required: true
+        default: staging
+        type: choice
+        options:
+          - staging
+          - production
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy-api-${{ github.event_name == 'workflow_dispatch' && inputs.environment || 'staging' }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build ARM64 artifact
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_branch == 'main')
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 25
+    outputs:
+      sha: ${{ steps.release.outputs.sha }}
+    env:
+      PRISMA_CLI_BINARY_TARGETS: linux-arm64-openssl-3.0.x
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - name: Capture release SHA
+        id: release
+        env:
+          RELEASE_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: echo "sha=${RELEASE_SHA}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Generate Prisma client
+        run: pnpm --filter @rbm/api db:generate
+
+      - name: Build contracts
+        run: pnpm --filter @rbm/contracts build
+
+      - name: Build API
+        run: pnpm --filter @rbm/api build
+
+      - name: Package API
+        run: bash infra/scripts/package-api.sh
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: rbm-api
+          path: |
+            deploy/rbm-api.tar.gz
+            deploy/rbm-api.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 7
+
+  deploy:
+    name: Deploy ${{ github.event_name == 'workflow_dispatch' && inputs.environment || 'staging' }}
+    needs:
+      - build
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_branch == 'main')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment:
+      name: ${{ github.event_name == 'workflow_dispatch' && inputs.environment || 'staging' }}
+    env:
+      ENVIRONMENT: ${{ github.event_name == 'workflow_dispatch' && inputs.environment || 'staging' }}
+      RELEASE_SHA: ${{ needs.build.outputs.sha }}
+      AWS_REGION: ${{ vars.AWS_REGION || 'ap-south-1' }}
+      AWS_ROLE_ARN: ${{ secrets.AWS_ROLE_ARN }}
+      AWS_DEPLOY_BUCKET: ${{ vars.AWS_DEPLOY_BUCKET }}
+      EC2_INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID }}
+      API_BASE_URL: ${{ vars.API_BASE_URL }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - name: Validate deployment configuration
+        run: |
+          : "${AWS_ROLE_ARN:?Set AWS_ROLE_ARN in the ${ENVIRONMENT} GitHub environment}"
+          : "${AWS_DEPLOY_BUCKET:?Set AWS_DEPLOY_BUCKET in the ${ENVIRONMENT} GitHub environment}"
+          : "${EC2_INSTANCE_ID:?Set EC2_INSTANCE_ID in the ${ENVIRONMENT} GitHub environment}"
+          : "${API_BASE_URL:?Set API_BASE_URL in the ${ENVIRONMENT} GitHub environment}"
+          : "${RELEASE_SHA:?Release SHA is missing}"
+
+      - name: Download artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: rbm-api
+          path: artifact
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ env.AWS_ROLE_ARN }}
+          role-session-name: rbm-api-deploy-${{ env.ENVIRONMENT }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Upload artifact to S3
+        run: |
+          artifact_key="api/${ENVIRONMENT}/${RELEASE_SHA}.tar.gz"
+          artifact_uri="s3://${AWS_DEPLOY_BUCKET}/${artifact_key}"
+          expected_sha256="$(awk '{print $1}' artifact/rbm-api.tar.gz.sha256)"
+          actual_sha256="$(sha256sum artifact/rbm-api.tar.gz | awk '{print $1}')"
+
+          test "${expected_sha256}" = "${actual_sha256}"
+
+          aws s3 cp artifact/rbm-api.tar.gz "${artifact_uri}" --sse AES256
+          aws s3 cp artifact/rbm-api.tar.gz.sha256 "${artifact_uri}.sha256" --sse AES256
+
+          {
+            echo "ARTIFACT_URI=${artifact_uri}"
+            echo "ARTIFACT_SHA256=${actual_sha256}"
+          } >> "$GITHUB_ENV"
+
+      - name: Deploy through SSM
+        run: |
+          deploy_command="$(mktemp)"
+          {
+            printf 'export ARTIFACT_URI=%q\n' "${ARTIFACT_URI}"
+            printf 'export RELEASE_SHA=%q\n' "${RELEASE_SHA}"
+            printf 'export ARTIFACT_SHA256=%q\n' "${ARTIFACT_SHA256}"
+            printf 'export HEALTH_URL=%q\n' "http://127.0.0.1:3000/healthz"
+            cat infra/ec2/deploy-release.sh
+          } > "${deploy_command}"
+
+          parameters="$(jq -Rs '{commands: [.]}' "${deploy_command}")"
+          command_id="$(aws ssm send-command \
+            --document-name "AWS-RunShellScript" \
+            --instance-ids "${EC2_INSTANCE_ID}" \
+            --comment "Deploy ${RELEASE_SHA:0:12} to ${ENVIRONMENT}" \
+            --timeout-seconds 900 \
+            --parameters "${parameters}" \
+            --query "Command.CommandId" \
+            --output text)"
+
+          echo "COMMAND_ID=${command_id}" >> "$GITHUB_ENV"
+
+      - name: Wait for SSM deployment
+        run: |
+          status="Pending"
+
+          for _ in $(seq 1 120); do
+            status="$(aws ssm get-command-invocation \
+              --command-id "${COMMAND_ID}" \
+              --instance-id "${EC2_INSTANCE_ID}" \
+              --query "Status" \
+              --output text 2>/dev/null || echo "Pending")"
+
+            case "${status}" in
+              Success|Failed|Cancelled|TimedOut|Undeliverable|Terminated)
+                break
+                ;;
+            esac
+
+            sleep 5
+          done
+
+          aws ssm get-command-invocation \
+            --command-id "${COMMAND_ID}" \
+            --instance-id "${EC2_INSTANCE_ID}" \
+            --query "StandardOutputContent" \
+            --output text || true
+
+          aws ssm get-command-invocation \
+            --command-id "${COMMAND_ID}" \
+            --instance-id "${EC2_INSTANCE_ID}" \
+            --query "StandardErrorContent" \
+            --output text || true
+
+          test "${status}" = "Success"
+
+      - name: Smoke test public health endpoint
+        run: |
+          health_url="${API_BASE_URL%/}/healthz"
+          response="$(curl -fsS --retry 5 --retry-delay 3 "${health_url}")"
+          printf '%s' "${response}" | jq -e '.success == true and .data.status == "ok"' >/dev/null
