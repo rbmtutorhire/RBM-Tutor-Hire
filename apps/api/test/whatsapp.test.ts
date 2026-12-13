@@ -39,12 +39,17 @@ let templatePrefix: string;
 let campaignPrefix: string;
 const importedPhones = new Set<string>();
 const registryTags = new Set<string>();
+const dbEnabled = config.DATABASE_URL !== undefined;
 
 function phoneFrom(offset: number): string {
   return `+9199${String((Date.now() + offset) % 100_000_000).padStart(8, '0')}`;
 }
 
 beforeAll(async () => {
+  if (!dbEnabled) {
+    return;
+  }
+
   db = getDb();
   const email = `whatsapp.admin.${Date.now()}@example.com`;
   const user = await db.users.create({
@@ -84,6 +89,10 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  if (!dbEnabled) {
+    return;
+  }
+
   await db.wa_imports.deleteMany({ where: { file_name: 'contacts.csv' } });
   await db.wa_tags.deleteMany({ where: { tag: { in: [...registryTags] } } });
   await db.wa_contacts.deleteMany({
@@ -117,7 +126,7 @@ describe('WhatsApp CSV and phone helpers', () => {
   });
 });
 
-describe('WhatsApp settings and contacts API', () => {
+describe.runIf(dbEnabled)('WhatsApp settings and contacts API', () => {
   it('returns defaults and masks empty credentials', async () => {
     const response = await supertest(app)
       .get('/v1/admin/whatsapp/settings')
@@ -730,7 +739,7 @@ describe('WhatsApp settings and contacts API', () => {
   });
 });
 
-describe('WhatsApp templates API', () => {
+describe.runIf(dbEnabled)('WhatsApp templates API', () => {
   const graphFetch = vi.fn();
 
   function graphResponse(body: unknown, status = 200): Response {
@@ -1439,7 +1448,7 @@ describe('WhatsApp templates API', () => {
   });
 });
 
-describe('WhatsApp sending and webhook processing', () => {
+describe.runIf(dbEnabled)('WhatsApp sending and webhook processing', () => {
   const sendPrefix = `send_${Date.now()}`;
   const sendPhones = new Set<string>();
   const webhookWamids = new Set<string>();
@@ -1920,7 +1929,7 @@ describe('WhatsApp sending and webhook processing', () => {
   });
 });
 
-describe('WhatsApp inbox API', () => {
+describe.runIf(dbEnabled)('WhatsApp inbox API', () => {
   const inboxPrefix = `inbox_${Date.now()}`;
   const inboxPhones = new Set<string>();
   const conversationIds: string[] = [];
@@ -2880,7 +2889,7 @@ describe('WhatsApp inbox API', () => {
   });
 });
 
-describe('WhatsApp campaign API', () => {
+describe.runIf(dbEnabled)('WhatsApp campaign API', () => {
   const tag = `${campaignPrefix}_audience`;
   const pastedTag = `${campaignPrefix}_pasted`;
   const phones: string[] = [];
