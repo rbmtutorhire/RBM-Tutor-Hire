@@ -1,5 +1,13 @@
 {
   "$schema": "https://turbo.build/schema.json",
+  "globalEnv": [
+    "API_ORIGIN",
+    "AUTH_JWT_SECRET",
+    "DATABASE_URL",
+    "INTERNAL_JOB_TOKEN",
+    "S3_*",
+    "TEST_DATABASE_URL"
+  ],
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
