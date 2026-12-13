@@ -1,7 +1,7 @@
 'use client';
 
 import type { WhatsappTagColor } from '@rbm/contracts';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Tags, X } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type RefObject } from 'react';
 
@@ -11,7 +11,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Spinner } from '@/components/ui/spinner';
 import { tagDotClasses } from '@/components/whatsapp/tag-color';
-import { api } from '@/lib/api-client';
+import { api, ApiError } from '@/lib/api-client';
 
 const MAX_TAGS = 40;
 const MAX_TAG_LENGTH = 40;
@@ -95,10 +95,17 @@ export function TagPickerFields({
   const errorId = useId();
   const listId = useId();
 
+  const queryClient = useQueryClient();
+
   const tagsQuery = useQuery({
     queryKey: ['whatsapp', 'contact-tags'],
     queryFn: () => api.admin.whatsapp.tags.list(),
     staleTime: 60_000,
+  });
+
+  const createTag = useMutation({
+    mutationFn: (tag: string) => api.admin.whatsapp.tags.create({ tag }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['whatsapp', 'contact-tags'] }),
   });
 
   const suggestions = tagsQuery.data?.tags ?? [];
@@ -147,6 +154,43 @@ export function TagPickerFields({
     onChange([...value, tag]);
     setSearch('');
     setError(null);
+  }
+
+  function createAndAdd(raw: string): void {
+    const tag = normalizeTag(raw);
+
+    if (tag.length === 0) {
+      setError('Enter a tag before adding it.');
+      return;
+    }
+
+    if (tag.length > MAX_TAG_LENGTH) {
+      setError(`A tag can be at most ${MAX_TAG_LENGTH} characters.`);
+      return;
+    }
+
+    if (selected.has(tag)) {
+      setSearch('');
+      setError('That tag is already added.');
+      return;
+    }
+
+    if (value.length >= maxTags) {
+      setError(`You can select at most ${maxTags} tags.`);
+      return;
+    }
+
+    createTag.mutate(tag, {
+      onSuccess: () => addTag(tag),
+      onError: (error) => {
+        if (error instanceof ApiError && error.code === 'TAG_ALREADY_EXISTS') {
+          addTag(tag);
+          return;
+        }
+
+        setError(error instanceof ApiError ? error.message : 'The tag could not be created.');
+      },
+    });
   }
 
   function removeTag(tag: string): void {
@@ -242,7 +286,7 @@ export function TagPickerFields({
               <li className="px-3 py-2 text-sm text-ink-muted">
                 {selected.has(normalizedSearch)
                   ? 'That tag is already added.'
-                  : `No matching tags. Press Enter to add "${normalizedSearch}".`}
+                  : `No matching tags yet. Press Enter to add, or use Create to save "${normalizedSearch}" for reuse.`}
               </li>
             ) : (
               filtered.map((suggestion, index) => (
@@ -279,8 +323,15 @@ export function TagPickerFields({
           type="button"
           variant="outline"
           className="min-h-11"
-          disabled={value.length >= maxTags}
-          onClick={() => addTag(search)}
+          loading={createTag.isPending}
+          disabled={value.length >= maxTags || createTag.isPending}
+          onClick={() => {
+            if (canCreate) {
+              createAndAdd(search);
+            } else {
+              addTag(search);
+            }
+          }}
         >
           {canCreate ? `Create "${normalizedSearch}"` : `Add "${normalizedSearch}"`}
         </Button>
