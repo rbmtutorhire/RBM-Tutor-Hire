@@ -245,8 +245,8 @@ describe('WhatsApp settings and contacts API', () => {
 
     expect(tags.body.data.tags).toEqual(
       expect.arrayContaining([
-        { tag: 'vip', contact_count: expect.any(Number) },
-        { tag: 'batch1', contact_count: 1 },
+        expect.objectContaining({ tag: 'vip', contact_count: expect.any(Number) }),
+        expect.objectContaining({ tag: 'batch1', contact_count: 1 }),
       ]),
     );
   });
@@ -265,7 +265,13 @@ describe('WhatsApp settings and contacts API', () => {
       .send({ tag: ` ${tag.toUpperCase()} ` })
       .expect(201);
 
-    expect(create.body.data).toEqual({ tag, contact_count: 0 });
+    expect(create.body.data).toEqual({
+      tag,
+      contact_count: 0,
+      archived_count: 0,
+      color: null,
+      description: null,
+    });
 
     const duplicate = await supertest(app)
       .post('/v1/admin/whatsapp/tags')
@@ -283,7 +289,9 @@ describe('WhatsApp settings and contacts API', () => {
       .set('Authorization', `Bearer ${accessToken}`)
       .expect(200);
 
-    expect(afterCreate.body.data.tags).toContainEqual({ tag, contact_count: 0 });
+    expect(afterCreate.body.data.tags).toContainEqual(
+      expect.objectContaining({ tag, contact_count: 0 }),
+    );
 
     const rename = await supertest(app)
       .post('/v1/admin/whatsapp/tags/action')
@@ -297,6 +305,8 @@ describe('WhatsApp settings and contacts API', () => {
       tag,
       new_tag: renamed,
       contacts_updated: 0,
+      color: null,
+      description: null,
     });
 
     const afterRename = await supertest(app)
@@ -305,7 +315,9 @@ describe('WhatsApp settings and contacts API', () => {
       .set('Authorization', `Bearer ${accessToken}`)
       .expect(200);
 
-    expect(afterRename.body.data.tags).toContainEqual({ tag: renamed, contact_count: 0 });
+    expect(afterRename.body.data.tags).toContainEqual(
+      expect.objectContaining({ tag: renamed, contact_count: 0 }),
+    );
     expect(afterRename.body.data.tags.some((item: { tag: string }) => item.tag === tag)).toBe(
       false,
     );
@@ -322,6 +334,8 @@ describe('WhatsApp settings and contacts API', () => {
       tag: renamed,
       new_tag: null,
       contacts_updated: 0,
+      color: null,
+      description: null,
     });
 
     const missing = await supertest(app)
@@ -369,6 +383,8 @@ describe('WhatsApp settings and contacts API', () => {
       tag: tagA,
       new_tag: tagB,
       contacts_updated: 1,
+      color: null,
+      description: null,
     });
 
     const firstAfterRename = await db.wa_contacts.findUniqueOrThrow({
@@ -428,6 +444,8 @@ describe('WhatsApp settings and contacts API', () => {
       tag: tagD,
       new_tag: null,
       contacts_updated: 2,
+      color: null,
+      description: null,
     });
 
     const [firstAfterDelete, secondAfterDelete] = await Promise.all([
@@ -455,6 +473,105 @@ describe('WhatsApp settings and contacts API', () => {
       .expect(400);
 
     expect(same.body.error.code).toBe('VALIDATION_ERROR');
+  });
+
+  it('auto-registers tags, updates tag metadata and bulk edits tags', async () => {
+    const suffix = String(Date.now()).slice(-6);
+    const firstPhone = phoneFrom(7);
+    const secondPhone = phoneFrom(8);
+    const autoTag = `auto-${suffix}`;
+    const addedTag = `bulk-add-${suffix}`;
+    const removedTag = `bulk-remove-${suffix}`;
+    registryTags.add(autoTag);
+    registryTags.add(addedTag);
+    registryTags.add(removedTag);
+    importedPhones.add(firstPhone);
+    importedPhones.add(secondPhone);
+
+    await db.wa_contacts.createMany({
+      data: [
+        { phone_e164: firstPhone, tags: [removedTag] },
+        { phone_e164: secondPhone, tags: [removedTag] },
+      ],
+    });
+
+    const first = await db.wa_contacts.findUniqueOrThrow({ where: { phone_e164: firstPhone } });
+    const second = await db.wa_contacts.findUniqueOrThrow({ where: { phone_e164: secondPhone } });
+
+    await supertest(app)
+      .put(`/v1/admin/whatsapp/contacts/${first.id}`)
+      .set('Origin', origin)
+      .set('Authorization', `Bearer ${accessToken}`)
+      .send({ tags: [removedTag, autoTag] })
+      .expect(200);
+
+    expect(await db.wa_tags.findUnique({ where: { tag: autoTag } })).not.toBeNull();
+
+    const meta = await supertest(app)
+      .post('/v1/admin/whatsapp/tags/action')
+      .set('Origin', origin)
+      .set('Authorization', `Bearer ${accessToken}`)
+      .send({ action: 'update', tag: autoTag, color: 'success', description: 'Automation tag' })
+      .expect(200);
+
+    expect(meta.body.data).toEqual({
+      action: 'update',
+      tag: autoTag,
+      new_tag: null,
+      contacts_updated: 0,
+      color: 'success',
+      description: 'Automation tag',
+    });
+
+    const list = await supertest(app)
+      .get('/v1/admin/whatsapp/tags')
+      .set('Origin', origin)
+      .set('Authorization', `Bearer ${accessToken}`)
+      .expect(200);
+
+    expect(list.body.data.tags).toContainEqual(
+      expect.objectContaining({
+        tag: autoTag,
+        contact_count: 1,
+        color: 'success',
+        description: 'Automation tag',
+      }),
+    );
+
+    const bulk = await supertest(app)
+      .post('/v1/admin/whatsapp/contacts/tags')
+      .set('Origin', origin)
+      .set('Authorization', `Bearer ${accessToken}`)
+      .send({
+        contact_ids: [first.id, second.id],
+        add_tags: [` ${addedTag.toUpperCase()} `],
+        remove_tags: [removedTag],
+      })
+      .expect(200);
+
+    expect(bulk.body.data).toEqual({
+      updated: 2,
+      skipped: 0,
+      added: [addedTag],
+      removed: [removedTag],
+    });
+
+    const [firstAfter, secondAfter] = await Promise.all([
+      db.wa_contacts.findUniqueOrThrow({ where: { phone_e164: firstPhone } }),
+      db.wa_contacts.findUniqueOrThrow({ where: { phone_e164: secondPhone } }),
+    ]);
+    expect(firstAfter.tags).toEqual([autoTag, addedTag]);
+    expect(secondAfter.tags).toEqual([addedTag]);
+    expect(await db.wa_tags.findUnique({ where: { tag: addedTag } })).not.toBeNull();
+
+    const invalid = await supertest(app)
+      .post('/v1/admin/whatsapp/contacts/tags')
+      .set('Origin', origin)
+      .set('Authorization', `Bearer ${accessToken}`)
+      .send({ contact_ids: [first.id] })
+      .expect(400);
+
+    expect(invalid.body.error.code).toBe('VALIDATION_ERROR');
   });
 
   it('archives selected contacts, filters archived contacts and restores with tags', async () => {
@@ -557,7 +674,9 @@ describe('WhatsApp settings and contacts API', () => {
       .set('Authorization', `Bearer ${accessToken}`)
       .expect(200);
 
-    expect(tagsAfterArchive.body.data.tags).toContainEqual({ tag: bulkTag, contact_count: 0 });
+    expect(tagsAfterArchive.body.data.tags).toContainEqual(
+      expect.objectContaining({ tag: bulkTag, contact_count: 0 }),
+    );
 
     const restoreBulk = await supertest(app)
       .post('/v1/admin/whatsapp/contacts/restore')
@@ -1351,6 +1470,7 @@ describe('WhatsApp sending and webhook processing', () => {
     wamid: string;
     status?: string;
     timestamp?: string;
+    errors?: Array<{ code: number; title?: string; message?: string }>;
   }): string {
     if (input.type === 'status') {
       return JSON.stringify({
@@ -1369,6 +1489,7 @@ describe('WhatsApp sending and webhook processing', () => {
                       status: input.status,
                       timestamp: input.timestamp ?? String(Math.floor(Date.now() / 1000)),
                       recipient_id: '918800000000',
+                      ...(input.errors === undefined ? {} : { errors: input.errors }),
                     },
                   ],
                 },
@@ -1751,6 +1872,50 @@ describe('WhatsApp sending and webhook processing', () => {
     expect(response.status).toBe(200);
     expect(await db.wa_messages.findFirstOrThrow({ where: { wamid } })).toMatchObject({
       status: 'delivered',
+    });
+  });
+
+  it('stores the Meta reason when an outbound message fails', async () => {
+    const phone = nextPhone(23);
+    const contact = await db.wa_contacts.create({
+      data: { phone_e164: phone, full_name: 'Failed Contact' },
+    });
+    const conversation = await db.wa_conversations.create({
+      data: { contact_id: contact.id, phone_e164: phone },
+    });
+    const wamid = `wamid.send.failed.${Date.now()}`;
+    webhookWamids.add(wamid);
+    const message = await db.wa_messages.create({
+      data: {
+        conversation_id: conversation.id,
+        direction: 'outbound',
+        kind: 'text',
+        body: 'Hello',
+        wamid,
+        status: 'sent',
+      },
+    });
+
+    const response = await postWebhook(
+      webhookPayload({
+        type: 'status',
+        wamid,
+        status: 'failed',
+        errors: [
+          {
+            code: 131026,
+            title: 'Message undeliverable',
+            message: 'Recipient has not opted in',
+          },
+        ],
+      }),
+    );
+
+    expect(response.status).toBe(200);
+    expect(await db.wa_messages.findUniqueOrThrow({ where: { id: message.id } })).toMatchObject({
+      status: 'failed',
+      error_code: '131026',
+      error_message: 'Recipient has not opted in',
     });
   });
 });
@@ -2432,6 +2597,42 @@ describe('WhatsApp inbox API', () => {
       .send({ body: 'No conversation' });
     expect(missing.status).toBe(404);
     expect(missing.body.error.code).toBe('CONVERSATION_NOT_FOUND');
+  });
+
+  it('deletes an internal note and rejects a second delete', async () => {
+    const created = await supertest(app)
+      .post(`/v1/admin/whatsapp/conversations/${openConversationId}/notes`)
+      .set('Authorization', `Bearer ${accessToken}`)
+      .set('Origin', origin)
+      .send({ body: 'Remove this note after the callback.' });
+
+    expect(created.status).toBe(201);
+
+    const noteId = created.body.data.note_id as string;
+    const deleted = await supertest(app)
+      .delete(`/v1/admin/whatsapp/conversations/${openConversationId}/notes/${noteId}`)
+      .set('Authorization', `Bearer ${accessToken}`)
+      .set('Origin', origin);
+
+    expect(deleted.status).toBe(204);
+
+    const thread = await supertest(app)
+      .get(`/v1/admin/whatsapp/conversations/${openConversationId}`)
+      .set('Authorization', `Bearer ${accessToken}`)
+      .set('Origin', origin);
+
+    expect(thread.status).toBe(200);
+    expect(thread.body.data.notes).not.toContainEqual(
+      expect.objectContaining({ note_id: noteId }),
+    );
+
+    const again = await supertest(app)
+      .delete(`/v1/admin/whatsapp/conversations/${openConversationId}/notes/${noteId}`)
+      .set('Authorization', `Bearer ${accessToken}`)
+      .set('Origin', origin);
+
+    expect(again.status).toBe(404);
+    expect(again.body.error.code).toBe('NOTE_NOT_FOUND');
   });
 
   it('retries a failed inbound media download and stores it', async () => {

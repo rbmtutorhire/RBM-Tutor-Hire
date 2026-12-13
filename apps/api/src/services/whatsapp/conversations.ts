@@ -67,6 +67,8 @@ type MessageRow = {
   download_status: string | null;
   wamid: string | null;
   status: string | null;
+  error_code: string | null;
+  error_message: string | null;
   sent_by: string | null;
   sent_at: Date;
   created_at: Date;
@@ -150,6 +152,8 @@ function toInboxMessage(row: MessageRow, localUrl: string | null): WhatsappInbox
     media: toInboxMedia(row, localUrl),
     wamid: row.wamid,
     status: status.success ? status.data : null,
+    error_code: row.error_code,
+    error_message: row.error_message,
     sent_by: row.sent_by,
     sent_at: row.sent_at.toISOString(),
     created_at: row.created_at.toISOString(),
@@ -279,6 +283,8 @@ export async function getWhatsappConversationThread(
         download_status: true,
         wamid: true,
         status: true,
+        error_code: true,
+        error_message: true,
         sent_by: true,
         sent_at: true,
         created_at: true,
@@ -360,6 +366,24 @@ export async function createWhatsappConversationNote(
     note_id: note.id,
     created_at: note.created_at.toISOString(),
   };
+}
+
+export async function deleteWhatsappConversationNote(
+  db: Db,
+  conversationId: string,
+  noteId: string,
+): Promise<void> {
+  const deleted = await db.wa_messages.deleteMany({
+    where: {
+      id: noteId,
+      conversation_id: conversationId,
+      direction: 'note',
+    },
+  });
+
+  if (deleted.count === 0) {
+    throw new ApiError('NOTE_NOT_FOUND', 'Note not found.');
+  }
 }
 
 export async function retryWhatsappConversationMedia(

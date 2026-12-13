@@ -2,12 +2,12 @@
 
 | Item | Details |
 | --- | --- |
-| Document | `docs/whatsapp/API.md` v1.21 |
-| Status | v1.21 (2026-12-13) |
+| Document | `docs/whatsapp/API.md` v1.23 |
+| Status | v1.23 (2026-12-13) |
 | Base | `/v1/admin/whatsapp` for operator routes; `/whatsapp/webhook` for Meta |
 | Inherits | Envelope, errors, list shape, pagination, conventions from `docs/API.md` §2 |
 
-**One line:** 35 active operator routes and one public webhook. `W07` is retired; IDs are not renumbered. Everything is under `admin` except the webhook, and the payloads use the main-set envelope unchanged.
+**One line:** 37 active operator routes and one public webhook. `W07` is retired; IDs are not renumbered. Everything is under `admin` except the webhook, and the payloads use the main-set envelope unchanged.
 
 ## Doc set
 
@@ -61,6 +61,7 @@ Siblings in this module: `docs/whatsapp/README.md`, `docs/whatsapp/PRD.md`, `doc
 | W34 | POST | `/v1/admin/whatsapp/contacts/archive` | Archive selected contacts or all active contacts with a tag |
 | W35 | POST | `/v1/admin/whatsapp/contacts/restore` | Restore archived contacts with one or more tags |
 | W36 | GET | `/v1/admin/whatsapp/templates/{id}` | Get one template by id |
+| W37 | DELETE | `/v1/admin/whatsapp/conversations/{id}/notes/{note_id}` | Delete an internal note |
 | WH | GET/POST | `/whatsapp/webhook` | Meta verification and delivery callback |
 
 ## W2. Common payload shapes
@@ -374,14 +375,14 @@ Query: `before` (ISO cursor for paging older messages).
   "data": {
     "conversation": { },
     "window": { "is_open": true, "expires_at": "2026-12-11T09:05:00Z" },
-    "messages": [{ "message_id": "uuid", "direction": "inbound", "kind": "text", "body": "Hi", "media": null, "wamid": "wamid...", "status": null, "sent_by": null, "sent_at": "2026-12-10T09:00:00Z", "created_at": "2026-12-10T09:00:01Z" }],
+    "messages": [{ "message_id": "uuid", "direction": "inbound", "kind": "text", "body": "Hi", "media": null, "wamid": "wamid...", "status": null, "error_code": null, "error_message": null, "sent_by": null, "sent_at": "2026-12-10T09:00:00Z", "created_at": "2026-12-10T09:00:01Z" }],
     "notes": [{ "note_id": "uuid", "body": "Follow up Monday", "author": "admin", "created_at": "2026-12-10T09:01:00Z" }],
     "has_more": false
   }
 }
 ```
 
-`messages[].kind`: `text`, `image`, `document`, `audio`, `video`, `sticker`, `location`, `button_reply`, `list_reply`, `template`, `unsupported`. `media`: `{ media_id, mime_type, file_name, local_url, download_status }` or `null`. `local_url` is a short-lived signed URL for stored inbound media and `null` otherwise; there is no separate presign route. `messages` and `notes` are separate lists, each ordered by `sent_at` descending. The inbox shows notes in a separate panel, not between messages (`W-D40`). `before` is the `sent_at` of the oldest row already shown.
+`messages[].kind`: `text`, `image`, `document`, `audio`, `video`, `sticker`, `location`, `button_reply`, `list_reply`, `template`, `unsupported`. `messages[].status` is `sent`, `delivered`, `read`, `failed` or `null` (inbound). When an outbound send fails, `error_code` and `error_message` carry Meta's reason; both are `null` otherwise. `media`: `{ media_id, mime_type, file_name, local_url, download_status }` or `null`. `local_url` is a short-lived signed URL for stored inbound media and `null` otherwise; there is no separate presign route. `messages` and `notes` are separate lists, each ordered by `sent_at` descending. The inbox shows notes in a separate panel, not between messages (`W-D40`). `before` is the `sent_at` of the oldest row already shown.
 
 A `location` message stores `latitude,longitude` text in `body` (`W-D46`); the inbox turns it into a map link.
 
@@ -403,6 +404,10 @@ Outbound `image` and `document` are deferred for the first release (`W-D32`). A 
 ### W20 `POST /v1/admin/whatsapp/conversations/{id}/notes`
 
 Body `{ "body": "string" }` (1–1000 chars, `W-D64`). **Success 201:** `{ note_id, created_at }`. Never sent to WhatsApp.
+
+### W37 `DELETE /v1/admin/whatsapp/conversations/{id}/notes/{note_id}`
+
+Permanently deletes one internal note from the conversation. Only rows created by W20 (`direction = note`) can be deleted. **Success 204.** **Errors:** `404 CONVERSATION_NOT_FOUND`; `404 NOTE_NOT_FOUND`.
 
 ### W21 `POST /v1/admin/whatsapp/conversations/{id}/read`
 
@@ -463,31 +468,32 @@ Body: any subset of `promotional_words`, `short_link_domains`, `optout_words`, `
 
 ### W31 `GET /v1/admin/whatsapp/tags`
 
-Returns every reusable tag from `wa_tags` plus every tag used on an active contact, with usage counts for the import tag picker and the contacts tag manager. Archived contacts do not contribute to `contact_count`. A reusable tag with no active contacts, including a tag retained after archiving all its contacts, has `contact_count: 0`. Sort by `contact_count` descending, then `tag` ascending.
+Returns every reusable tag from `wa_tags` plus every tag used on an active contact, with usage counts and optional presentation metadata for the import tag picker and the contacts tag manager. Archived contacts do not contribute to `contact_count`; their usage is reported separately as `archived_count`. A reusable tag with no active contacts, including a tag retained after archiving all its contacts, has `contact_count: 0`. `color` is one of `neutral`, `primary`, `success`, `warning`, `danger`, `info` or `accent`; both `color` and `description` are `null` when unset. Sort by `contact_count` descending, then `tag` ascending.
 
-**Success 200:** `{ "tags": [{ "tag": "vip", "contact_count": 42 }, { "tag": "priority", "contact_count": 0 }] }`.
+**Success 200:** `{ "tags": [{ "tag": "vip", "contact_count": 42, "archived_count": 3, "color": "warning", "description": "High-value customers" }, { "tag": "priority", "contact_count": 0, "archived_count": 0, "color": null, "description": null }] }`.
 
 ### W32 `POST /v1/admin/whatsapp/tags/action`
 
-Renames or deletes one tag across every contact and in the reusable-tag registry. Tags are trimmed and lower-cased before the match. Import history (`wa_imports.tags`) is not changed.
+Renames, updates metadata or deletes one tag across every contact and in the reusable-tag registry. Tags are trimmed and lower-cased before the match. Import history (`wa_imports.tags`) is not changed.
 
 Body (rename): `{ "action": "rename", "tag": "vip", "new_tag": "priority" }`.
+Body (update): `{ "action": "update", "tag": "vip", "color": "warning", "description": "High-value customers" }`. Both `color` and `description` are optional; omit or send `null` to leave a field unchanged. `color` must be one of `neutral`, `primary`, `success`, `warning`, `danger`, `info` or `accent`; `description` is trimmed and limited to 120 characters.
 Body (delete): `{ "action": "delete", "tag": "vip" }`.
 
-A rename to a tag that already exists merges both tags on each affected contact, deduplicates the array and keeps one reusable tag. A delete removes the tag from archived contacts and from the registry, but is blocked while any active contact still uses it. A registry-only or archived-only tag can be deleted with `contacts_updated` equal to the archived rows rewritten (or `0`).
+A rename to a tag that already exists merges both tags on each affected contact, deduplicates the array and keeps one reusable tag; the surviving reusable tag keeps its metadata. An update changes only `wa_tags` metadata and does not rewrite contacts. A delete removes the tag from archived contacts and from the registry, but is blocked while any active contact still uses it. A registry-only or archived-only tag can be deleted with `contacts_updated` equal to the archived rows rewritten (or `0`).
 
-**Success 200:** `{ "action": "rename", "tag": "vip", "new_tag": "priority", "contacts_updated": 42 }`; delete returns `new_tag: null`.
-**Errors:** `400 VALIDATION_ERROR` when a tag is empty or over 40 characters, or when `new_tag` equals `tag`; `404 TAG_NOT_FOUND` when neither a contact nor the registry has the tag; `409 TAG_IN_USE` when active contacts still use the tag.
+**Success 200:** rename returns `{ "action": "rename", "tag": "vip", "new_tag": "priority", "contacts_updated": 42, "color": null, "description": null }`; update returns `{ "action": "update", "tag": "vip", "new_tag": null, "contacts_updated": 0, "color": "warning", "description": "High-value customers" }`; delete returns `new_tag: null` with `color` and `description` `null`.
+**Errors:** `400 VALIDATION_ERROR` when a tag is empty or over 40 characters, when `new_tag` equals `tag`, or when `color`/`description` is invalid; `404 TAG_NOT_FOUND` when neither a contact nor the registry has the tag; `409 TAG_IN_USE` when active contacts still use the tag.
 
 ### W33 `POST /v1/admin/whatsapp/tags`
 
 Adds a reusable tag that can exist with 0 contacts. The value is trimmed and lower-cased. Use this from **Manage tags**; creating a tag does not assign it to any contact.
 
-Body: `{ "tag": "priority" }`.
+Body: `{ "tag": "priority", "color": "success", "description": "Follow up this week" }`. `color` and `description` are optional; `color` must be one of `neutral`, `primary`, `success`, `warning`, `danger`, `info` or `accent`; `description` is trimmed and limited to 120 characters.
 
-**Success 201:** `{ "tag": "priority", "contact_count": 0 }`.
+**Success 201:** `{ "tag": "priority", "contact_count": 0, "archived_count": 0, "color": "success", "description": "Follow up this week" }`.
 
-**Errors:** `400 VALIDATION_ERROR` when the tag is empty or over 40 characters; `409 TAG_ALREADY_EXISTS` when the tag is already in the registry or already used by any contact.
+**Errors:** `400 VALIDATION_ERROR` when the tag is empty or over 40 characters, or when `color`/`description` is invalid; `409 TAG_ALREADY_EXISTS` when the tag is already in the registry or already used by any contact.
 
 ### W34 `POST /v1/admin/whatsapp/contacts/archive`
 
@@ -508,6 +514,15 @@ Body: `{ "contact_ids": ["uuid"], "tags": ["priority"] }`. `contact_ids` is dedu
 
 **Success 200:** `{ "restored": 2, "skipped": 0 }`.
 **Errors:** `400 VALIDATION_ERROR` when no tags are supplied or the body is invalid; `404 CONTACT_NOT_FOUND` when none of the ids are archived.
+
+### W38 `POST /v1/admin/whatsapp/contacts/tags`
+
+Adds tags to and/or removes tags from up to 200 selected contacts in one request. Tags are trimmed, lower-cased and deduplicated. Add tags are created in `wa_tags` if new; removed tags stay in the registry. Archived contacts and contacts that would not change are skipped. At least one of `add_tags` or `remove_tags` is required.
+
+Body: `{ "contact_ids": ["uuid"], "add_tags": ["vip"], "remove_tags": ["cold"] }`. `contact_ids` is deduplicated and limited to 200; each tag list is limited to 40 tags.
+
+**Success 200:** `{ "updated": 12, "skipped": 1, "added": ["vip"], "removed": ["cold"] }`. `updated` counts contacts whose tags changed; `skipped` counts archived, unchanged or missing ids; `added` and `removed` echo the normalized tags applied.
+**Errors:** `400 VALIDATION_ERROR` when neither `add_tags` nor `remove_tags` is supplied, or a tag is empty or over 40 characters.
 
 ## W8. Webhook (public)
 
@@ -565,6 +580,7 @@ Query `hub.mode`, `hub.verify_token`, `hub.challenge`.
 | `TEMPLATE_NOT_FOUND` | 404 | No local template with that id |
 | `CAMPAIGN_NOT_FOUND` | 404 | No campaign with that id |
 | `MESSAGE_NOT_FOUND` | 404 | No message with that id in that conversation |
+| `NOTE_NOT_FOUND` | 404 | No internal note with that id in that conversation |
 | `PHONE_IMMUTABLE` | 400 | Attempt to change `phone_e164` |
 | `CSV_HEADER_MISMATCH` | 400 | A mapped column is not in the file |
 | `PHONE_NOT_NORMALISABLE` | 400 | A row's phone cannot become E.164 (reported per row) |
@@ -624,6 +640,8 @@ Operator routes follow `docs/API.md` §15.2. The webhook is exempt from API rate
 | v1.19 | 2026-12-13 | Clarified W22 success values, idempotent stored media, signed `local_url` exposure on stored inbound media, and `MEDIA_TOO_LARGE`/`WHATSAPP_NOT_CONFIGURED` errors. |
 | v1.20 | 2026-12-13 | Corrected W15 transitions: `start` schedules a draft, only `W-J1` moves `scheduled → running`, and `cancel` is limited to scheduled, running or paused campaigns. |
 | v1.21 | 2026-12-13 | Clarified that W19 cannot send templates with dynamic URL buttons; the picker hides them and direct sends return `TEMPLATE_VARIABLES_MISMATCH`. |
+| v1.22 | 2026-12-13 | Added W37 delete internal note; documented failed-message `error_code` / `error_message` on W18. |
+| v1.23 | 2026-12-13 | Tag colour and description metadata on W31/W32/W33, the W32 `update` action, tag auto-registration from W06 and imports, and W38 bulk add/remove tags on selected contacts. |
 
 
 

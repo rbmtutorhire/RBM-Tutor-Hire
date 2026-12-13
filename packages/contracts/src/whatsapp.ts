@@ -54,9 +54,26 @@ export const whatsappContactListResponseSchema = z.object({
 
 export type WhatsappContactListResponse = z.infer<typeof whatsappContactListResponseSchema>;
 
+export const whatsappTagColorSchema = z.enum([
+  'neutral',
+  'primary',
+  'success',
+  'warning',
+  'danger',
+  'info',
+  'accent',
+]);
+
+export type WhatsappTagColor = z.infer<typeof whatsappTagColorSchema>;
+
+export const whatsappTagDescriptionSchema = z.string().trim().min(1).max(120);
+
 export const whatsappContactTagUsageSchema = z.object({
   tag: z.string(),
   contact_count: z.number().int().nonnegative(),
+  archived_count: z.number().int().nonnegative(),
+  color: whatsappTagColorSchema.nullable(),
+  description: z.string().nullable(),
 });
 
 export type WhatsappContactTagUsage = z.infer<typeof whatsappContactTagUsageSchema>;
@@ -69,9 +86,18 @@ export type WhatsappContactTagListResponse = z.infer<typeof whatsappContactTagLi
 
 export const whatsappTagCreateSchema = z.object({
   tag: whatsappTagSchema,
+  color: whatsappTagColorSchema.nullable().optional(),
+  description: whatsappTagDescriptionSchema.nullable().optional(),
 });
 
 export type WhatsappTagCreate = z.infer<typeof whatsappTagCreateSchema>;
+
+export const whatsappTagUpdateSchema = z.object({
+  action: z.literal('update'),
+  tag: whatsappTagSchema,
+  color: whatsappTagColorSchema.nullable().optional(),
+  description: whatsappTagDescriptionSchema.nullable().optional(),
+});
 
 export const whatsappTagActionSchema = z.discriminatedUnion('action', [
   z.object({
@@ -83,15 +109,18 @@ export const whatsappTagActionSchema = z.discriminatedUnion('action', [
     action: z.literal('delete'),
     tag: whatsappTagSchema,
   }),
+  whatsappTagUpdateSchema,
 ]);
 
 export type WhatsappTagAction = z.infer<typeof whatsappTagActionSchema>;
 
 export const whatsappTagActionResponseSchema = z.object({
-  action: z.enum(['rename', 'delete']),
+  action: z.enum(['rename', 'delete', 'update']),
   tag: z.string(),
   new_tag: z.string().nullable(),
   contacts_updated: z.number().int().nonnegative(),
+  color: whatsappTagColorSchema.nullable().optional(),
+  description: z.string().nullable().optional(),
 });
 
 export type WhatsappTagActionResponse = z.infer<typeof whatsappTagActionResponseSchema>;
@@ -134,12 +163,44 @@ export const whatsappContactRestoreResponseSchema = z.object({
 
 export type WhatsappContactRestoreResponse = z.infer<typeof whatsappContactRestoreResponseSchema>;
 
+export const whatsappContactBulkTagsSchema = z
+  .object({
+    contact_ids: z.array(z.uuid()).min(1).max(200),
+    add_tags: z.array(whatsappTagSchema).max(40).optional(),
+    remove_tags: z.array(whatsappTagSchema).max(40).optional(),
+  })
+  .superRefine((input, context) => {
+    const hasAdd = (input.add_tags?.length ?? 0) > 0;
+    const hasRemove = (input.remove_tags?.length ?? 0) > 0;
+
+    if (!hasAdd && !hasRemove) {
+      context.addIssue({
+        code: 'custom',
+        path: ['add_tags'],
+        message: 'add or remove at least one tag',
+      });
+    }
+  });
+
+export type WhatsappContactBulkTags = z.infer<typeof whatsappContactBulkTagsSchema>;
+
+export const whatsappContactBulkTagsResponseSchema = z.object({
+  updated: z.number().int().nonnegative(),
+  skipped: z.number().int().nonnegative(),
+  added: z.array(z.string()).max(40),
+  removed: z.array(z.string()).max(40),
+});
+
+export type WhatsappContactBulkTagsResponse = z.infer<
+  typeof whatsappContactBulkTagsResponseSchema
+>;
+
 export const whatsappContactUpdateSchema = z
   .object({
     full_name: z.string().trim().max(100).nullable().optional(),
     email: z.string().trim().email().max(320).nullable().optional(),
     city: z.string().trim().max(120).nullable().optional(),
-    tags: z.array(whatsappTagSchema).optional(),
+    tags: z.array(whatsappTagSchema).max(40).optional(),
     attributes: z.record(z.string(), z.string()).optional(),
     opt_in: z.boolean().optional(),
     opt_in_source: z.enum(['csv', 'manual', 'inbound_reply']).nullable().optional(),
@@ -886,6 +947,8 @@ export const whatsappInboxMessageSchema = z.object({
   media: whatsappInboxMediaSchema.nullable(),
   wamid: z.string().nullable(),
   status: whatsappInboxMessageStatusSchema.nullable(),
+  error_code: z.string().nullable(),
+  error_message: z.string().nullable(),
   sent_by: z.string().nullable(),
   sent_at: z.iso.datetime({ offset: true }),
   created_at: z.iso.datetime({ offset: true }),

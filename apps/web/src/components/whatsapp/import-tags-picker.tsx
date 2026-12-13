@@ -1,5 +1,6 @@
 'use client';
 
+import type { WhatsappTagColor } from '@rbm/contracts';
 import { useQuery } from '@tanstack/react-query';
 import { Tags, X } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type RefObject } from 'react';
@@ -9,6 +10,7 @@ import { FilterSheet } from '@/components/ui/filter-sheet';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Spinner } from '@/components/ui/spinner';
+import { tagDotClasses } from '@/components/whatsapp/tag-color';
 import { api } from '@/lib/api-client';
 
 const MAX_TAGS = 40;
@@ -18,7 +20,24 @@ function normalizeTag(value: string): string {
   return value.trim().toLowerCase();
 }
 
-function TagChips({ tags, onRemove }: { tags: string[]; onRemove?: (tag: string) => void }) {
+function TagDot({ color }: { color: WhatsappTagColor | null | undefined }) {
+  return (
+    <span
+      aria-hidden="true"
+      className={`inline-block size-2 shrink-0 rounded-full ${tagDotClasses(color)}`}
+    />
+  );
+}
+
+function TagChips({
+  tags,
+  onRemove,
+  colorFor,
+}: {
+  tags: string[];
+  onRemove?: (tag: string) => void;
+  colorFor?: (tag: string) => WhatsappTagColor | null | undefined;
+}) {
   if (tags.length === 0) {
     return <p className="text-sm text-ink-muted">No tags selected.</p>;
   }
@@ -30,6 +49,7 @@ function TagChips({ tags, onRemove }: { tags: string[]; onRemove?: (tag: string)
           key={tag}
           className="inline-flex min-h-8 items-center gap-1 rounded-full border border-line bg-subtle px-3 text-xs font-medium text-ink"
         >
+          <TagDot color={colorFor?.(tag)} />
           {tag}
           {onRemove === undefined ? null : (
             <button
@@ -52,18 +72,28 @@ export function TagPickerFields({
   onChange,
   inputRef,
   maxTags = MAX_TAGS,
+  searchLabel = 'Search or create a tag',
+  placeholder = 'Type a tag and press Enter',
+  selectedLabel = 'Selected',
+  suggestionsLabel = 'Suggestions',
 }: {
   value: string[];
   onChange: (tags: string[]) => void;
   inputRef?: RefObject<HTMLInputElement | null>;
   maxTags?: number;
+  searchLabel?: string;
+  placeholder?: string;
+  selectedLabel?: string;
+  suggestionsLabel?: string;
 }) {
   const [search, setSearch] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [activeIndex, setActiveIndex] = useState(-1);
   const fallbackInputRef = useRef<HTMLInputElement>(null);
   const fieldInputRef = inputRef ?? fallbackInputRef;
   const inputId = useId();
   const errorId = useId();
+  const listId = useId();
 
   const tagsQuery = useQuery({
     queryKey: ['whatsapp', 'contact-tags'],
@@ -72,17 +102,23 @@ export function TagPickerFields({
   });
 
   const suggestions = tagsQuery.data?.tags ?? [];
-  const normalizedSearch = normalizeTag(search);
   const selected = new Set(value);
+  const normalizedSearch = normalizeTag(search);
   const filtered = suggestions.filter(
     (suggestion) =>
       !selected.has(suggestion.tag) &&
       (normalizedSearch === '' || suggestion.tag.includes(normalizedSearch)),
   );
+  const colorByTag = new Map(suggestions.map((suggestion) => [suggestion.tag, suggestion.color]));
   const canCreate =
     normalizedSearch.length > 0 &&
     !selected.has(normalizedSearch) &&
     !suggestions.some((suggestion) => suggestion.tag === normalizedSearch);
+  const showList = normalizedSearch.length > 0;
+
+  useEffect(() => {
+    setActiveIndex(-1);
+  }, [search, value.length]);
 
   function addTag(raw: string): void {
     const tag = normalizeTag(raw);
@@ -99,7 +135,7 @@ export function TagPickerFields({
 
     if (selected.has(tag)) {
       setSearch('');
-      setError(null);
+      setError('That tag is already added.');
       return;
     }
 
@@ -118,28 +154,66 @@ export function TagPickerFields({
     setError(null);
   }
 
+  function handleKeyDown(event: React.KeyboardEvent<HTMLInputElement>): void {
+    if (event.key === 'ArrowDown' && filtered.length > 0) {
+      event.preventDefault();
+      setActiveIndex((index) => Math.min(index + 1, filtered.length - 1));
+      return;
+    }
+
+    if (event.key === 'ArrowUp' && filtered.length > 0) {
+      event.preventDefault();
+      setActiveIndex((index) => Math.max(index - 1, 0));
+      return;
+    }
+
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      const active = activeIndex >= 0 ? filtered[activeIndex] : undefined;
+
+      if (active !== undefined) {
+        addTag(active.tag);
+        return;
+      }
+
+      if (normalizedSearch.length > 0) {
+        addTag(search);
+      }
+
+      return;
+    }
+
+    if (event.key === 'Escape') {
+      setSearch('');
+      setActiveIndex(-1);
+      setError(null);
+    }
+  }
+
   return (
     <div className="space-y-4">
       <div className="space-y-1.5">
-        <Label htmlFor={inputId}>Search or create a tag</Label>
+        <Label htmlFor={inputId}>{searchLabel}</Label>
         <Input
           ref={fieldInputRef}
           id={inputId}
           value={search}
           maxLength={MAX_TAG_LENGTH}
-          placeholder="Type a tag and press Enter"
+          placeholder={placeholder}
+          role="combobox"
+          aria-expanded={showList}
+          aria-controls={showList ? listId : undefined}
+          aria-autocomplete="list"
+          aria-activedescendant={
+            activeIndex >= 0 ? `${listId}-option-${activeIndex}` : undefined
+          }
           aria-describedby={error === null ? undefined : errorId}
           aria-invalid={error === null ? undefined : true}
           onChange={(event) => {
             setSearch(event.target.value);
             setError(null);
           }}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' && normalizedSearch.length > 0) {
-              event.preventDefault();
-              addTag(search);
-            }
-          }}
+          onKeyDown={handleKeyDown}
         />
         <p className="text-xs text-ink-muted">
           {value.length} of {maxTags} tags selected. Each tag is up to {MAX_TAG_LENGTH} characters.
@@ -149,6 +223,55 @@ export function TagPickerFields({
             {error}
           </p>
         )}
+        {showList ? (
+          <ul
+            id={listId}
+            role="listbox"
+            aria-label={suggestionsLabel}
+            className="max-h-56 space-y-1 overflow-y-auto rounded-control border border-line bg-surface p-1 shadow-raised"
+          >
+            {tagsQuery.isPending ? (
+              <li className="flex justify-center py-3">
+                <Spinner className="size-4" />
+              </li>
+            ) : tagsQuery.isError ? (
+              <li className="px-3 py-2 text-sm text-ink-secondary">
+                Suggestions are unavailable. You can still add this tag.
+              </li>
+            ) : filtered.length === 0 ? (
+              <li className="px-3 py-2 text-sm text-ink-muted">
+                {selected.has(normalizedSearch)
+                  ? 'That tag is already added.'
+                  : `No matching tags. Press Enter to add "${normalizedSearch}".`}
+              </li>
+            ) : (
+              filtered.map((suggestion, index) => (
+                <li key={suggestion.tag} role="none">
+                  <button
+                    type="button"
+                    id={`${listId}-option-${index}`}
+                    role="option"
+                    aria-selected={index === activeIndex}
+                    className={`flex min-h-11 w-full items-center justify-between gap-2 rounded-control px-3 text-left text-sm text-ink hover:bg-subtle ${
+                      index === activeIndex ? 'bg-subtle' : ''
+                    }`}
+                    onMouseEnter={() => setActiveIndex(index)}
+                    onClick={() => addTag(suggestion.tag)}
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      <TagDot color={suggestion.color} />
+                      <span className="break-all">{suggestion.tag}</span>
+                    </span>
+                    <span className="shrink-0 text-xs text-ink-muted">
+                      {suggestion.contact_count}{' '}
+                      {suggestion.contact_count === 1 ? 'contact' : 'contacts'}
+                    </span>
+                  </button>
+                </li>
+              ))
+            )}
+          </ul>
+        ) : null}
       </div>
 
       {normalizedSearch.length > 0 ? (
@@ -164,44 +287,8 @@ export function TagPickerFields({
       ) : null}
 
       <div className="space-y-2">
-        <h3 className="text-sm font-semibold text-ink">Selected</h3>
-        <TagChips tags={value} onRemove={removeTag} />
-      </div>
-
-      <div className="space-y-2">
-        <h3 className="text-sm font-semibold text-ink">Suggestions</h3>
-        {tagsQuery.isPending ? (
-          <div className="flex justify-center py-4">
-            <Spinner className="size-5" />
-          </div>
-        ) : tagsQuery.isError ? (
-          <p className="text-sm text-ink-secondary">
-            Suggestions are unavailable. You can still create a tag above.
-          </p>
-        ) : filtered.length === 0 ? (
-          <p className="text-sm text-ink-muted">
-            {suggestions.length === 0
-              ? 'No tags yet. Create the first one above.'
-              : 'No matching tags.'}
-          </p>
-        ) : (
-          <ul className="max-h-56 space-y-1 overflow-y-auto rounded-control border border-line p-1">
-            {filtered.map((suggestion) => (
-              <li key={suggestion.tag}>
-                <button
-                  type="button"
-                  className="flex min-h-11 w-full items-center justify-between gap-2 rounded-control px-3 text-left text-sm text-ink hover:bg-subtle"
-                  onClick={() => addTag(suggestion.tag)}
-                >
-                  <span>{suggestion.tag}</span>
-                  <span className="text-xs text-ink-muted">
-                    {suggestion.contact_count} contacts
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
+        <h3 className="text-sm font-semibold text-ink">{selectedLabel}</h3>
+        <TagChips tags={value} onRemove={removeTag} colorFor={(tag) => colorByTag.get(tag)} />
       </div>
     </div>
   );
@@ -219,6 +306,16 @@ export function ImportTagsPicker({
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<string[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  const tagsQuery = useQuery({
+    queryKey: ['whatsapp', 'contact-tags'],
+    queryFn: () => api.admin.whatsapp.tags.list(),
+    staleTime: 60_000,
+  });
+
+  const colorByTag = new Map(
+    (tagsQuery.data?.tags ?? []).map((suggestion) => [suggestion.tag, suggestion.color]),
+  );
 
   useEffect(() => {
     if (open) {
@@ -251,7 +348,7 @@ export function ImportTagsPicker({
         Required. Choose at least one tag before previewing. Tags apply only to contacts created by
         this import; existing contacts are skipped unchanged.
       </p>
-      <TagChips tags={value} />
+      <TagChips tags={value} colorFor={(tag) => colorByTag.get(tag)} />
 
       <FilterSheet
         open={open}

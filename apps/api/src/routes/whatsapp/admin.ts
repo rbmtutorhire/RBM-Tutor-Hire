@@ -4,6 +4,7 @@ import {
   whatsappCampaignListQuerySchema,
   whatsappCampaignPreviewSchema,
   whatsappContactArchiveSchema,
+  whatsappContactBulkTagsSchema,
   whatsappContactListQuerySchema,
   whatsappContactRestoreSchema,
   whatsappContactUpdateSchema,
@@ -45,6 +46,7 @@ import {
 } from '../../services/whatsapp/campaigns.js';
 import {
   createWhatsappConversationNote,
+  deleteWhatsappConversationNote,
   getWhatsappConversationThread,
   listWhatsappConversations,
   markWhatsappConversationRead,
@@ -54,6 +56,7 @@ import {
 } from '../../services/whatsapp/conversations.js';
 import {
   archiveWhatsappContacts,
+  bulkUpdateWhatsappContactTags,
   createWhatsappTag,
   getWhatsappContact,
   listWhatsappContactTags,
@@ -115,6 +118,16 @@ function messageIdFrom(request: Request): string {
   }
 
   return messageId.data;
+}
+
+function noteIdFrom(request: Request): string {
+  const noteId = contactIdSchema.safeParse(request.params.note_id);
+
+  if (!noteId.success) {
+    throw new ApiError('NOTE_NOT_FOUND', 'Note not found.');
+  }
+
+  return noteId.data;
 }
 
 const upload = multer({
@@ -297,6 +310,13 @@ whatsappAdminRouter.post('/contacts/restore', async (request, response) => {
   response.status(200).json({ success: true, data: result });
 });
 
+whatsappAdminRouter.post('/contacts/tags', async (request, response) => {
+  const input = parseBody(whatsappContactBulkTagsSchema, request);
+  const result = await bulkUpdateWhatsappContactTags(getDb(), input);
+
+  response.status(200).json({ success: true, data: result });
+});
+
 whatsappAdminRouter.get('/contacts/:id', async (request, response) => {
   const contactId = contactIdSchema.safeParse(request.params.id);
 
@@ -464,6 +484,16 @@ whatsappAdminRouter.post('/conversations/:id/notes', async (request, response) =
   );
 
   response.status(201).json({ success: true, data: result });
+});
+
+whatsappAdminRouter.delete('/conversations/:id/notes/:note_id', async (request, response) => {
+  await deleteWhatsappConversationNote(
+    getDb(),
+    conversationIdFrom(request),
+    noteIdFrom(request),
+  );
+
+  response.status(204).send();
 });
 
 whatsappAdminRouter.post(

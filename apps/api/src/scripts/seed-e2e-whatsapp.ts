@@ -4,6 +4,11 @@ import { closeDb, getDb } from '../lib/db.js';
 const email = 'e2e-whatsapp@example.com';
 const password = 'E2ePassword123!';
 const phone = '+919900009999';
+const closedPhone = '+919900009998';
+const plainTemplateName = 'e2e_inbox_plain';
+const dynamicTemplateName = 'e2e_inbox_dynamic_url';
+const retryReadyCampaignName = 'E2E Retry Ready';
+const retryExhaustedCampaignName = 'E2E Retry Exhausted';
 
 async function main(): Promise<void> {
   const db = getDb();
@@ -49,24 +54,47 @@ async function main(): Promise<void> {
           },
         });
 
-  const existingContact = await db.wa_contacts.findUnique({ where: { phone_e164: phone } });
+  async function removeContact(phoneNumber: string): Promise<void> {
+    const existing = await db.wa_contacts.findUnique({
+      where: { phone_e164: phoneNumber },
+    });
 
-  if (existingContact !== null) {
+    if (existing === null) {
+      return;
+    }
+
     const conversations = await db.wa_conversations.findMany({
-      where: { contact_id: existingContact.id },
+      where: { contact_id: existing.id },
       select: { id: true },
     });
     await db.wa_messages.deleteMany({
       where: { conversation_id: { in: conversations.map((conversation) => conversation.id) } },
     });
-    await db.wa_conversations.deleteMany({ where: { contact_id: existingContact.id } });
-    await db.wa_contacts.delete({ where: { id: existingContact.id } });
+    await db.wa_conversations.deleteMany({ where: { contact_id: existing.id } });
+    await db.wa_contacts.delete({ where: { id: existing.id } });
   }
+
+  await db.wa_campaigns.deleteMany({
+    where: { name: { in: [retryReadyCampaignName, retryExhaustedCampaignName] } },
+  });
+  await db.wa_templates.deleteMany({
+    where: { name: { in: [plainTemplateName, dynamicTemplateName] } },
+  });
+  await removeContact(phone);
+  await removeContact(closedPhone);
 
   const contact = await db.wa_contacts.create({
     data: {
       phone_e164: phone,
       full_name: 'E2E WhatsApp Customer',
+      email: 'e2e.customer@example.com',
+      city: 'Bengaluru',
+      tags: ['batch-2', 'fee-enquiry'],
+      attributes: { course: 'NEET', source: 'website' },
+      opt_in: true,
+      opt_in_source: 'csv',
+      last_interaction_at: now,
+      last_inbound_at: now,
     },
   });
   const conversation = await db.wa_conversations.create({
@@ -78,6 +106,31 @@ async function main(): Promise<void> {
       last_inbound_at: now,
       last_message_at: now,
       last_message_preview: 'Can you share the fee details?',
+    },
+  });
+
+  const closedContact = await db.wa_contacts.create({
+    data: {
+      phone_e164: closedPhone,
+      full_name: 'E2E WhatsApp Closed',
+      email: 'e2e.closed@example.com',
+      city: 'Mumbai',
+      tags: ['retry-test'],
+      attributes: { cohort: '2026' },
+      opt_in: false,
+      last_interaction_at: new Date(now.getTime() - 3 * 24 * 60 * 60 * 1000),
+      last_inbound_at: new Date(now.getTime() - 3 * 24 * 60 * 60 * 1000),
+    },
+  });
+  const closedConversation = await db.wa_conversations.create({
+    data: {
+      contact_id: closedContact.id,
+      phone_e164: closedPhone,
+      is_open: true,
+      unread_count: 0,
+      last_inbound_at: new Date(now.getTime() - 3 * 24 * 60 * 60 * 1000),
+      last_message_at: new Date(now.getTime() - 3 * 24 * 60 * 60 * 1000),
+      last_message_preview: 'Please send the fee details.',
     },
   });
 
@@ -119,10 +172,118 @@ async function main(): Promise<void> {
         download_status: 'failed',
         sent_at: new Date(now.getTime() - 60 * 1000),
       },
+      {
+        conversation_id: closedConversation.id,
+        direction: 'inbound',
+        kind: 'text',
+        body: 'Please send the fee details.',
+        wamid: `wamid.e2e.${Date.now()}.closed`,
+        sent_at: new Date(now.getTime() - 3 * 24 * 60 * 60 * 1000),
+      },
     ],
   });
 
-  process.stdout.write(`E2E WhatsApp admin ready: ${user.email} ${conversation.id}\n`);
+  const plainTemplate = await db.wa_templates.create({
+    data: {
+      name: plainTemplateName,
+      language: 'en_US',
+      category: 'UTILITY',
+      status: 'approved',
+      approved_at: now,
+      body: 'Your fee details are ready.',
+      variable_count: 0,
+      buttons: [],
+    },
+  });
+  await db.wa_templates.create({
+    data: {
+      name: dynamicTemplateName,
+      language: 'en_US',
+      category: 'UTILITY',
+      status: 'approved',
+      approved_at: now,
+      body: 'Open your booking.',
+      variable_count: 0,
+      buttons: [
+        {
+          type: 'URL',
+          text: 'Open',
+          url: 'https://example.com/bookings/{{1}}',
+          example: 'ABC123',
+        },
+      ],
+    },
+  });
+
+  const retryReady = await db.wa_campaigns.create({
+    data: {
+      name: retryReadyCampaignName,
+      template_id: plainTemplate.id,
+      template_name: plainTemplate.name,
+      language: plainTemplate.language,
+      audience: { type: 'all' },
+      audience_total: 1,
+      include_non_opt_in: true,
+      non_opt_in_included: 1,
+      status: 'paused',
+      paused_reason: 'operator',
+      paused_at: now,
+      started_at: new Date(now.getTime() - 5 * 60 * 1000),
+      retry_count: 0,
+    },
+  });
+  const retryExhausted = await db.wa_campaigns.create({
+    data: {
+      name: retryExhaustedCampaignName,
+      template_id: plainTemplate.id,
+      template_name: plainTemplate.name,
+      language: plainTemplate.language,
+      audience: { type: 'all' },
+      audience_total: 1,
+      include_non_opt_in: true,
+      non_opt_in_included: 1,
+      status: 'paused',
+      paused_reason: 'operator',
+      paused_at: now,
+      started_at: new Date(now.getTime() - 5 * 60 * 1000),
+      retry_count: 1,
+    },
+  });
+
+  await db.wa_campaign_recipients.createMany({
+    data: [
+      {
+        campaign_id: retryReady.id,
+        contact_id: closedContact.id,
+        phone_e164: closedPhone,
+        full_name: closedContact.full_name,
+        status: 'failed',
+        status_rank: 4,
+        error_code: 'META_SEND_FAILED',
+        error_message: 'E2E retry ready failure',
+        attempts: 1,
+        retry_count: 0,
+        status_at: now,
+      },
+      {
+        campaign_id: retryExhausted.id,
+        contact_id: closedContact.id,
+        phone_e164: closedPhone,
+        full_name: closedContact.full_name,
+        status: 'failed',
+        status_rank: 4,
+        error_code: 'META_SEND_FAILED',
+        error_message: 'E2E retry exhausted failure',
+        attempts: 2,
+        retry_count: 1,
+        status_at: now,
+      },
+    ],
+  });
+
+  process.stdout.write(
+    `E2E WhatsApp admin ready: ${user.email} ${conversation.id} ${closedConversation.id} ${retryReady.id} ${retryExhausted.id}\n`,
+  );
 }
 
 main()

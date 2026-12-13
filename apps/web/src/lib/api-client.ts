@@ -110,6 +110,8 @@ import type {
   WhatsappContact,
   WhatsappContactArchive,
   WhatsappContactArchiveResponse,
+  WhatsappContactBulkTags,
+  WhatsappContactBulkTagsResponse,
   WhatsappContactDetail,
   WhatsappContactListQuery,
   WhatsappContactListResponse,
@@ -737,6 +739,11 @@ export const api = {
             `/v1/admin/whatsapp/conversations/${id}/notes`,
             { method: 'POST', body, reportError: false },
           ),
+        deleteNote: (id: string, noteId: string) =>
+          request<void>(`/v1/admin/whatsapp/conversations/${id}/notes/${noteId}`, {
+            method: 'DELETE',
+            reportError: false,
+          }),
         retryMedia: (id: string, messageId: string) =>
           request<WhatsappMediaRetryResponse>(
             `/v1/admin/whatsapp/conversations/${id}/media/${messageId}/retry`,
@@ -825,6 +832,11 @@ export const api = {
           }),
         restore: (body: WhatsappContactRestore) =>
           request<WhatsappContactRestoreResponse>('/v1/admin/whatsapp/contacts/restore', {
+            method: 'POST',
+            body,
+          }),
+        bulkTags: (body: WhatsappContactBulkTags) =>
+          request<WhatsappContactBulkTagsResponse>('/v1/admin/whatsapp/contacts/tags', {
             method: 'POST',
             body,
           }),

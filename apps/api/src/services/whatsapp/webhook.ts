@@ -511,7 +511,22 @@ async function statusEvent(
 
         await transaction.wa_messages.update({
           where: { id: message.id },
-          data: { status, updated_at: input.now },
+          data: {
+            status,
+            updated_at: input.now,
+            ...(status === 'failed'
+              ? {
+                  error_code:
+                    input.status.errors?.[0]?.code === undefined
+                      ? null
+                      : String(input.status.errors[0].code),
+                  error_message:
+                    input.status.errors?.[0]?.message ??
+                    input.status.errors?.[0]?.title ??
+                    null,
+                }
+              : {}),
+          },
         });
         return;
       }
@@ -559,6 +574,12 @@ async function statusEvent(
         data: {
           status,
           updated_at: input.now,
+          ...(failed
+            ? {
+                error_code: code,
+                error_message: message,
+              }
+            : {}),
         },
       });
 

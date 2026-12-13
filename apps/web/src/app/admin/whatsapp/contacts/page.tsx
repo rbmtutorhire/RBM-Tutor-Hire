@@ -1,6 +1,6 @@
 'use client';
 
-import type { WhatsappContact, WhatsappContactListQuery } from '@rbm/contracts';
+import type { WhatsappContact, WhatsappContactListQuery, WhatsappTagColor } from '@rbm/contracts';
 import { useQuery } from '@tanstack/react-query';
 import { Archive, RotateCcw, Search, Tags, Upload } from 'lucide-react';
 import Link from 'next/link';
@@ -18,6 +18,7 @@ import {
   ArchiveContactsDialog,
   type ArchiveTarget,
 } from '@/components/whatsapp/archive-contacts-dialog';
+import { BulkTagsDialog } from '@/components/whatsapp/bulk-tags-dialog';
 import { ContactSheet, ContactTag } from '@/components/whatsapp/contact-sheet';
 import { ManageTagsDialog } from '@/components/whatsapp/manage-tags-dialog';
 import { RestoreContactsDialog } from '@/components/whatsapp/restore-contacts-dialog';
@@ -155,12 +156,14 @@ function ContactActions({
 function DetailList({
   contact,
   archived,
+  tagColors,
   onOpen,
   onArchive,
   onRestore,
 }: {
   contact: WhatsappContact;
   archived: boolean;
+  tagColors: Map<string, WhatsappTagColor | null>;
   onOpen: () => void;
   onArchive: () => void;
   onRestore: () => void;
@@ -179,7 +182,11 @@ function DetailList({
         {contact.tags.length === 0 ? (
           <span className="text-ink-muted">No tags</span>
         ) : (
-          contact.tags.map((tag) => <ContactTag key={tag}>{tag}</ContactTag>)
+          contact.tags.map((tag) => (
+            <ContactTag key={tag} color={tagColors.get(tag)}>
+              {tag}
+            </ContactTag>
+          ))
         )}
       </div>
       <div className="col-span-2 flex flex-wrap items-center justify-between gap-2">
@@ -212,6 +219,7 @@ export default function WhatsAppContactsPage() {
   const [page, setPage] = useState(1);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [manageTagsOpen, setManageTagsOpen] = useState(false);
+  const [bulkTagsOpen, setBulkTagsOpen] = useState(false);
   const [archivedView, setArchivedView] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [archiveTarget, setArchiveTarget] = useState<ArchiveTarget | null>(null);
@@ -270,6 +278,12 @@ export default function WhatsAppContactsPage() {
     : tagsQuery.isError
       ? 'Tags could not be loaded.'
       : 'No matching tags.';
+
+  const tagColorByTag = useMemo(
+    () =>
+      new Map((tagsQuery.data?.tags ?? []).map((option) => [option.tag, option.color] as const)),
+    [tagsQuery.data],
+  );
 
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const allSelected = items.length > 0 && items.every((item) => selectedSet.has(item.contact_id));
@@ -527,15 +541,26 @@ export default function WhatsAppContactsPage() {
                     Restore selected
                   </Button>
                 ) : (
-                  <Button
-                    type="button"
-                    variant="danger"
-                    className="min-h-11"
-                    leadingIcon={<Archive aria-hidden="true" className="size-4" />}
-                    onClick={() => openArchive(selectedIds)}
-                  >
-                    Archive selected
-                  </Button>
+                  <>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="min-h-11"
+                      leadingIcon={<Tags aria-hidden="true" className="size-4" />}
+                      onClick={() => setBulkTagsOpen(true)}
+                    >
+                      Edit tags
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="danger"
+                      className="min-h-11"
+                      leadingIcon={<Archive aria-hidden="true" className="size-4" />}
+                      onClick={() => openArchive(selectedIds)}
+                    >
+                      Archive selected
+                    </Button>
+                  </>
                 )}
                 <Button
                   type="button"
@@ -657,7 +682,11 @@ export default function WhatsAppContactsPage() {
                             {contact.tags.length === 0 ? (
                               <span className="text-ink-muted">None</span>
                             ) : (
-                              contact.tags.map((tag) => <ContactTag key={tag}>{tag}</ContactTag>)
+                              contact.tags.map((tag) => (
+                                <ContactTag key={tag} color={tagColorByTag.get(tag)}>
+                                  {tag}
+                                </ContactTag>
+                              ))
                             )}
                           </div>
                         </td>
@@ -709,6 +738,7 @@ export default function WhatsAppContactsPage() {
                       <DetailList
                         contact={contact}
                         archived={archivedView}
+                        tagColors={tagColorByTag}
                         onOpen={() => setSelectedId(contact.contact_id)}
                         onArchive={() => openArchive([contact.contact_id])}
                         onRestore={() => openRestore([contact.contact_id])}
@@ -763,6 +793,16 @@ export default function WhatsAppContactsPage() {
           onArchiveTag={(tag, contactCount) => {
             setManageTagsOpen(false);
             setArchiveTarget({ mode: 'tag', tag, contactCount });
+          }}
+        />
+
+        <BulkTagsDialog
+          open={bulkTagsOpen}
+          contactIds={selectedIds}
+          onClose={() => setBulkTagsOpen(false)}
+          onDone={() => {
+            setBulkTagsOpen(false);
+            setSelectedIds([]);
           }}
         />
 

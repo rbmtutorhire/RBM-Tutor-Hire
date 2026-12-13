@@ -197,23 +197,23 @@ export default function WhatsAppTemplatesPage() {
             type="button"
             variant="outline"
             size="sm"
-            className="min-h-11"
+            className="min-h-8 text-xs"
             aria-label={`Edit draft template ${template.name}`}
             onClick={() => router.push(`/admin/whatsapp/templates/${template.template_id}/edit`)}
           >
-            <Pencil aria-hidden="true" className="size-4" />
+            <Pencil aria-hidden="true" className="size-3.5" />
             Edit
           </Button>
           <Button
             type="button"
             size="sm"
-            className="min-h-11"
+            className="min-h-8 text-xs"
             aria-label={`Submit template ${template.name} to Meta`}
             loading={busyFor(template.template_id, 'submit')}
             disabled={busy}
             onClick={() => actionMutation.mutate({ id: template.template_id, action: 'submit' })}
           >
-            <Send aria-hidden="true" className="size-4" />
+            <Send aria-hidden="true" className="size-3.5" />
             Submit to Meta
           </Button>
         </div>
@@ -226,13 +226,13 @@ export default function WhatsAppTemplatesPage() {
           type="button"
           variant="outline"
           size="sm"
-          className="min-h-11"
+          className="min-h-8 text-xs"
           aria-label={`Sync status for template ${template.name}`}
           loading={busyFor(template.template_id, 'sync')}
           disabled={busy}
           onClick={() => actionMutation.mutate({ id: template.template_id, action: 'sync' })}
         >
-          <RefreshCw aria-hidden="true" className="size-4" />
+          <RefreshCw aria-hidden="true" className="size-3.5" />
           Sync status
         </Button>
       );
@@ -245,20 +245,20 @@ export default function WhatsAppTemplatesPage() {
             type="button"
             variant="outline"
             size="sm"
-            className="min-h-11"
+            className="min-h-8 text-xs"
             aria-label={`Sync status for template ${template.name}`}
             loading={busyFor(template.template_id, 'sync')}
             disabled={busy}
             onClick={() => actionMutation.mutate({ id: template.template_id, action: 'sync' })}
           >
-            <RefreshCw aria-hidden="true" className="size-4" />
+            <RefreshCw aria-hidden="true" className="size-3.5" />
             Sync status
           </Button>
           <Button
             type="button"
             variant="outline"
             size="sm"
-            className="min-h-11"
+            className="min-h-8 text-xs"
             aria-label={`Create a new version of template ${template.name}`}
             onClick={() => router.push(`/admin/whatsapp/templates/${template.template_id}/version`)}
           >
@@ -274,7 +274,7 @@ export default function WhatsAppTemplatesPage() {
           type="button"
           variant="outline"
           size="sm"
-          className="min-h-11"
+          className="min-h-8 text-xs"
           aria-label={`Create a new version of template ${template.name}`}
           onClick={() => router.push(`/admin/whatsapp/templates/${template.template_id}/version`)}
         >
@@ -293,18 +293,19 @@ export default function WhatsAppTemplatesPage() {
   return (
     <RoleGuard role="admin">
       <AppShell>
-        <div className="space-y-6">
-          <header className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+        <div className="space-y-4">
+          <header className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div className="space-y-1">
-              <h1 className="text-2xl font-semibold text-ink">Templates</h1>
-              <p className="text-sm text-ink-secondary">
+              <h1 className="text-xl font-semibold text-ink">Templates</h1>
+              <p className="text-xs text-ink-secondary">
                 Create message templates, submit them to Meta and follow approval status.
               </p>
             </div>
             <Button
               type="button"
-              className="min-h-11"
-              leadingIcon={<Plus aria-hidden="true" className="size-4" />}
+              size="sm"
+              className="min-h-8 text-xs"
+              leadingIcon={<Plus aria-hidden="true" className="size-3.5" />}
               onClick={() => router.push('/admin/whatsapp/templates/new')}
             >
               New template
@@ -340,18 +341,18 @@ export default function WhatsAppTemplatesPage() {
             </div>
 
             <Card>
-              <CardContent className="grid gap-3 pt-5 md:grid-cols-[minmax(0,1.4fr)_minmax(0,0.8fr)_minmax(0,0.8fr)_auto]">
+              <CardContent className="grid gap-2 pt-3 md:grid-cols-[minmax(0,1.4fr)_minmax(0,0.8fr)_minmax(0,0.8fr)_auto]">
                 <div className="relative">
                   <label htmlFor="template-search" className="sr-only">
                     Search templates
                   </label>
                   <Search
                     aria-hidden="true"
-                    className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-ink-muted"
+                    className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-ink-muted"
                   />
                   <Input
                     id="template-search"
-                    className="pl-9"
+                    className="h-8 pl-8 text-xs"
                     value={search}
                     placeholder="Search template name or body"
                     onChange={(event) => setSearch(event.target.value)}
@@ -363,6 +364,7 @@ export default function WhatsAppTemplatesPage() {
                   </label>
                   <Select
                     id="template-category-filter"
+                    className="h-8 text-xs"
                     value={category}
                     onChange={(event) => setCategory(event.target.value)}
                   >
@@ -378,6 +380,7 @@ export default function WhatsAppTemplatesPage() {
                   </label>
                   <Select
                     id="template-language-filter"
+                    className="h-8 text-xs"
                     value={language}
                     onChange={(event) => setLanguage(event.target.value)}
                   >
@@ -393,7 +396,7 @@ export default function WhatsAppTemplatesPage() {
                       type="button"
                       variant="ghost"
                       size="sm"
-                      className="min-h-11"
+                      className="min-h-8 text-xs"
                       onClick={resetFilters}
                     >
                       Reset filters
@@ -439,13 +442,13 @@ export default function WhatsAppTemplatesPage() {
               <CardContent className="flex flex-col items-center gap-4 py-14 text-center">
                 <div className="space-y-1">
                   <p className="text-base font-semibold text-ink">{empty.title}</p>
-                  <p className="text-sm text-ink-secondary">{empty.body}</p>
+                  <p className="text-xs text-ink-secondary">{empty.body}</p>
                 </div>
                 {filterActive ? (
                   <Button
                     type="button"
                     variant="outline"
-                    className="min-h-11"
+                    className="min-h-8 text-xs"
                     onClick={resetFilters}
                   >
                     Reset filters
@@ -453,8 +456,8 @@ export default function WhatsAppTemplatesPage() {
                 ) : status === '' || status === 'draft' ? (
                   <Button
                     type="button"
-                    className="min-h-11"
-                    leadingIcon={<Plus aria-hidden="true" className="size-4" />}
+                    className="min-h-8 text-xs"
+                    leadingIcon={<Plus aria-hidden="true" className="size-3.5" />}
                     onClick={() => router.push('/admin/whatsapp/templates/new')}
                   >
                     New template
@@ -602,14 +605,14 @@ export default function WhatsAppTemplatesPage() {
 
               {pagination !== undefined && pagination.total_pages > 1 ? (
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <p className="text-sm text-ink-secondary">
+                  <p className="text-xs text-ink-secondary">
                     Page {pagination.page} of {pagination.total_pages}
                   </p>
                   <div className="flex gap-2">
                     <Button
                       type="button"
                       variant="outline"
-                      className="min-h-11"
+                      className="min-h-8 text-xs"
                       disabled={pagination.page <= 1}
                       onClick={() => setPage((current) => Math.max(1, current - 1))}
                     >
@@ -618,7 +621,7 @@ export default function WhatsAppTemplatesPage() {
                     <Button
                       type="button"
                       variant="outline"
-                      className="min-h-11"
+                      className="min-h-8 text-xs"
                       disabled={pagination.page >= pagination.total_pages}
                       onClick={() => setPage((current) => current + 1)}
                     >

@@ -3,8 +3,8 @@
 | Item | Details |
 | --- | --- |
 | Product | RBMTutorHire — WhatsApp Broadcast (single-tenant, operator-only) |
-| Doc set | `docs/whatsapp/` v2.14 |
-| Status | v2.14 (2026-12-13) — implementation in progress |
+| Doc set | `docs/whatsapp/` v2.15 |
+| Status | v2.15 (2026-12-13) — implementation in progress |
 | Owner | Platform operator (single user) |
 | One line | Import contacts from CSV, submit templates to Meta from our own UI, broadcast them in bulk, and answer replies in a customer-service inbox (24 hours by default) — all from `apps/web` `/admin/whatsapp/*`. |
 
@@ -41,7 +41,7 @@ The module documents are authoritative for this module only. They do not overrid
 | --- | --- |
 | `docs/whatsapp/PRD.md` | Scope, personas, capabilities, success criteria, open questions |
 | `docs/whatsapp/SCREENS.md` | Screen IDs `SCR-W-01`…`SCR-W-09`, routes, states, responsive intent |
-| `docs/whatsapp/API.md` | 35 active routes (`W01`–`W06`, `W08`–`W36`; `W07` retired), guards, payloads, errors, webhook callback |
+| `docs/whatsapp/API.md` | 37 active routes (`W01`–`W06`, `W08`–`W38`; `W07` retired), guards, payloads, errors, webhook callback |
 | `docs/whatsapp/SCHEMA.md` | 12 new tables (including `wa_tags`, `wa_number_health`, `wa_outbound_queue`, `wa_settings`), constraints, indexes, migrations |
 | `docs/whatsapp/TECHNOLOGY.md` | Graph client, webhook mount, worker, settings/env resolution, failure handling |
 | `docs/whatsapp/JOBS.md` | Background loops: campaign drip, outbound queue, template sync, media fetch, retention purge, number health (`W-J1`–`W-J7`) |
@@ -99,5 +99,6 @@ These are not repeated in full here. Where the module documents are silent, the 
 | v2.12 | 2026-12-13 | API v1.18 documented the W19 variable-mismatch and configuration errors. |
 | v2.13 | 2026-12-13 | Implemented W20 notes and W22 media retry with signed stored-media URLs; clarified W15 transitions; added WhatsApp inbox browser and axe coverage. |
 | v2.14 | 2026-12-13 | Implemented the W-J3 30-second inbound media fetch job with a persisted 3-attempt cap, expired handling, and `MEDIA_TOO_LARGE`; added `wa_messages` media attempt columns. |
+| v2.15 | 2026-12-13 | Tag metadata and bulk editing: W31 tags carry `color`/`description`/`archived_count`, W32 gains an `update` action, W33 accepts metadata, W06 and imports auto-register tags, and W38 bulk add/remove tags on selected contacts; the tag picker now shows matches only while typing. |
 | v1.8 | 2026-12-11 | Final pre-implementation pass: `W07` retired (29 routes), 10-minute claims and 1/2/4/8/16-minute retries, 3-second send gap, exact STOP/START and merged opt-in, partial imports, template submit ordering, daily-limit wait/auto-resume, media/retention rules, failed campaign, health staleness and input limits. |
 

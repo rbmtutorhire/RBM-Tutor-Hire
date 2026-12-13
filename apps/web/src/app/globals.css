@@ -31,6 +31,7 @@
 
   --color-success: #15803d;
   --color-success-soft: #f0fdf4;
+  --color-bubble-outbound: #e7ffdb;
   --color-warning: #c2410c;
   --color-warning-soft: #fff7ed;
   --color-danger: #b91c1c;
@@ -101,4 +102,158 @@
   button {
     font: inherit;
   }
+}
+
+/* Compact density for the whole site. */
+.site-compact {
+  font-size: 0.8125rem;
+  line-height: 1.125rem;
+}
+
+.site-compact .text-4xl {
+  font-size: 1.5rem;
+  line-height: 2rem;
+}
+
+.site-compact .text-3xl {
+  font-size: 1.25rem;
+  line-height: 1.75rem;
+}
+
+.site-compact .text-2xl {
+  font-size: 1.125rem;
+  line-height: 1.5rem;
+}
+
+.site-compact .text-xl {
+  font-size: 1rem;
+  line-height: 1.375rem;
+}
+
+.site-compact .text-lg {
+  font-size: 0.9375rem;
+  line-height: 1.375rem;
+}
+
+.site-compact .text-base {
+  font-size: 0.8125rem;
+  line-height: 1.125rem;
+}
+
+.site-compact .text-sm {
+  font-size: 0.75rem;
+  line-height: 1rem;
+}
+
+.site-compact .text-xs {
+  font-size: 0.625rem;
+  line-height: 0.875rem;
+}
+
+.site-compact [class*='text-[16px]'],
+.site-compact [class*='text-[15px]'],
+.site-compact [class*='text-[14px]'] {
+  font-size: 0.8125rem;
+}
+
+.site-compact [class*='text-[13px]'] {
+  font-size: 0.75rem;
+}
+
+.site-compact .p-6 {
+  padding: 0.875rem;
+}
+
+.site-compact .p-5 {
+  padding: 0.75rem;
+}
+
+.site-compact .p-4 {
+  padding: 0.625rem;
+}
+
+.site-compact .px-6 {
+  padding-left: 0.875rem;
+  padding-right: 0.875rem;
+}
+
+.site-compact .px-5 {
+  padding-left: 0.75rem;
+  padding-right: 0.75rem;
+}
+
+.site-compact .py-6 {
+  padding-top: 0.75rem;
+  padding-bottom: 0.75rem;
+}
+
+.site-compact .py-5 {
+  padding-top: 0.625rem;
+  padding-bottom: 0.625rem;
+}
+
+.site-compact .gap-6 {
+  gap: 0.75rem;
+}
+
+.site-compact .gap-5 {
+  gap: 0.625rem;
+}
+
+.site-compact .gap-4 {
+  gap: 0.5rem;
+}
+
+.site-compact .space-y-6 > :not([hidden]) ~ :not([hidden]) {
+  margin-top: 0.75rem;
+}
+
+.site-compact .space-y-5 > :not([hidden]) ~ :not([hidden]) {
+  margin-top: 0.625rem;
+}
+
+.site-compact .space-y-4 > :not([hidden]) ~ :not([hidden]) {
+  margin-top: 0.5rem;
+}
+
+.site-compact .min-h-11 {
+  min-height: 2rem;
+}
+
+.site-compact .h-11 {
+  height: 2rem;
+}
+
+.site-compact .min-h-10 {
+  min-height: 2rem;
+}
+
+.site-compact .h-10 {
+  height: 2rem;
+}
+
+.site-compact .min-h-9 {
+  min-height: 1.75rem;
+}
+
+.site-compact .h-9 {
+  height: 1.75rem;
+}
+
+.site-compact .h-12 {
+  height: 2.25rem;
+}
+
+.site-compact header > div:first-child {
+  padding-top: 0.625rem;
+  padding-bottom: 0.625rem;
+}
+
+.site-compact header nav {
+  gap: 1rem;
+  padding-bottom: 0.5rem;
+}
+
+.site-compact header .min-h-11 {
+  min-height: 2rem;
 }

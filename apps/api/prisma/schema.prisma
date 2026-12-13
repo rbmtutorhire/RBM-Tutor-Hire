@@ -803,8 +803,10 @@ model wa_contacts {
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 model wa_tags {
-  tag        String   @id
-  created_at DateTime @default(now()) @db.Timestamp(6)
+  tag         String   @id
+  color       String?
+  description String?
+  created_at  DateTime @default(now()) @db.Timestamp(6)
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
@@ -961,6 +963,8 @@ model wa_messages {
   download_error_code String?
   wamid               String?          @unique(map: "uq_wa_messages_wamid", where: raw("(wamid IS NOT NULL)"))
   status              String?
+  error_code          String?
+  error_message       String?
   campaign_id         String?          @db.Uuid
   template_id         String?          @db.Uuid
   sent_by             String?

@@ -2,8 +2,8 @@
 
 | Item | Details |
 | --- | --- |
-| Document | `docs/whatsapp/SCHEMA.md` v1.10 |
-| Status | v1.10 (2026-12-13) |
+| Document | `docs/whatsapp/SCHEMA.md` v1.11 |
+| Status | v1.11 (2026-12-13) |
 | Database | Same PostgreSQL instance as the main schema. Prisma Migrate owns the migration. |
 | Inherits | Conventions in `docs/SCHEMA.md` §0.3: UUID PKs from `gen_random_uuid()`, `TEXT` + `CHECK` instead of enums, `TIMESTAMP` without time zone |
 
@@ -99,14 +99,18 @@ The reusable tag registry. `wa_contacts.tags` remains the per-contact assignment
 | Column | Type | Null | Default | Notes |
 | --- | --- | --- | --- | --- |
 | `tag` | TEXT | no | — | PK; trimmed, lower-cased, 1–40 chars |
+| `color` | TEXT | yes | `NULL` | Optional chip colour: `neutral`, `primary`, `success`, `warning`, `danger`, `info` or `accent` |
+| `description` | TEXT | yes | `NULL` | Optional trimmed note, 1–120 chars |
 | `created_at` | TIMESTAMP | no | `now()` | |
 
 | Constraint | Definition |
 | --- | --- |
 | `wa_tags_pkey` | `PRIMARY KEY (tag)` |
 | `wa_tags_tag_check` | `tag = lower(btrim(tag)) AND char_length(tag) BETWEEN 1 AND 40` |
+| `wa_tags_color_check` | `color IS NULL OR color IN ('neutral', 'primary', 'success', 'warning', 'danger', 'info', 'accent')` |
+| `wa_tags_description_check` | `description IS NULL OR char_length(btrim(description)) BETWEEN 1 AND 120` |
 
-`W31` returns the union of this table and active-contact tags. `W32` rename rewrites contacts and keeps one registry row; delete is allowed only when no active contact uses the tag and removes it from archived contacts too.
+`W31` returns the union of this table and active-contact tags, including `color`, `description` and the archived-contact count. `W32` rename rewrites contacts and keeps one registry row; `W32` update changes only `color`/`description`; delete is allowed only when no active contact uses the tag and removes it from archived contacts too. `W33` stores `color`/`description` when creating a tag. `W06` and imports auto-register the normalized tags used on contacts.
 
 ## 3. `wa_imports`
 
@@ -303,6 +307,8 @@ The inbox filter maps to these fields: `window_open` is `last_inbound_at > now()
 | `download_error_code` | TEXT | yes | — | Internal media failure code, for example `MEDIA_TOO_LARGE` |
 | `wamid` | TEXT | yes | — | Inbound and outbound message id |
 | `status` | TEXT | yes | — | Outbound only: `sent`, `delivered`, `read`, `failed` |
+| `error_code` | TEXT | yes | — | Meta failure code for an outbound `failed` row |
+| `error_message` | TEXT | yes | — | Meta failure reason shown in the inbox |
 | `campaign_id` | UUID | yes | — | FK `wa_campaigns(id)` `SET NULL` |
 | `template_id` | UUID | yes | — | FK `wa_templates(id)` `SET NULL` |
 | `sent_by` | TEXT | yes | — | Operator identity (`admin`) |
@@ -487,6 +493,8 @@ Credentials are stored plain text at rest by operator decision (`W-D39`). `W29` 
 | `20261212100000_wa_tags` | Creates `wa_tags` with its primary key and tag check for `W-D67`. No data migration. |
 | `20261212110000_wa_contacts_archive` | Adds `wa_contacts.archived_at` and `idx_wa_contacts_archived` for `W-D67`. No data migration. |
 | `20261213120000_wa_media_download_attempts` | Adds `wa_messages.download_attempts`, `download_error_code` and `chk_wa_messages_download_attempts` for `W-J3`. No data migration. |
+| `20261213130000_wa_message_errors` | Adds `wa_messages.error_code` and `error_message` so the inbox can show why an outbound send failed. No data migration. |
+| `20261213140000_wa_tag_metadata` | Adds `wa_tags.color` and `description` with `wa_tags_color_check` and `wa_tags_description_check` for tag metadata. No data migration. |
 
 Rules:
 
@@ -508,5 +516,7 @@ Rules:
 | v1.8 | 2026-12-12 | Added the `wa_tags` registry and `wa_contacts.archived_at` plus its index; twelve tables (`W-D67`). |
 | v1.9 | 2026-12-13 | Documented `W-D71` JSONB shapes: body/button entries in `wa_campaigns.variable_mapping` and body/button snapshots in `wa_campaign_recipients.variables`. No DDL change. |
 | v1.10 | 2026-12-13 | Added `wa_messages.download_attempts` and `download_error_code` for `W-J3` automatic media retries. |
+| v1.11 | 2026-12-13 | Added `wa_messages.error_code` and `error_message` so failed outbound messages surface Meta's reason in the inbox. |
+| v1.12 | 2026-12-13 | Added `wa_tags.color` and `wa_tags.description` with their checks for tag metadata and W31/W32/W33. |
 | v1.5 | 2026-12-11 | Final pre-implementation pass: `claimed_at` and `next_attempt_at`, campaign `paused_at`, partial-import counts with `updated` removed, template name/status notes, 30-day health/media retention, 15-minute health staleness, 7-day queue purge, opt-out/opt-in word lists, `drip_batch_size` removed, window/cap ranges 1–168, and input limits. |
 

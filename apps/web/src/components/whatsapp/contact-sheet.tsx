@@ -1,6 +1,6 @@
 'use client';
 
-import type { WhatsappContactDetail, WhatsappContactUpdate } from '@rbm/contracts';
+import type { WhatsappContactDetail, WhatsappContactUpdate, WhatsappTagColor } from '@rbm/contracts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { X } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
@@ -13,6 +13,8 @@ import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { Spinner } from '@/components/ui/spinner';
 import { useSnackbar } from '@/components/ui/snackbar';
+import { ContactTagsDialog } from '@/components/whatsapp/contact-tags-dialog';
+import { tagChipClasses, tagDotClasses } from '@/components/whatsapp/tag-color';
 import { api, ApiError, fieldErrors } from '@/lib/api-client';
 
 const dateFormatter = new Intl.DateTimeFormat('en-IN', {
@@ -32,7 +34,6 @@ interface ContactFormState {
   full_name: string;
   email: string;
   city: string;
-  tags: string;
 }
 
 function formatDate(value: string | null): string {
@@ -56,7 +57,6 @@ function detailToForm(detail: WhatsappContactDetail): ContactFormState {
     full_name: detail.full_name ?? '',
     email: detail.email ?? '',
     city: detail.city ?? '',
-    tags: detail.tags.join(', '),
   };
 }
 
@@ -70,6 +70,7 @@ export function ContactSheet({ contactId, onClose }: { contactId: string; onClos
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
   const [optInOpen, setOptInOpen] = useState(false);
   const [suppressOpen, setSuppressOpen] = useState(false);
+  const [tagsOpen, setTagsOpen] = useState(false);
   const [suppressionReason, setSuppressionReason] = useState<SuppressionReason>('manual');
   const [suppressionError, setSuppressionError] = useState<string | null>(null);
 
@@ -94,7 +95,7 @@ export function ContactSheet({ contactId, onClose }: { contactId: string; onClos
 
     function handleKeyDown(event: KeyboardEvent): void {
       if (event.key === 'Escape') {
-        if (optInOpen || suppressOpen) {
+        if (optInOpen || suppressOpen || tagsOpen) {
           return;
         }
 
@@ -139,7 +140,7 @@ export function ContactSheet({ contactId, onClose }: { contactId: string; onClos
       document.body.style.overflow = previousOverflow;
       previouslyFocused?.focus();
     };
-  }, [onClose, optInOpen, suppressOpen]);
+  }, [onClose, optInOpen, suppressOpen, tagsOpen]);
 
   const updateMutation = useMutation({
     mutationFn: (body: WhatsappContactUpdate) =>
@@ -248,21 +249,6 @@ export function ContactSheet({ contactId, onClose }: { contactId: string; onClos
       errors.city = 'City must be 120 characters or fewer.';
     }
 
-    const tags = Array.from(
-      new Set(
-        form.tags
-          .split(',')
-          .map((tag) => tag.trim().toLowerCase())
-          .filter((tag) => tag !== ''),
-      ),
-    );
-
-    if (tags.length > 40) {
-      errors.tags = 'Use 40 tags or fewer.';
-    } else if (tags.some((tag) => tag.length > 40)) {
-      errors.tags = 'Each tag must be 40 characters or fewer.';
-    }
-
     if (Object.keys(errors).length > 0) {
       setFormErrors(errors);
       return;
@@ -272,7 +258,6 @@ export function ContactSheet({ contactId, onClose }: { contactId: string; onClos
       full_name: name === '' ? null : name,
       email: email === '' ? null : email,
       city: form.city.trim() === '' ? null : form.city.trim(),
-      tags,
     });
   }
 
@@ -294,14 +279,14 @@ export function ContactSheet({ contactId, onClose }: { contactId: string; onClos
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="flex h-[100dvh] w-full max-w-xl flex-col border-l border-line bg-surface shadow-raised"
+        className="flex h-[100dvh] w-full max-w-md flex-col border-l border-line bg-surface shadow-raised"
       >
-        <div className="flex items-start justify-between gap-4 border-b border-line p-5">
-          <div className="space-y-1">
-            <h2 id={titleId} className="text-lg font-semibold text-ink">
+        <div className="flex items-start justify-between gap-3 border-b border-line p-3.5">
+          <div className="space-y-0.5">
+            <h2 id={titleId} className="text-[15px] font-semibold text-ink">
               {detail?.full_name ?? 'Contact'}
             </h2>
-            <p className="text-sm text-ink-secondary">
+            <p className="text-xs text-ink-secondary">
               {detail?.phone_e164 ?? 'Loading contact...'}
             </p>
           </div>
@@ -309,17 +294,17 @@ export function ContactSheet({ contactId, onClose }: { contactId: string; onClos
             ref={closeRef}
             type="button"
             aria-label="Close contact"
-            className="-m-2 inline-flex size-11 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-subtle hover:text-ink"
+            className="-m-1.5 inline-flex size-8 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-subtle hover:text-ink"
             onClick={onClose}
           >
-            <X aria-hidden="true" className="size-4" />
+            <X aria-hidden="true" className="size-3.5" />
           </button>
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto p-5">
+        <div className="min-h-0 flex-1 overflow-y-auto p-3.5">
           {detailQuery.isPending ? (
-            <div className="flex justify-center py-16">
-              <Spinner className="size-6" />
+            <div className="flex justify-center py-12">
+              <Spinner className="size-5" />
             </div>
           ) : detailQuery.isError ? (
             <Alert variant="error" title="Contact could not be loaded">
@@ -327,7 +312,8 @@ export function ContactSheet({ contactId, onClose }: { contactId: string; onClos
               <Button
                 type="button"
                 variant="outline"
-                className="mt-3"
+                size="sm"
+                className="mt-2 min-h-8 text-[11px]"
                 onClick={() => void detailQuery.refetch()}
               >
                 Retry
@@ -338,15 +324,15 @@ export function ContactSheet({ contactId, onClose }: { contactId: string; onClos
               This contact no longer exists.
             </Alert>
           ) : (
-            <div className="space-y-6">
-              <div className="flex flex-wrap gap-2">
+            <div className="space-y-4">
+              <div className="flex flex-wrap gap-1.5">
                 <span
-                  className={`rounded-full px-2.5 py-1 text-xs font-semibold ${stateTone(detail.opt_in)}`}
+                  className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${stateTone(detail.opt_in)}`}
                 >
                   {detail.opt_in ? 'Opted in' : 'Not opted in'}
                 </span>
                 <span
-                  className={`rounded-full px-2.5 py-1 text-xs font-semibold ${stateTone(
+                  className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${stateTone(
                     !detail.is_suppressed,
                   )}`}
                 >
@@ -375,25 +361,27 @@ export function ContactSheet({ contactId, onClose }: { contactId: string; onClos
                 </Alert>
               ) : null}
 
-              <section className="space-y-4" aria-labelledby="contact-profile-heading">
-                <h3 id="contact-profile-heading" className="text-sm font-semibold text-ink">
+              <section className="space-y-2.5" aria-labelledby="contact-profile-heading">
+                <h3 id="contact-profile-heading" className="text-xs font-semibold text-ink">
                   Profile
                 </h3>
                 <FormField id="contact-phone" label="Phone">
-                  <Input id="contact-phone" value={detail.phone_e164} readOnly disabled />
+                  <Input id="contact-phone" className="h-8 text-xs" value={detail.phone_e164} readOnly disabled />
                 </FormField>
                 <FormField id="contact-name" label="Full name" error={formErrors.full_name}>
                   <Input
                     id="contact-name"
+                    className="h-8 text-xs"
                     value={form.full_name}
                     maxLength={100}
                     onChange={(event) => updateForm('full_name', event.target.value)}
                   />
                 </FormField>
-                <div className="grid gap-4 sm:grid-cols-2">
+                <div className="grid gap-3 sm:grid-cols-2">
                   <FormField id="contact-email" label="Email" optional error={formErrors.email}>
                     <Input
                       id="contact-email"
+                      className="h-8 text-xs"
                       type="email"
                       value={form.email}
                       onChange={(event) => updateForm('email', event.target.value)}
@@ -402,24 +390,45 @@ export function ContactSheet({ contactId, onClose }: { contactId: string; onClos
                   <FormField id="contact-city" label="City" optional error={formErrors.city}>
                     <Input
                       id="contact-city"
+                      className="h-8 text-xs"
                       value={form.city}
                       maxLength={120}
                       onChange={(event) => updateForm('city', event.target.value)}
                     />
                   </FormField>
                 </div>
-                <FormField
-                  id="contact-tags"
-                  label="Tags"
-                  hint="Separate tags with commas. Tags are lower-cased and de-duplicated."
-                  error={formErrors.tags}
-                >
-                  <Input
-                    id="contact-tags"
-                    value={form.tags}
-                    onChange={(event) => updateForm('tags', event.target.value)}
-                  />
-                </FormField>
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-3">
+                    <span id="contact-tags-label" className="text-xs font-semibold text-ink">
+                      Tags
+                    </span>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="min-h-8 text-[11px]"
+                      aria-haspopup="dialog"
+                      aria-labelledby="contact-tags-label"
+                      onClick={() => setTagsOpen(true)}
+                    >
+                      Edit tags
+                    </Button>
+                  </div>
+                  {detail.tags.length === 0 ? (
+                    <p className="text-[11px] text-ink-muted">No tags yet.</p>
+                  ) : (
+                    <ul className="flex flex-wrap gap-1.5" aria-label="Contact tags">
+                      {detail.tags.map((tag) => (
+                        <li
+                          key={tag}
+                          className="rounded-full bg-subtle px-2 py-0.5 text-[11px] font-medium text-ink-secondary"
+                        >
+                          {tag}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
                 {updateError !== null ? (
                   <Alert variant="error" title="Profile could not be saved">
                     {updateError}
@@ -427,6 +436,8 @@ export function ContactSheet({ contactId, onClose }: { contactId: string; onClos
                 ) : null}
                 <Button
                   type="button"
+                  size="sm"
+                  className="min-h-8 text-[11px]"
                   loading={updateMutation.isPending}
                   disabled={updateMutation.isPending}
                   onClick={handleSave}
@@ -435,17 +446,19 @@ export function ContactSheet({ contactId, onClose }: { contactId: string; onClos
                 </Button>
               </section>
 
-              <section className="space-y-3 border-t border-line pt-5">
-                <h3 className="text-sm font-semibold text-ink">Consent and suppression</h3>
-                <p className="text-sm text-ink-secondary">
+              <section className="space-y-2 border-t border-line pt-3.5">
+                <h3 className="text-xs font-semibold text-ink">Consent and suppression</h3>
+                <p className="text-[11px] text-ink-secondary">
                   Last interaction: {formatDate(detail.last_interaction_at)}. Created:{' '}
                   {formatDate(detail.created_at)}.
                 </p>
-                <div className="flex flex-wrap gap-3">
+                <div className="flex flex-wrap gap-1.5">
                   {!detail.opt_in ? (
                     <Button
                       type="button"
                       variant="outline"
+                      size="sm"
+                      className="min-h-8 text-[11px]"
                       onClick={() => setOptInOpen(true)}
                       disabled={optInMutation.isPending}
                     >
@@ -456,6 +469,8 @@ export function ContactSheet({ contactId, onClose }: { contactId: string; onClos
                     <Button
                       type="button"
                       variant="outline"
+                      size="sm"
+                      className="min-h-8 text-[11px]"
                       loading={clearSuppressionMutation.isPending}
                       onClick={() => clearSuppressionMutation.mutate()}
                     >
@@ -465,6 +480,8 @@ export function ContactSheet({ contactId, onClose }: { contactId: string; onClos
                     <Button
                       type="button"
                       variant="danger"
+                      size="sm"
+                      className="min-h-8 text-[11px]"
                       onClick={() => {
                         setSuppressionReason('manual');
                         setSuppressionError(null);
@@ -477,12 +494,12 @@ export function ContactSheet({ contactId, onClose }: { contactId: string; onClos
                 </div>
               </section>
 
-              <section className="space-y-3 border-t border-line pt-5">
-                <h3 className="text-sm font-semibold text-ink">Attributes</h3>
+              <section className="space-y-2 border-t border-line pt-3.5">
+                <h3 className="text-xs font-semibold text-ink">Attributes</h3>
                 {Object.keys(detail.attributes).length === 0 ? (
-                  <p className="text-sm text-ink-secondary">No imported attributes.</p>
+                  <p className="text-[11px] text-ink-secondary">No imported attributes.</p>
                 ) : (
-                  <dl className="grid gap-3 text-sm sm:grid-cols-2">
+                  <dl className="grid gap-2 text-[11px] sm:grid-cols-2">
                     {Object.entries(detail.attributes).map(([key, value]) => (
                       <div key={key}>
                         <dt className="font-semibold text-ink">{key}</dt>
@@ -493,12 +510,12 @@ export function ContactSheet({ contactId, onClose }: { contactId: string; onClos
                 )}
               </section>
 
-              <section className="space-y-3 border-t border-line pt-5">
-                <h3 className="text-sm font-semibold text-ink">Recent conversation</h3>
+              <section className="space-y-2 border-t border-line pt-3.5">
+                <h3 className="text-xs font-semibold text-ink">Recent conversation</h3>
                 {detail.recent_thread === null ? (
-                  <p className="text-sm text-ink-secondary">No conversation yet.</p>
+                  <p className="text-[11px] text-ink-secondary">No conversation yet.</p>
                 ) : (
-                  <div className="rounded-card border border-line p-4 text-sm text-ink-secondary">
+                  <div className="rounded-card border border-line p-2.5 text-[11px] text-ink-secondary">
                     <p className="font-semibold text-ink">
                       {detail.recent_thread.is_open ? 'Window open' : 'Window closed'}
                       {detail.recent_thread.unread_count > 0
@@ -508,23 +525,23 @@ export function ContactSheet({ contactId, onClose }: { contactId: string; onClos
                     <p className="mt-1">
                       {detail.recent_thread.last_message_preview ?? 'No message preview.'}
                     </p>
-                    <p className="mt-2 text-xs text-ink-muted">
+                    <p className="mt-1.5 text-[10px] text-ink-muted">
                       Last activity: {formatDate(detail.recent_thread.last_activity_at)}
                     </p>
                   </div>
                 )}
               </section>
 
-              <section className="space-y-3 border-t border-line pt-5">
-                <h3 className="text-sm font-semibold text-ink">Campaign history</h3>
+              <section className="space-y-2 border-t border-line pt-3.5">
+                <h3 className="text-xs font-semibold text-ink">Campaign history</h3>
                 {detail.campaign_history.length === 0 ? (
-                  <p className="text-sm text-ink-secondary">This contact has no campaign sends.</p>
+                  <p className="text-[11px] text-ink-secondary">This contact has no campaign sends.</p>
                 ) : (
-                  <ul className="space-y-2">
+                  <ul className="space-y-1.5">
                     {detail.campaign_history.map((recipient) => (
                       <li
                         key={recipient.recipient_id}
-                        className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-line px-3 py-2 text-sm"
+                        className="flex flex-wrap items-center justify-between gap-1.5 rounded-control border border-line px-2.5 py-1.5 text-[11px]"
                       >
                         <span className="font-semibold capitalize text-ink">
                           {recipient.status}
@@ -541,6 +558,16 @@ export function ContactSheet({ contactId, onClose }: { contactId: string; onClos
             </div>
           )}
         </div>
+
+        {detail === undefined ? null : (
+          <ContactTagsDialog
+            open={tagsOpen}
+            contactId={detail.contact_id}
+            contactName={detail.full_name ?? detail.phone_e164}
+            value={detail.tags}
+            onClose={() => setTagsOpen(false)}
+          />
+        )}
       </div>
 
       <ConfirmDialog
@@ -590,9 +617,20 @@ export function ContactSheet({ contactId, onClose }: { contactId: string; onClos
   );
 }
 
-export function ContactTag({ children }: { children: ReactNode }) {
+export function ContactTag({
+  children,
+  color,
+}: {
+  children: ReactNode;
+  color?: WhatsappTagColor | null;
+}) {
   return (
-    <span className="rounded-full bg-subtle px-2 py-0.5 text-xs text-ink-secondary">
+    <span
+      className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs ${tagChipClasses(
+        color,
+      )}`}
+    >
+      <span aria-hidden="true" className={`inline-block size-2 rounded-full ${tagDotClasses(color)}`} />
       {children}
     </span>
   );

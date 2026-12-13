@@ -2,8 +2,8 @@
 
 | Item | Details |
 | --- | --- |
-| Document | `docs/whatsapp/SCREENS.md` v1.21 |
-| Status | v1.21 (2026-12-13) |
+| Document | `docs/whatsapp/SCREENS.md` v1.23 |
+| Status | v1.23 (2026-12-13) |
 | Route area | `/admin/whatsapp` (inside the existing admin area, `docs/SCREENS.md` §0.2) |
 | Authority | Routes and payloads from `docs/whatsapp/API.md`; visual rules from `docs/UI_DESIGN.md` |
 
@@ -78,6 +78,8 @@ The Overview (`SCR-W-08`) links every nav row and every tile once the screen exi
 - Empty filtered: “No contacts match these filters.” with `Reset filters`.
 - Error: banner with retry.
 - Row action: opens a side sheet with W05 and edit fields with W06. One **Opt in to marketing** action clears a STOP after a confirmation warning; a separate **Suppress** action asks for a reason. Both use W06 (`W-D59`).
+
+**Tag assignment:** tags appear as read-only chips in the side sheet; `Edit tags` opens an **Assign tags** dialog shared with the inbox contact panel. The dialog shows removable chips for the selected tags, searchable W31 suggestions with usage counts, an inline create option for a new tag, and a `Manage tags` link to the manage-tags modal. `Save changes` sends the full tag list to W06, is disabled while unchanged or saving, and cannot double-submit. Tags are trimmed, lower-cased and de-duplicated by the API; a failure keeps the dialog open with the API message.
 
 **Manage tags modal:** opened by `Manage tags`. It lists tags from W31 with active contact counts, supports typing to search, and adds an **Add a tag** form backed by W33. The value is trimmed, lower-cased, 1–40 characters, and a duplicate shows the API message. `Rename` validates the same limits, refuses an unchanged name, and states that renaming to an existing tag merges them. `Delete` is allowed only when the count is 0; for an in-use tag the inline panel explains the active count, blocks deletion, and offers `Archive N contacts` (W34). Delete still asks for inline confirmation for a zero-count tag and leaves past import history unchanged. On success it refreshes the tag list and contacts, and clears or rewrites any matching active filter. On mobile the modal becomes a full-height sheet.
 
@@ -168,15 +170,15 @@ One page with four sections and a sticky action bar that does not overlap fields
 
 ## 9. `SCR-W-07` Inbox
 
-**Layout:** two panes at `≥ lg` — the conversation list (320 px) and the thread. Below `lg` the list is the page, and the thread is a full-screen route state with a back button.
+**Layout:** two panes at `≥ lg` — the conversation list (320 px) and the thread. At `≥ xl` a third contact-details pane (320 px) sits beside the thread; below `xl` a `Contact` button in the thread header opens the same panel as a right-side sheet. The panel shows the contact profile, marketing opt-in, suppression state, tags, recent notes, conversation window and campaign history, with `View details`, `Edit`, `View all` notes and `Manage contact` actions that open the contacts sheet. It does not invent fields outside the contact model (for example WhatsApp user name/id, order history or a spam flag). The panel's tags `Edit` action uses the shared **Assign tags** dialog. Below `lg` the list is the page, and the thread is a full-screen route state with a back button.
 
 **Conversation list row:** name or phone, preview, relative time, unread badge, `Window` chip (open/closed). Filter chips: All, Open, Unread, Window open, Window closed.
 
 **Thread header:** name, phone (copy button), `suppressed` pill if applicable, window countdown as `12h 04m` updating every 30 s, and `Close`/`Reopen` (W28). Opening a thread marks it read (W21); a new reply on a closed thread reopens it automatically and marks it unread (`W-D54`).
 
-**Message bubble:** inbound on the left with a timestamp; outbound on the right with status ticks (`sent`, `delivered`, `read`, `failed` with the error on hover/focus). `location` shows the coordinates and a map link. A media bubble shows the file name or MIME type and status: `stored` media renders an image/sticker preview, audio player, video player or an **Open document** link from the signed `local_url`; `pending` says "Downloading"; `expired` says "Media expired"; `failed` says "Download failed" with a 44 px **Retry download** action (W22). A retry that stays failed keeps the action available; `MEDIA_EXPIRED`, `MEDIA_TOO_LARGE` and configuration errors are announced inline and through the global error region.
+**Message bubble:** inbound on the left with a timestamp; outbound on the right with status ticks (`sent`, `delivered`, `read`, `failed` with Meta's reason shown inline and on hover/focus). `location` shows the coordinates and a map link. A media bubble shows the file name or MIME type and status: `stored` media renders an image/sticker preview, audio player, video player or an **Open document** link from the signed `local_url`; `pending` says "Downloading"; `expired` says "Media expired"; `failed` says "Download failed" with a 44 px **Retry download** action (W22). A retry that stays failed keeps the action available; `MEDIA_EXPIRED`, `MEDIA_TOO_LARGE` and configuration errors are announced inline and through the global error region.
 
-**Notes:** a separate panel or tab (`W-D40`), not a bubble in the message timeline. Each note shows its body, author and time. The panel has a note form (`body`, trimmed, 1-1000 characters) with a live counter, submit loading, a field error for an empty body and a success refresh of the notes list; notes do not appear in the message timeline.
+**Notes:** a separate panel or tab (`W-D40`), not a bubble in the message timeline. Each note shows its body, author, time and a `Delete` action with a confirmation dialog (W37); deleting refreshes the list. The panel has a note form (`body`, trimmed, 1-1000 characters) with a live counter, submit loading, a field error for an empty body and a success refresh of the notes list; notes do not appear in the message timeline.
 
 **Composer:**
 
@@ -240,5 +242,8 @@ One page with four sections and a sticky action bar that does not overlap fields
 | v1.19 | 2026-12-13 | Campaign list gains name search, attempted/read/replied performance columns, numbered pagination and copy/report/open row actions. Campaign detail gains clickable stat cards, W36 template preview, replied filtering, and refresh/download actions. |
 | v1.20 | 2026-12-13 | Documented the inbox notes form (W20) and stored-media rendering with the failed-download retry action (W22). |
 | v1.21 | 2026-12-13 | Clarified that the inbox template picker hides templates with dynamic URL buttons; they are sent from a campaign. |
+| v1.22 | 2026-12-13 | Added the inbox contact-details pane/sheet with profile, tags, notes, conversation window and campaign history. |
+| v1.23 | 2026-12-13 | Replaced the comma-separated contact tag input with read-only chips and a shared **Assign tags** dialog, also used by the inbox contact panel; it links to **Manage tags** and saves with W06. |
+| v1.24 | 2026-12-13 | Added the per-note delete action with confirmation (W37) to the inbox notes panel. |
 | v1.6 | 2026-12-11 | Final pre-implementation pass: merged contact opt-in action, partial-import preview and result, template-in-use and media-template blocks, waiting/daily-limit badges, audience total definitions, failed campaign, closed-thread reopen and read-on-open, template variable inputs, opt-out/opt-in words, no batch-size field, and health-stale notice. |
 

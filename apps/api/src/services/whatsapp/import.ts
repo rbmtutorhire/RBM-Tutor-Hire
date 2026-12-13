@@ -261,6 +261,13 @@ export async function commitWhatsappImport(
 ): Promise<WhatsappImportCommitResponse> {
   const normalizedTags = normalizeWhatsappTags(tags);
 
+  if (normalizedTags.length > 0) {
+    await db.wa_tags.createMany({
+      data: normalizedTags.map((tag) => ({ tag })),
+      skipDuplicates: true,
+    });
+  }
+
   await db.wa_imports.updateMany({
     where: {
       status: 'running',

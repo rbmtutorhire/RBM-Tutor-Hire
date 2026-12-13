@@ -10,8 +10,8 @@ import {
 
 describe('error registry', () => {
   it('matches the contract registry', () => {
-    expect(Object.keys(ERROR_STATUS)).toHaveLength(80);
-    expect(ACTIVE_ERROR_CODES).toHaveLength(76);
+    expect(Object.keys(ERROR_STATUS)).toHaveLength(81);
+    expect(ACTIVE_ERROR_CODES).toHaveLength(77);
     expect(INACTIVE_ERROR_CODES).toHaveLength(4);
   });
 
