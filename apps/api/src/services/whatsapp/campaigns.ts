@@ -551,6 +551,7 @@ function toCampaign(
     paused_reason: row.paused_reason as WhatsappCampaign['paused_reason'],
     paused_at: iso(row.paused_at),
     waiting_reason: waitingReason(row, context),
+    retry_count: row.retry_count,
     totals,
     audience_preview: {
       total: row.audience_total,

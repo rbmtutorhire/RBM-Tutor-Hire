@@ -27,6 +27,12 @@ function templateLabel(template: WhatsappTemplate): string {
   return `${template.name} · ${template.category} · ${template.language}`;
 }
 
+function hasDynamicUrlButton(template: WhatsappTemplate): boolean {
+  return template.buttons.some(
+    (button) => button.type === 'URL' && button.url.trimEnd().endsWith('{{1}}'),
+  );
+}
+
 export function InboxComposer({
   conversationId,
   windowOpen,
@@ -55,7 +61,10 @@ export function InboxComposer({
   });
 
   const templates = templatesQuery.data?.items ?? [];
-  const selectedTemplate = templates.find((template) => template.template_id === templateId);
+  const inboxTemplates = templates.filter((template) => !hasDynamicUrlButton(template));
+  const selectedTemplate = inboxTemplates.find(
+    (template) => template.template_id === templateId,
+  );
   const selectedTemplateId = selectedTemplate?.template_id;
   const selectedVariableCount = selectedTemplate?.variables ?? 0;
 
@@ -279,16 +288,17 @@ export function InboxComposer({
                   ? templatesQuery.error.message
                   : 'Templates could not be loaded.'}
               </p>
-            ) : templates.length === 0 ? (
+            ) : inboxTemplates.length === 0 ? (
               <p className="text-sm text-ink-muted">
-                No approved templates yet. Approve one in Templates before replying outside the
-                window.
+                {templates.length === 0
+                  ? 'No approved templates yet. Approve one in Templates before replying outside the window.'
+                  : 'No approved templates can be sent from the inbox. Templates with dynamic URL buttons must be sent from a campaign.'}
               </p>
             ) : (
               <SearchableSelect
                 id="inbox-template"
                 value={templateId}
-                options={templates.map((template) => ({
+                options={inboxTemplates.map((template) => ({
                   value: template.template_id,
                   label: templateLabel(template),
                 }))}
@@ -300,6 +310,11 @@ export function InboxComposer({
                 aria-invalid={error === null ? undefined : true}
               />
             )}
+            {templates.length > inboxTemplates.length ? (
+              <p className="text-xs text-ink-muted">
+                Templates with dynamic URL buttons are sent from a campaign.
+              </p>
+            ) : null}
           </div>
 
           {selectedTemplate === undefined ? null : (

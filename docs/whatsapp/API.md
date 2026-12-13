@@ -2,8 +2,8 @@
 
 | Item | Details |
 | --- | --- |
-| Document | `docs/whatsapp/API.md` v1.20 |
-| Status | v1.20 (2026-12-13) |
+| Document | `docs/whatsapp/API.md` v1.21 |
+| Status | v1.21 (2026-12-13) |
 | Base | `/v1/admin/whatsapp` for operator routes; `/whatsapp/webhook` for Meta |
 | Inherits | Envelope, errors, list shape, pagination, conventions from `docs/API.md` §2 |
 
@@ -326,6 +326,7 @@ Query: `status`, `q`, `created_from`, `created_to`, `scheduled_from`, `scheduled
     "template_id": "uuid", "template_name": "order_update_v2", "language": "en_US",
     "scheduled_at": "2026-12-11T04:30:00Z", "started_at": "2026-12-11T04:30:02Z",
     "completed_at": null, "paused_reason": null, "paused_at": null, "waiting_reason": null,
+    "retry_count": 0,
     "totals": { "queued": 120, "sent": 1120, "delivered": 1090, "read": 402, "failed": 18, "cancelled": 0, "frequency_capped": 0, "replied": 37 },
     "audience_preview": { "total": 1258, "suppressed_excluded": 4, "frequency_capped": 12, "ignored_excluded": 9, "non_opt_in": 940 }
   }
@@ -333,6 +334,8 @@ Query: `status`, `q`, `created_from`, `created_to`, `scheduled_from`, `scheduled
 ```
 
 `waiting_reason` is `quality_guard` or `usage_guard` only while a due `scheduled` campaign is waiting; otherwise it is `null` (`W-D50`).
+
+`retry_count` is `0` or `1`. W15 `retry_failed` sets it to `1`; a second retry of the same campaign is refused with `409 CAMPAIGN_RETRY_EXHAUSTED`.
 
 **Errors:** `404 CAMPAIGN_NOT_FOUND`.
 
@@ -390,7 +393,7 @@ Body (free-form, window must be open): `{ "kind": "text", "body": "string" }` (1
 
 Body (template, any time): `{ "kind": "template", "template_id": "uuid", "variables": ["Asha", "Noida"] }`.
 
-Outbound `image` and `document` are deferred for the first release (`W-D32`). A request with those kinds returns `400 VALIDATION_ERROR`. A template with an image/video header returns `400 MEDIA_TEMPLATE_UNSUPPORTED` (`W-D61`). `variables` must contain exactly `variable_count` values; the UI renders one required input per variable (`W-D55`).
+Outbound `image` and `document` are deferred for the first release (`W-D32`). A request with those kinds returns `400 VALIDATION_ERROR`. A template with an image/video header returns `400 MEDIA_TEMPLATE_UNSUPPORTED` (`W-D61`). `variables` must contain exactly `variable_count` values; the UI renders one required input per variable (`W-D55`). A template with a dynamic URL button cannot be sent here because W19 has no button value; the picker hides it and the API returns `409 TEMPLATE_VARIABLES_MISMATCH` if it is submitted directly.
 
 **Success 201:** `{ message_id, wamid, status: "sent", window_expires_at }`.
 **Errors:** `404 CONVERSATION_NOT_FOUND`; `409 WINDOW_CLOSED` (free-form outside the window — use a template); `409 CONTACT_SUPPRESSED`; `400 MEDIA_TEMPLATE_UNSUPPORTED`; `409 TEMPLATE_NOT_APPROVED`; `409 TEMPLATE_VARIABLES_MISMATCH` when the variable count is wrong; `409 SEND_BLOCKED` when number health is not `GREEN`; `409 FREQUENCY_CAP_EXCEEDED` when a marketing template would break the configured marketing cap; `503 WHATSAPP_NOT_CONFIGURED` when no sender is configured; `502 META_SEND_FAILED` with Meta's code.
@@ -620,6 +623,7 @@ Operator routes follow `docs/API.md` §15.2. The webhook is exempt from API rate
 | v1.18 | 2026-12-13 | Documented `TEMPLATE_VARIABLES_MISMATCH` and `WHATSAPP_NOT_CONFIGURED` as W19 errors. |
 | v1.19 | 2026-12-13 | Clarified W22 success values, idempotent stored media, signed `local_url` exposure on stored inbound media, and `MEDIA_TOO_LARGE`/`WHATSAPP_NOT_CONFIGURED` errors. |
 | v1.20 | 2026-12-13 | Corrected W15 transitions: `start` schedules a draft, only `W-J1` moves `scheduled → running`, and `cancel` is limited to scheduled, running or paused campaigns. |
+| v1.21 | 2026-12-13 | Clarified that W19 cannot send templates with dynamic URL buttons; the picker hides them and direct sends return `TEMPLATE_VARIABLES_MISMATCH`. |
 
 
 

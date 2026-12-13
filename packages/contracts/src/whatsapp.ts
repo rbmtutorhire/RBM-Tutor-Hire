@@ -635,6 +635,7 @@ export const whatsappCampaignSchema = z.object({
   paused_reason: z.enum(['usage_guard', 'quality_guard', 'operator']).nullable(),
   paused_at: z.iso.datetime({ offset: true }).nullable(),
   waiting_reason: z.enum(['quality_guard', 'usage_guard']).nullable(),
+  retry_count: z.number().int().min(0).max(1),
   totals: whatsappCampaignTotalsSchema,
   audience_preview: whatsappCampaignAudiencePreviewSchema,
 });

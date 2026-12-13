@@ -161,7 +161,6 @@ export default function WhatsappCampaignDetailPage() {
   const [scheduleError, setScheduleError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<{ code: string; message: string } | null>(null);
   const [cancelOpen, setCancelOpen] = useState(false);
-  const [retryAttempted, setRetryAttempted] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
 
@@ -247,10 +246,6 @@ export default function WhatsappCampaignDetailPage() {
       setScheduleAction(null);
       success(actionSuccessTitle(action.action), `Status: ${campaign.status}.`);
 
-      if (action.action === 'retry_failed') {
-        setRetryAttempted(true);
-      }
-
       await Promise.all([
         queryClient.invalidateQueries({
           queryKey: ['admin', 'whatsapp', 'campaign', campaignId],
@@ -272,7 +267,9 @@ export default function WhatsappCampaignDetailPage() {
       setActionError({ code, message });
 
       if (code === 'CAMPAIGN_RETRY_EXHAUSTED') {
-        setRetryAttempted(true);
+        void queryClient.invalidateQueries({
+          queryKey: ['admin', 'whatsapp', 'campaign', campaignId],
+        });
       }
     },
   });
@@ -303,7 +300,7 @@ export default function WhatsappCampaignDetailPage() {
     campaign !== undefined &&
     (campaign.status === 'running' || campaign.status === 'paused') &&
     campaign.totals.failed > 0 &&
-    !retryAttempted;
+    campaign.retry_count === 0;
 
   function refetchAll(): void {
     void campaignQuery.refetch();
@@ -672,7 +669,9 @@ export default function WhatsappCampaignDetailPage() {
                 </Alert>
               ) : null}
 
-              {campaign.status === 'running' && campaign.totals.failed > 0 && retryAttempted ? (
+              {(campaign.status === 'running' || campaign.status === 'paused') &&
+              campaign.totals.failed > 0 &&
+              campaign.retry_count > 0 ? (
                 <Alert variant="info" title="Failed recipients already retried">
                   A campaign can be retried once. Review the recipient list for the final error
                   details.

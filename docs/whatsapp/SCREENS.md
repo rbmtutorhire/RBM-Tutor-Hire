@@ -2,8 +2,8 @@
 
 | Item | Details |
 | --- | --- |
-| Document | `docs/whatsapp/SCREENS.md` v1.20 |
-| Status | v1.20 (2026-12-13) |
+| Document | `docs/whatsapp/SCREENS.md` v1.21 |
+| Status | v1.21 (2026-12-13) |
 | Route area | `/admin/whatsapp` (inside the existing admin area, `docs/SCREENS.md` §0.2) |
 | Authority | Routes and payloads from `docs/whatsapp/API.md`; visual rules from `docs/UI_DESIGN.md` |
 
@@ -182,7 +182,7 @@ One page with four sections and a sticky action bar that does not overlap fields
 
 - Window open: text area and `Send`. `Enter` sends, `Shift+Enter` makes a new line. Outbound image/document is deferred (`W-D32`); there is no attach control in the first release.
 - Window closed: text area disabled with “Customer-service window closed — only an approved template can be sent”, and a `Send template` button that opens the template picker.
-- Template picker: approved text templates only; media templates are disabled (`W-D61`). It shows one required input per variable (`Variable 1…n`) with a live preview, and Send stays disabled until all are filled (`W-D55`).
+- Template picker: approved text templates only; media templates are disabled (`W-D61`). Templates with dynamic URL buttons are hidden because W19 has no button value (`W-D71`); send those from a campaign. It shows one required input per variable (`Variable 1…n`) with a live preview, and Send stays disabled until all are filled (`W-D55`).
 - Contact suppressed: composer disabled with `Contact opted out`.
 - At the daily cap: campaign sending is paused, but the inbox still sends replies (`W-D44`).
 
@@ -239,5 +239,6 @@ One page with four sections and a sticky action bar that does not overlap fields
 | v1.18 | 2026-12-13 | Added W-D71 dynamic URL-button rows to the campaign builder Variables section, with required fixed values and duplicate-index rejection. |
 | v1.19 | 2026-12-13 | Campaign list gains name search, attempted/read/replied performance columns, numbered pagination and copy/report/open row actions. Campaign detail gains clickable stat cards, W36 template preview, replied filtering, and refresh/download actions. |
 | v1.20 | 2026-12-13 | Documented the inbox notes form (W20) and stored-media rendering with the failed-download retry action (W22). |
+| v1.21 | 2026-12-13 | Clarified that the inbox template picker hides templates with dynamic URL buttons; they are sent from a campaign. |
 | v1.6 | 2026-12-11 | Final pre-implementation pass: merged contact opt-in action, partial-import preview and result, template-in-use and media-template blocks, waiting/daily-limit badges, audience total definitions, failed campaign, closed-thread reopen and read-on-open, template variable inputs, opt-out/opt-in words, no batch-size field, and health-stale notice. |
 

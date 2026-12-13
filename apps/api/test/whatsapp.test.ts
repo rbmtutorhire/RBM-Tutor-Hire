@@ -1479,19 +1479,28 @@ describe('WhatsApp sending and webhook processing', () => {
     await db.wa_webhook_events.deleteMany();
   });
 
-  it('builds body and absolute URL-button components', () => {
+  it('builds body and absolute URL-button components in button order', () => {
     expect(
       buildTemplateComponents({
         body: ['Asha'],
-        button: [{ button_index: 1, value: 'promo' }],
+        button: [
+          { button_index: 2, value: 'later' },
+          { button_index: 0, value: 'promo' },
+        ],
       }),
     ).toEqual([
       { type: 'body', parameters: [{ type: 'text', text: 'Asha' }] },
       {
         type: 'button',
         sub_type: 'url',
-        index: 1,
+        index: 0,
         parameters: [{ type: 'text', text: 'promo' }],
+      },
+      {
+        type: 'button',
+        sub_type: 'url',
+        index: 2,
+        parameters: [{ type: 'text', text: 'later' }],
       },
     ]);
   });
@@ -1762,6 +1771,7 @@ describe('WhatsApp inbox API', () => {
   let mediaTemplateId: string;
   let draftTemplateId: string;
   let marketingTemplateId: string;
+  let dynamicUrlTemplateId: string;
 
   function nextInboxPhone(offset: number): string {
     const phone = `+9177${String((Date.now() + offset) % 100_000_000).padStart(8, '0')}`;
@@ -1904,10 +1914,30 @@ describe('WhatsApp inbox API', () => {
         variable_count: 0,
       },
     });
+    const dynamicUrlTemplate = await db.wa_templates.create({
+      data: {
+        name: `${inboxPrefix}_dynamic_url`,
+        language: 'en_US',
+        category: 'UTILITY',
+        status: 'approved',
+        approved_at: new Date(),
+        body: 'Open your booking.',
+        variable_count: 0,
+        buttons: [
+          {
+            type: 'URL',
+            text: 'Open',
+            url: 'https://example.com/bookings/{{1}}',
+            example: 'ABC123',
+          },
+        ],
+      },
+    });
     approvedTemplateId = approvedTemplate.id;
     mediaTemplateId = mediaTemplate.id;
     draftTemplateId = draftTemplate.id;
     marketingTemplateId = marketingTemplate.id;
+    dynamicUrlTemplateId = dynamicUrlTemplate.id;
 
     await db.wa_messages.createMany({
       data: [
@@ -2276,6 +2306,14 @@ describe('WhatsApp inbox API', () => {
       .send({ kind: 'template', template_id: mediaTemplateId, variables: [] });
     expect(media.status).toBe(400);
     expect(media.body.error.code).toBe('MEDIA_TEMPLATE_UNSUPPORTED');
+
+    const dynamicUrl = await supertest(app)
+      .post(`/v1/admin/whatsapp/conversations/${closedWindowConversationId}/messages`)
+      .set('Authorization', `Bearer ${accessToken}`)
+      .set('Origin', origin)
+      .send({ kind: 'template', template_id: dynamicUrlTemplateId, variables: [] });
+    expect(dynamicUrl.status).toBe(409);
+    expect(dynamicUrl.body.error.code).toBe('TEMPLATE_VARIABLES_MISMATCH');
 
     const variables = await supertest(app)
       .post(`/v1/admin/whatsapp/conversations/${closedWindowConversationId}/messages`)
@@ -2699,6 +2737,7 @@ describe('WhatsApp campaign API', () => {
         buttons: [
           { type: 'URL', text: 'Open', url: 'https://example.com/{{1}}' },
           { type: 'URL', text: 'Site', url: 'https://example.com/static' },
+          { type: 'QUICK_REPLY', text: 'Help' },
         ],
       },
     });
@@ -2893,7 +2932,11 @@ describe('WhatsApp campaign API', () => {
       .set('Authorization', `Bearer ${accessToken}`)
       .expect(200);
 
-    expect(detail.body.data).toMatchObject({ campaign_id: campaignId, status: 'draft' });
+    expect(detail.body.data).toMatchObject({
+      campaign_id: campaignId,
+      status: 'draft',
+      retry_count: 0,
+    });
 
     const recipients = await supertest(app)
       .get(`/v1/admin/whatsapp/campaigns/${campaignId}/recipients?limit=200`)
@@ -2957,6 +3000,45 @@ describe('WhatsApp campaign API', () => {
       include_non_opt_in: true,
     }).expect(409);
     expect(missingButton.body.error.code).toBe('TEMPLATE_VARIABLES_MISMATCH');
+
+    const staticButton = await createCampaign({
+      name: `${campaignPrefix}_api_static_button`,
+      template_id: templateId,
+      audience: { type: 'tag', tag },
+      variables: [
+        { position: 1, source: 'fixed', value: 'Asha' },
+        { position: 2, source: 'field', field: 'city' },
+      ],
+      button_variables: [{ button_index: 1, value: 'A123' }],
+      include_non_opt_in: true,
+    }).expect(409);
+    expect(staticButton.body.error.code).toBe('TEMPLATE_VARIABLES_MISMATCH');
+
+    const nonUrlButton = await createCampaign({
+      name: `${campaignPrefix}_api_non_url_button`,
+      template_id: templateId,
+      audience: { type: 'tag', tag },
+      variables: [
+        { position: 1, source: 'fixed', value: 'Asha' },
+        { position: 2, source: 'field', field: 'city' },
+      ],
+      button_variables: [{ button_index: 2, value: 'A123' }],
+      include_non_opt_in: true,
+    }).expect(409);
+    expect(nonUrlButton.body.error.code).toBe('TEMPLATE_VARIABLES_MISMATCH');
+
+    const outOfRangeButton = await createCampaign({
+      name: `${campaignPrefix}_api_out_of_range_button`,
+      template_id: templateId,
+      audience: { type: 'tag', tag },
+      variables: [
+        { position: 1, source: 'fixed', value: 'Asha' },
+        { position: 2, source: 'field', field: 'city' },
+      ],
+      button_variables: [{ button_index: 9, value: 'A123' }],
+      include_non_opt_in: true,
+    }).expect(409);
+    expect(outOfRangeButton.body.error.code).toBe('TEMPLATE_VARIABLES_MISMATCH');
 
     const missingField = await createCampaign({
       name: `${campaignPrefix}_api_missing_field`,
@@ -3146,6 +3228,7 @@ describe('WhatsApp campaign API', () => {
       .expect(200);
 
     expect(retried.body.data.totals).toMatchObject({ queued: 2, failed: 0 });
+    expect(retried.body.data).toMatchObject({ retry_count: 1 });
     expect(
       await db.wa_campaign_recipients.findUniqueOrThrow({ where: { id: recipient.id } }),
     ).toMatchObject({

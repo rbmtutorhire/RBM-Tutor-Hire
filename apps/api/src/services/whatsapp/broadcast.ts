@@ -694,6 +694,10 @@ async function failQueueRow(
   });
 }
 
+export function hasDynamicUrlButton(buttons: unknown): boolean {
+  return dynamicUrlButtonIndices(buttons).length > 0;
+}
+
 function dynamicUrlButtonIndices(buttons: unknown): number[] {
   if (!Array.isArray(buttons)) {
     return [];

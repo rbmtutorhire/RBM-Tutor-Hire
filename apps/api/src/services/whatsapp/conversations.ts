@@ -21,6 +21,7 @@ import { ApiError } from '../../lib/errors.js';
 import { presignObjectPreview, putObject } from '../../lib/storage.js';
 import {
   buildTemplateComponents,
+  hasDynamicUrlButton,
   renderTemplateBody,
   whatsappSenderFor,
 } from './broadcast.js';
@@ -626,6 +627,7 @@ export async function sendWhatsappConversationMessage(
         header: true,
         body: true,
         variable_count: true,
+        buttons: true,
       },
     });
 
@@ -640,6 +642,13 @@ export async function sendWhatsappConversationMessage(
       throw new ApiError(
         'MEDIA_TEMPLATE_UNSUPPORTED',
         'Templates with image or video headers are not supported yet.',
+      );
+    }
+
+    if (hasDynamicUrlButton(template.buttons)) {
+      throw new ApiError(
+        'TEMPLATE_VARIABLES_MISMATCH',
+        'This template needs a URL button value. Send it from a campaign instead.',
       );
     }
 

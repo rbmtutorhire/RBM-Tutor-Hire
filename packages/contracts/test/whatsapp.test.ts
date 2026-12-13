@@ -252,6 +252,7 @@ describe('whatsapp campaign contracts', () => {
       paused_reason: null,
       paused_at: null,
       waiting_reason: null,
+      retry_count: 0,
       totals: {
         queued: 120,
         sent: 1120,
