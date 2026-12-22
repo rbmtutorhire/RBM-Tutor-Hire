@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { loadEnvFile } from 'node:process';
 
 import { z } from 'zod';
@@ -81,6 +82,7 @@ const environmentSchema = z
     WHATSAPP_ACCESS_TOKEN: z.string().min(1).optional(),
     WHATSAPP_APP_SECRET: z.string().min(1).optional(),
     WHATSAPP_VERIFY_TOKEN: z.string().min(1).optional(),
+    WHATSAPP_CREDENTIALS_KEY: z.string().min(1).optional(),
     META_GRAPH_VERSION: z
       .string()
       .regex(/^v[0-9]+\.[0-9]+$/)
@@ -121,9 +123,42 @@ const environmentSchema = z
         message: 'cannot be simulator in production',
       });
     }
+
+    if (value.NODE_ENV === 'production' && value.WHATSAPP_CREDENTIALS_KEY === undefined) {
+      context.addIssue({
+        code: 'custom',
+        path: ['WHATSAPP_CREDENTIALS_KEY'],
+        message: 'is required in production',
+      });
+    }
+
+    if (
+      value.WHATSAPP_CREDENTIALS_KEY !== undefined &&
+      decodeWhatsappCredentialsKey(value.WHATSAPP_CREDENTIALS_KEY) === null
+    ) {
+      context.addIssue({
+        code: 'custom',
+        path: ['WHATSAPP_CREDENTIALS_KEY'],
+        message: 'must be 32 bytes encoded as base64 or 64 hex characters',
+      });
+    }
   });
 
 export type Config = z.infer<typeof environmentSchema>;
+
+export function decodeWhatsappCredentialsKey(value: string): Buffer | null {
+  if (/^[0-9a-fA-F]{64}$/.test(value)) {
+    return Buffer.from(value, 'hex');
+  }
+
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(value)) {
+    return null;
+  }
+
+  const decoded = Buffer.from(value, 'base64');
+
+  return decoded.length === 32 ? decoded : null;
+}
 
 export function loadConfig(environment: NodeJS.ProcessEnv = process.env): Config {
   const source =
@@ -146,6 +181,18 @@ export function jwtSigningKey(): Uint8Array {
 
 export function internalJobToken(): string {
   return config.INTERNAL_JOB_TOKEN ?? developmentInternalJobToken;
+}
+
+const developmentWhatsappCredentialsKey = createHash('sha256')
+  .update('development-only-whatsapp-credentials-key')
+  .digest();
+
+export function whatsappCredentialsKey(): Buffer {
+  if (config.WHATSAPP_CREDENTIALS_KEY === undefined) {
+    return developmentWhatsappCredentialsKey;
+  }
+
+  return decodeWhatsappCredentialsKey(config.WHATSAPP_CREDENTIALS_KEY) as Buffer;
 }
 
 export function devAuthBypass(): boolean {

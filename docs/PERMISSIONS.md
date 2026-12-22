@@ -340,7 +340,7 @@ Do not accept these from a caller unless the named endpoint explicitly owns them
 | 7 | `GET /v1/me` | any local | Own user plus own teacher or school summary; admin returns `{ user }` only |
 | 8 | `PUT /v1/me/teacher/base` | teacher | Own teacher; cannot change approval/account state |
 | 9 | `PUT /v1/me/teacher/domain` | teacher | Own teacher; subjects/classes/qualifications |
-| 10 | `PUT /v1/me/teacher/locations` | teacher | Own teacher; 1-10 districts |
+| 10 | `PUT /v1/me/teacher/locations` | teacher | Own teacher; 1-10 districts; required home address and home PIN (active PIN) |
 | 11 | `POST /v1/me/teacher/documents/upload-url` | teacher | Own documents; presigned private upload |
 | 12 | `POST /v1/me/teacher/documents` | teacher | Own document record; key must have been issued to this teacher |
 | 13 | `POST /v1/me/teacher/complete` | teacher | Own teacher; current agreement required; moves to `pending` |

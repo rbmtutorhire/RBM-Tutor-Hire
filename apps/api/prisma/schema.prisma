@@ -593,6 +593,7 @@ model teachers {
   deleted_at                        DateTime?                      @db.Timestamp(6)
   agreement_terms_version           String?
   agreement_accepted_at             DateTime?                      @db.Timestamp(6)
+  address                           String?
   home_pincode                      String?
   created_at                        DateTime?                      @default(now()) @db.Timestamp(6)
   updated_at                        DateTime?                      @default(now()) @db.Timestamp(6)
@@ -767,10 +768,59 @@ model pincodes {
   @@index([state_id], map: "idx_pincodes_state")
 }
 
+model wa_accounts {
+  id                  String                    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name                String                    @unique(map: "uq_wa_accounts_name")
+  webhook_key         String                    @unique(map: "uq_wa_accounts_webhook_key")
+  timezone            String                    @default("Asia/Kolkata")
+  is_default          Boolean                   @default(false)
+  is_active           Boolean                   @default(true)
+  created_at          DateTime                  @default(now()) @db.Timestamp(6)
+  updated_at          DateTime                  @default(now()) @db.Timestamp(6)
+  contacts            wa_contacts[]
+  tags                wa_tags[]
+  imports             wa_imports[]
+  templates           wa_templates[]
+  campaigns           wa_campaigns[]
+  campaign_recipients wa_campaign_recipients[]
+  conversations       wa_conversations[]
+  messages            wa_messages[]
+  number_health       wa_number_health[]
+  webhook_events      wa_webhook_events[]
+  outbound_queue      wa_outbound_queue[]
+  settings            wa_settings[]
+  audiences           wa_audiences[]
+
+  @@unique([is_default], map: "uq_wa_accounts_default", where: raw("(is_default = TRUE)"))
+  @@index([is_active, name], map: "idx_wa_accounts_active_name")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model wa_audiences {
+  id         String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  account_id String        @default("00000000-0000-4000-8000-000000000001") @db.Uuid
+  name       String
+  is_default Boolean       @default(false)
+  is_active  Boolean       @default(true)
+  created_at DateTime      @default(now()) @db.Timestamp(6)
+  updated_at DateTime      @default(now()) @db.Timestamp(6)
+  account    wa_accounts   @relation(fields: [account_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  contacts   wa_contacts[]
+  imports    wa_imports[]
+  templates  wa_templates[]
+  campaigns  wa_campaigns[]
+
+  @@unique([account_id, name], map: "uq_wa_audiences_account_name")
+  @@unique([account_id, is_default], map: "uq_wa_audiences_account_default", where: raw("(is_default = TRUE)"))
+  @@index([account_id, is_active], map: "idx_wa_audiences_account_active")
+}
+
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 model wa_contacts {
   id                         String                   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  phone_e164                 String                   @unique(map: "uq_wa_contacts_phone")
+  account_id                 String                   @default("00000000-0000-4000-8000-000000000001") @db.Uuid
+  audience_id                String?                  @db.Uuid
+  phone_e164                 String
   full_name                  String?
   email                      String?
   city                       String?
@@ -792,7 +842,12 @@ model wa_contacts {
   campaign_recipients        wa_campaign_recipients[]
   conversations              wa_conversations[]
   outbound_queue             wa_outbound_queue[]
+  account                    wa_accounts              @relation(fields: [account_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  audience                   wa_audiences?            @relation(fields: [audience_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
 
+  @@unique([account_id, phone_e164], map: "uq_wa_contacts_account_phone")
+  @@index([account_id], map: "idx_wa_contacts_account")
+  @@index([account_id, audience_id], map: "idx_wa_contacts_account_audience")
   @@index([tags], type: Gin, map: "idx_wa_contacts_tags")
   @@index([archived_at], map: "idx_wa_contacts_archived")
   @@index([opt_in, is_suppressed], map: "idx_wa_contacts_optin_suppressed")
@@ -803,15 +858,22 @@ model wa_contacts {
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 model wa_tags {
-  tag         String   @id
+  account_id  String       @default("00000000-0000-4000-8000-000000000001") @db.Uuid
+  tag         String
   color       String?
   description String?
-  created_at  DateTime @default(now()) @db.Timestamp(6)
+  created_at  DateTime     @default(now()) @db.Timestamp(6)
+  account     wa_accounts  @relation(fields: [account_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@id([account_id, tag], map: "wa_tags_pkey")
+  @@index([account_id], map: "idx_wa_tags_account")
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 model wa_imports {
-  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  id              String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  account_id      String      @default("00000000-0000-4000-8000-000000000001") @db.Uuid
+  audience_id     String      @db.Uuid
   file_name       String
   file_size_bytes Int
   mapping         Json
@@ -823,14 +885,20 @@ model wa_imports {
   rejected_sample Json      @default("[]")
   status          String    @default("running")
   created_at      DateTime  @default(now()) @db.Timestamp(6)
-  finished_at     DateTime? @db.Timestamp(6)
+  finished_at     DateTime?   @db.Timestamp(6)
+  account         wa_accounts @relation(fields: [account_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  audience        wa_audiences @relation(fields: [audience_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
 
-  @@unique([status], map: "idx_wa_imports_running", where: raw("(status = 'running'::text)"))
+  @@unique([account_id, status], map: "uq_wa_imports_account_running", where: raw("(status = 'running'::text)"))
+  @@index([account_id], map: "idx_wa_imports_account")
+  @@index([account_id, audience_id], map: "idx_wa_imports_account_audience")
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 model wa_templates {
   id               String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  account_id       String              @default("00000000-0000-4000-8000-000000000001") @db.Uuid
+  audience_id      String?             @db.Uuid
   name             String
   language         String              @default("en_US")
   category         String
@@ -853,15 +921,22 @@ model wa_templates {
   outbound_queue   wa_outbound_queue[]
   settings_optout  wa_settings[]       @relation("wa_settings_optout_template")
   settings_optin   wa_settings[]       @relation("wa_settings_optin_template")
+  account          wa_accounts         @relation(fields: [account_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  audience         wa_audiences?       @relation(fields: [audience_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
 
-  @@unique([name, language, version], map: "uq_wa_templates_name_lang_version")
-  @@unique([name, language], map: "uq_wa_templates_live", where: raw("(status IN ('pending','approved'))"))
+  @@index([account_id], map: "idx_wa_templates_account")
+  @@index([account_id, audience_id], map: "idx_wa_templates_account_audience")
+  @@unique([account_id, name, language, version], map: "uq_wa_templates_account_name_lang_version")
+  @@unique([account_id, name, language], map: "uq_wa_templates_account_pending", where: raw("(status = 'pending')"))
+  @@unique([account_id, name, language], map: "uq_wa_templates_account_approved", where: raw("(status = 'approved')"))
   @@index([status, category], map: "idx_wa_templates_status")
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 model wa_campaigns {
   id                        String                   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  account_id                String                   @default("00000000-0000-4000-8000-000000000001") @db.Uuid
+  audience_id               String                   @db.Uuid
   name                      String
   template_id               String                   @db.Uuid
   template_name             String
@@ -888,7 +963,11 @@ model wa_campaigns {
   recipients                wa_campaign_recipients[]
   conversations             wa_conversations[]       @relation("wa_conversations_first_campaign")
   messages                  wa_messages[]            @relation("wa_messages_campaign")
+  account                   wa_accounts              @relation(fields: [account_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  target_audience           wa_audiences             @relation(fields: [audience_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
 
+  @@index([account_id], map: "idx_wa_campaigns_account")
+  @@index([account_id, audience_id], map: "idx_wa_campaigns_account_audience")
   @@index([status, scheduled_at], map: "idx_wa_campaigns_due", where: raw("(status IN ('scheduled','running'))"))
   @@index([paused_at], map: "idx_wa_campaigns_usage_pause", where: raw("(status = 'paused' AND paused_reason = 'usage_guard')"))
 }
@@ -896,6 +975,7 @@ model wa_campaigns {
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 model wa_campaign_recipients {
   id              String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  account_id      String       @default("00000000-0000-4000-8000-000000000001") @db.Uuid
   campaign_id     String       @db.Uuid
   contact_id      String?      @db.Uuid
   phone_e164      String
@@ -917,7 +997,10 @@ model wa_campaign_recipients {
   created_at      DateTime     @default(now()) @db.Timestamp(6)
   campaign        wa_campaigns @relation(fields: [campaign_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
   contact         wa_contacts? @relation(fields: [contact_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  account         wa_accounts  @relation(fields: [account_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
 
+  @@index([account_id], map: "idx_wa_recipients_account")
+  @@index([account_id, campaign_id], map: "idx_wa_recipients_account_campaign")
   @@unique([campaign_id, phone_e164], map: "uq_wa_recipients_campaign_phone")
   @@unique([campaign_id, contact_id], map: "uq_wa_recipients_campaign_contact", where: raw("(contact_id IS NOT NULL)"))
   @@index([campaign_id, status, next_attempt_at], map: "idx_wa_recipients_due", where: raw("(status = 'queued')"))
@@ -928,7 +1011,8 @@ model wa_campaign_recipients {
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 model wa_conversations {
   id                   String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  contact_id           String              @unique(map: "uq_wa_conversations_contact") @db.Uuid
+  account_id           String              @default("00000000-0000-4000-8000-000000000001") @db.Uuid
+  contact_id           String              @db.Uuid
   phone_e164           String
   is_open              Boolean             @default(true)
   unread_count         Int                 @default(0)
@@ -942,7 +1026,10 @@ model wa_conversations {
   first_campaign       wa_campaigns?       @relation("wa_conversations_first_campaign", fields: [first_campaign_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
   messages             wa_messages[]
   outbound_queue       wa_outbound_queue[]
+  account              wa_accounts         @relation(fields: [account_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
 
+  @@unique([account_id, contact_id], map: "uq_wa_conversations_account_contact")
+  @@index([account_id], map: "idx_wa_conversations_account")
   @@index([last_message_at(sort: Desc)], map: "idx_wa_conversations_last")
   @@index([last_inbound_at(sort: Desc)], map: "idx_wa_conversations_window")
 }
@@ -950,6 +1037,7 @@ model wa_conversations {
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 model wa_messages {
   id                  String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  account_id          String           @default("00000000-0000-4000-8000-000000000001") @db.Uuid
   conversation_id     String           @db.Uuid
   direction           String
   kind                String
@@ -967,6 +1055,7 @@ model wa_messages {
   error_message       String?
   campaign_id         String?          @db.Uuid
   template_id         String?          @db.Uuid
+  buttons             Json             @default("[]")
   sent_by             String?
   sent_at             DateTime         @default(now()) @db.Timestamp(6)
   created_at          DateTime         @default(now()) @db.Timestamp(6)
@@ -974,13 +1063,16 @@ model wa_messages {
   conversation        wa_conversations @relation(fields: [conversation_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
   campaign            wa_campaigns?    @relation("wa_messages_campaign", fields: [campaign_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
   template            wa_templates?    @relation(fields: [template_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  account             wa_accounts      @relation(fields: [account_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
 
+  @@index([account_id], map: "idx_wa_messages_account")
   @@index([conversation_id, sent_at(sort: Desc), id(sort: Desc)], map: "idx_wa_messages_thread")
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 model wa_number_health {
   id                   String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  account_id           String   @default("00000000-0000-4000-8000-000000000001") @db.Uuid
   phone_number_id      String
   quality_rating       String?
   messaging_limit_tier String?
@@ -989,21 +1081,28 @@ model wa_number_health {
   blocked_reason       String?
   checked_at           DateTime @default(now()) @db.Timestamp(6)
   created_at           DateTime @default(now()) @db.Timestamp(6)
+  account              wa_accounts @relation(fields: [account_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
 
+  @@index([account_id], map: "idx_wa_number_health_account")
   @@index([phone_number_id, checked_at(sort: Desc)], map: "idx_wa_number_health_latest")
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 model wa_webhook_events {
-  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  event_key   String   @unique(map: "uq_wa_webhook_events_key")
+  id          String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  account_id  String      @default("00000000-0000-4000-8000-000000000001") @db.Uuid
+  event_key   String      @unique(map: "uq_wa_webhook_events_key")
   event_type  String
-  received_at DateTime @default(now()) @db.Timestamp(6)
+  received_at DateTime    @default(now()) @db.Timestamp(6)
+  account     wa_accounts @relation(fields: [account_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@index([account_id], map: "idx_wa_webhook_events_account")
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 model wa_outbound_queue {
   id              String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  account_id      String           @default("00000000-0000-4000-8000-000000000001") @db.Uuid
   conversation_id String           @db.Uuid
   contact_id      String           @db.Uuid
   template_id     String?          @db.Uuid
@@ -1021,7 +1120,9 @@ model wa_outbound_queue {
   conversation    wa_conversations @relation(fields: [conversation_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
   contact         wa_contacts      @relation(fields: [contact_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
   template        wa_templates?    @relation(fields: [template_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  account         wa_accounts      @relation(fields: [account_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
 
+  @@index([account_id], map: "idx_wa_outbound_queue_account")
   @@index([status, next_attempt_at], map: "idx_wa_outbound_queue_due", where: raw("(status = 'queued')"))
   @@index([claimed_at], map: "idx_wa_outbound_queue_claim", where: raw("(status = 'queued')"))
 }
@@ -1029,7 +1130,8 @@ model wa_outbound_queue {
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 model wa_settings {
   id                          String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  singleton                   Boolean       @unique(map: "uq_wa_settings_singleton") @default(true)
+  account_id                  String        @unique(map: "uq_wa_settings_account") @default("00000000-0000-4000-8000-000000000001") @db.Uuid
+  singleton                   Boolean       @default(true)
   promotional_words           String[]      @default([])
   short_link_domains          String[]      @default([])
   optout_words                String[]      @default(["stop", "unsubscribe"])
@@ -1057,4 +1159,5 @@ model wa_settings {
   created_at                  DateTime      @default(now()) @db.Timestamp(6)
   optout_template             wa_templates? @relation("wa_settings_optout_template", fields: [optout_template_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
   optin_template              wa_templates? @relation("wa_settings_optin_template", fields: [optin_template_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  account                     wa_accounts   @relation(fields: [account_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
 }

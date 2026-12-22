@@ -3,12 +3,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { Alert } from '@/components/ui/alert';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { PageLoader } from '@/components/ui/page-loader';
 import { api } from '@/lib/api-client';
+import { revealFirstError } from '@/lib/form-feedback';
 import {
   nextTeacherOnboardingStep,
   previousTeacherOnboardingStep,
@@ -32,6 +33,8 @@ export function AgreementStep() {
   const queryClient = useQueryClient();
   const [checked, setChecked] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const acceptRef = useRef<HTMLInputElement>(null);
   const currentQuery = useQuery({
     queryKey: ['teacher', 'agreement'],
     queryFn: api.teacher.agreement.current,
@@ -43,6 +46,12 @@ export function AgreementStep() {
     },
   });
 
+  useEffect(() => {
+    if (acceptMutation.isError) {
+      revealFirstError(rootRef.current);
+    }
+  }, [acceptMutation.isError]);
+
   async function acceptAndContinue(destination: 'next' | 'dashboard'): Promise<void> {
     const agreement = currentQuery.data;
 
@@ -52,6 +61,8 @@ export function AgreementStep() {
 
     if (!agreement.accepted && !checked) {
       setValidationError('Read the terms and tick the acceptance box before continuing.');
+      revealFirstError(rootRef.current);
+      window.setTimeout(() => acceptRef.current?.focus({ preventScroll: true }), 0);
       return;
     }
 
@@ -94,7 +105,7 @@ export function AgreementStep() {
   const canContinue = agreement.accepted || checked;
 
   return (
-    <div className="space-y-6">
+    <div ref={rootRef} className="space-y-6">
       {agreement.accepted ? (
         <Alert variant="success" title="Agreement accepted">
           <span className="flex items-center gap-2">
@@ -149,6 +160,7 @@ export function AgreementStep() {
           {!agreement.accepted ? (
             <label className="flex min-h-11 cursor-pointer items-start gap-3 rounded-control border border-line p-3 text-sm leading-6 text-ink">
               <input
+                ref={acceptRef}
                 type="checkbox"
                 className="mt-0.5 size-5 shrink-0 rounded border-line-strong"
                 checked={checked}

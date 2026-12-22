@@ -503,7 +503,8 @@ Notes:
 | `deleted_at` | TIMESTAMP | yes | — | — |
 | `agreement_terms_version` | TEXT | yes | — | Denormalised pointer only; the evidence is `teacher_agreement_acceptances`. |
 | `agreement_accepted_at` | TIMESTAMP | yes | — | Denormalised pointer only. |
-| `home_pincode` | TEXT | yes | — | Optional 6-digit PIN for district suggestion and future distance matching; validated against `pincodes` when present. Coarse location only. |
+| `address` | TEXT | yes | — | Teacher's home address; required with `home_pincode` in onboarding (5.4). |
+| `home_pincode` | TEXT | yes | — | 6-digit home PIN; required in onboarding (5.4) and validated against `pincodes`. Coarse location only; not used for matching. |
 | `created_at` | TIMESTAMP | yes | `NOW()` | — |
 | `updated_at` | TIMESTAMP | yes | `NOW()` | Not auto-updated. |
 

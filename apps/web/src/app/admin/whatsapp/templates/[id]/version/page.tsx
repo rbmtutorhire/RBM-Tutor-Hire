@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button';
 import { PageLoader } from '@/components/ui/page-loader';
 import { TemplateBuilder } from '@/components/whatsapp/template-builder';
 import { api, ApiError } from '@/lib/api-client';
+import { whatsappQueryKey } from '@/lib/whatsapp-query-keys';
 
 export default function VersionWhatsappTemplatePage() {
   const router = useRouter();
@@ -17,7 +18,7 @@ export default function VersionWhatsappTemplatePage() {
   const templateId = typeof params.id === 'string' ? params.id : '';
 
   const templateQuery = useQuery({
-    queryKey: ['admin', 'whatsapp', 'templates', templateId],
+    queryKey: whatsappQueryKey('templates', templateId),
     queryFn: () => api.admin.whatsapp.templates.get(templateId),
     enabled: templateId.length > 0,
     retry: false,

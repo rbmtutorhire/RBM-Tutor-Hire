@@ -8,10 +8,17 @@ import type {
 import { config } from '../../config.js';
 import type { Db } from '../../lib/db.js';
 import { ApiError } from '../../lib/errors.js';
+import {
+  decryptWhatsappCredential,
+  encryptWhatsappCredential,
+  isEncryptedWhatsappCredential,
+} from '../../lib/whatsapp-credentials.js';
+import { getWhatsappAccountId } from './account-context.js';
 
 type SettingsRow = Awaited<ReturnType<Db['wa_settings']['findFirst']>>;
 
 export interface ResolvedWhatsappSettings {
+  timezone: string;
   promotional_words: string[];
   short_link_domains: string[];
   optout_words: string[];
@@ -111,8 +118,20 @@ function chooseTemplateId(
   return null;
 }
 
-function resolve(settings: SettingsRow): ResolvedWhatsappSettings {
+function resolve(settings: SettingsRow, timezone: string): ResolvedWhatsappSettings {
   const sources: Record<string, WhatsappSettingSource> = {};
+  const accessToken =
+    settings?.whatsapp_access_token != null && settings.whatsapp_access_token.length > 0
+      ? decryptWhatsappCredential(settings.whatsapp_access_token)
+      : settings?.whatsapp_access_token ?? null;
+  const appSecret =
+    settings?.whatsapp_app_secret != null && settings.whatsapp_app_secret.length > 0
+      ? decryptWhatsappCredential(settings.whatsapp_app_secret)
+      : settings?.whatsapp_app_secret ?? null;
+  const verifyToken =
+    settings?.whatsapp_verify_token != null && settings.whatsapp_verify_token.length > 0
+      ? decryptWhatsappCredential(settings.whatsapp_verify_token)
+      : settings?.whatsapp_verify_token ?? null;
 
   const warmupStartedAt =
     settings?.warmup_started_at != null
@@ -128,6 +147,7 @@ function resolve(settings: SettingsRow): ResolvedWhatsappSettings {
         : 'default';
 
   return {
+    timezone,
     promotional_words: chooseWords(settings?.promotional_words, [], 'promotional_words', sources),
     short_link_domains: chooseWords(
       settings?.short_link_domains,
@@ -214,19 +234,19 @@ function resolve(settings: SettingsRow): ResolvedWhatsappSettings {
       sources,
     ),
     whatsapp_access_token: chooseString(
-      settings?.whatsapp_access_token,
+      accessToken,
       config.WHATSAPP_ACCESS_TOKEN,
       'whatsapp_access_token',
       sources,
     ),
     whatsapp_app_secret: chooseString(
-      settings?.whatsapp_app_secret,
+      appSecret,
       config.WHATSAPP_APP_SECRET,
       'whatsapp_app_secret',
       sources,
     ),
     whatsapp_verify_token: chooseString(
-      settings?.whatsapp_verify_token,
+      verifyToken,
       config.WHATSAPP_VERIFY_TOKEN,
       'whatsapp_verify_token',
       sources,
@@ -283,23 +303,33 @@ export function toPublicSettings(resolved: ResolvedWhatsappSettings): WhatsappSe
   };
 }
 
-export async function getResolvedWhatsappSettings(db: Db): Promise<ResolvedWhatsappSettings> {
-  const row = await db.wa_settings.findFirst();
-  return resolve(row);
+export async function getResolvedWhatsappSettings(
+  db: Db,
+  accountId: string = getWhatsappAccountId(),
+): Promise<ResolvedWhatsappSettings> {
+  const [row, account] = await Promise.all([
+    db.wa_settings.findUnique({ where: { account_id: accountId } }),
+    db.wa_accounts.findUnique({ where: { id: accountId }, select: { timezone: true } }),
+  ]);
+  return resolve(row, account?.timezone ?? 'Asia/Kolkata');
 }
 
-export async function getPublicWhatsappSettings(db: Db): Promise<WhatsappSettings> {
-  return toPublicSettings(await getResolvedWhatsappSettings(db));
+export async function getPublicWhatsappSettings(
+  db: Db,
+  accountId: string = getWhatsappAccountId(),
+): Promise<WhatsappSettings> {
+  return toPublicSettings(await getResolvedWhatsappSettings(db, accountId));
 }
 
 async function validateAcknowledgementTemplate(
   db: Db,
   templateId: string,
   field: string,
+  accountId: string,
 ): Promise<void> {
-  const template = await db.wa_templates.findUnique({
-    where: { id: templateId },
-    select: { status: true, category: true },
+  const template = await db.wa_templates.findFirst({
+    where: { id: templateId, account_id: accountId },
+    select: { status: true, category: true, name: true, language: true, version: true },
   });
 
   if (template === null) {
@@ -311,6 +341,26 @@ async function validateAcknowledgementTemplate(
       {
         field,
         issue: 'must reference an approved UTILITY template',
+      },
+    ]);
+  }
+
+  const pending = await db.wa_templates.findFirst({
+    where: {
+      account_id: accountId,
+      name: template.name,
+      language: template.language,
+      status: 'pending',
+      version: { gt: template.version },
+    },
+    select: { id: true },
+  });
+
+  if (pending !== null) {
+    throw ApiError.validation([
+      {
+        field,
+        issue: 'must reference the latest approved template with no version waiting for Meta review',
       },
     ]);
   }
@@ -364,13 +414,24 @@ export async function updateWhatsappSettings(
   db: Db,
   input: WhatsappSettingsUpdate,
   updatedBy: string | undefined,
+  accountId: string = getWhatsappAccountId(),
 ): Promise<WhatsappSettings> {
   if (input.optout_template_id != null) {
-    await validateAcknowledgementTemplate(db, input.optout_template_id, 'optout_template_id');
+    await validateAcknowledgementTemplate(
+      db,
+      input.optout_template_id,
+      'optout_template_id',
+      accountId,
+    );
   }
 
   if (input.optin_template_id != null) {
-    await validateAcknowledgementTemplate(db, input.optin_template_id, 'optin_template_id');
+    await validateAcknowledgementTemplate(
+      db,
+      input.optin_template_id,
+      'optin_template_id',
+      accountId,
+    );
   }
 
   const data: Record<string, unknown> = {};
@@ -421,9 +482,6 @@ export async function updateWhatsappSettings(
   copy('warmup_started_at');
   copy('whatsapp_phone_number_id');
   copy('whatsapp_waba_id');
-  copy('whatsapp_access_token');
-  copy('whatsapp_app_secret');
-  copy('whatsapp_verify_token');
   copy('meta_graph_version');
 
   if (input.warmup_started_at !== undefined && input.warmup_started_at !== null) {
@@ -439,22 +497,64 @@ export async function updateWhatsappSettings(
     'whatsapp_app_secret',
     'whatsapp_verify_token',
   ] as const) {
-    if (data[credential] === '') {
-      data[credential] = null;
+    if (input[credential] === undefined) {
+      continue;
     }
+
+    const value = input[credential];
+    data[credential] =
+      value === null || value === '' ? null : encryptWhatsappCredential(value as string);
   }
 
   if (updatedBy !== undefined) {
     data['updated_by'] = updatedBy;
   }
 
-  const existing = await db.wa_settings.findFirst();
+  const existing = await db.wa_settings.findUnique({ where: { account_id: accountId } });
 
   if (existing === null) {
-    await db.wa_settings.create({ data: data as never });
+    await db.wa_settings.create({
+      data: { ...data, account_id: accountId } as never,
+    });
   } else {
     await db.wa_settings.update({ where: { id: existing.id }, data: data as never });
   }
 
-  return getPublicWhatsappSettings(db);
+  return getPublicWhatsappSettings(db, accountId);
+}
+
+export async function encryptLegacyWhatsappCredentials(db: Db): Promise<number> {
+  const rows = await db.wa_settings.findMany({
+    select: {
+      id: true,
+      whatsapp_access_token: true,
+      whatsapp_app_secret: true,
+      whatsapp_verify_token: true,
+    },
+  });
+
+  let migrated = 0;
+
+  for (const row of rows) {
+    const data: Record<string, string> = {};
+
+    for (const credential of [
+      'whatsapp_access_token',
+      'whatsapp_app_secret',
+      'whatsapp_verify_token',
+    ] as const) {
+      const value = row[credential];
+
+      if (value !== null && value.length > 0 && !isEncryptedWhatsappCredential(value)) {
+        data[credential] = encryptWhatsappCredential(value);
+      }
+    }
+
+    if (Object.keys(data).length > 0) {
+      await db.wa_settings.update({ where: { id: row.id }, data: data as never });
+      migrated += 1;
+    }
+  }
+
+  return migrated;
 }

@@ -1,5 +1,6 @@
 import { hashPassword } from '../lib/auth.js';
 import { closeDb, getDb } from '../lib/db.js';
+import { DEFAULT_WHATSAPP_ACCOUNT_ID } from '../services/whatsapp/account-context.js';
 
 const email = 'e2e-whatsapp@example.com';
 const password = 'E2ePassword123!';
@@ -7,11 +8,37 @@ const phone = '+919900009999';
 const closedPhone = '+919900009998';
 const plainTemplateName = 'e2e_inbox_plain';
 const dynamicTemplateName = 'e2e_inbox_dynamic_url';
+const campaignPreviewTemplateName = 'e2e_campaign_preview';
+const unassignedTemplateName = 'e2e_unassigned_template';
+const scopedAudienceName = 'E2E NEET';
+const scopedPhone = '+919900009997';
+const unassignedPhone = '+919900009996';
 const retryReadyCampaignName = 'E2E Retry Ready';
 const retryExhaustedCampaignName = 'E2E Retry Exhausted';
 
 async function main(): Promise<void> {
   const db = getDb();
+  const accountId = DEFAULT_WHATSAPP_ACCOUNT_ID;
+  const audience =
+    (await db.wa_audiences.findFirst({
+      where: { account_id: accountId, is_default: true },
+    })) ??
+    (await db.wa_audiences.create({
+      data: { account_id: accountId, name: 'General', is_default: true },
+    }));
+  const audienceId = audience.id;
+  const existingScopedAudience = await db.wa_audiences.findFirst({
+    where: { account_id: accountId, name: scopedAudienceName },
+  });
+  const scopedAudience =
+    existingScopedAudience === null
+      ? await db.wa_audiences.create({
+          data: { account_id: accountId, name: scopedAudienceName, is_active: true },
+        })
+      : await db.wa_audiences.update({
+          where: { id: existingScopedAudience.id },
+          data: { is_active: true, is_default: false },
+        });
   const passwordHash = await hashPassword(password);
   const now = new Date();
 
@@ -55,8 +82,8 @@ async function main(): Promise<void> {
         });
 
   async function removeContact(phoneNumber: string): Promise<void> {
-    const existing = await db.wa_contacts.findUnique({
-      where: { phone_e164: phoneNumber },
+    const existing = await db.wa_contacts.findFirst({
+      where: { account_id: accountId, phone_e164: phoneNumber },
     });
 
     if (existing === null) {
@@ -78,13 +105,26 @@ async function main(): Promise<void> {
     where: { name: { in: [retryReadyCampaignName, retryExhaustedCampaignName] } },
   });
   await db.wa_templates.deleteMany({
-    where: { name: { in: [plainTemplateName, dynamicTemplateName] } },
+    where: {
+      name: {
+        in: [
+          plainTemplateName,
+          dynamicTemplateName,
+          campaignPreviewTemplateName,
+          unassignedTemplateName,
+        ],
+      },
+    },
   });
   await removeContact(phone);
   await removeContact(closedPhone);
+  await removeContact(scopedPhone);
+  await removeContact(unassignedPhone);
 
   const contact = await db.wa_contacts.create({
     data: {
+      account_id: accountId,
+      audience_id: audienceId,
       phone_e164: phone,
       full_name: 'E2E WhatsApp Customer',
       email: 'e2e.customer@example.com',
@@ -99,6 +139,7 @@ async function main(): Promise<void> {
   });
   const conversation = await db.wa_conversations.create({
     data: {
+      account_id: accountId,
       contact_id: contact.id,
       phone_e164: phone,
       is_open: true,
@@ -111,6 +152,8 @@ async function main(): Promise<void> {
 
   const closedContact = await db.wa_contacts.create({
     data: {
+      account_id: accountId,
+      audience_id: audienceId,
       phone_e164: closedPhone,
       full_name: 'E2E WhatsApp Closed',
       email: 'e2e.closed@example.com',
@@ -124,6 +167,7 @@ async function main(): Promise<void> {
   });
   const closedConversation = await db.wa_conversations.create({
     data: {
+      account_id: accountId,
       contact_id: closedContact.id,
       phone_e164: closedPhone,
       is_open: true,
@@ -134,9 +178,85 @@ async function main(): Promise<void> {
     },
   });
 
+  const scopedContact = await db.wa_contacts.create({
+    data: {
+      account_id: accountId,
+      audience_id: scopedAudience.id,
+      phone_e164: scopedPhone,
+      full_name: 'E2E Audience Contact',
+      email: 'e2e.audience@example.com',
+      city: 'Pune',
+      tags: ['neet'],
+      attributes: { cohort: 'NEET' },
+      opt_in: true,
+      opt_in_source: 'csv',
+      last_interaction_at: now,
+      last_inbound_at: now,
+    },
+  });
+  const scopedConversation = await db.wa_conversations.create({
+    data: {
+      account_id: accountId,
+      contact_id: scopedContact.id,
+      phone_e164: scopedPhone,
+      is_open: true,
+      unread_count: 0,
+      last_inbound_at: now,
+      last_message_at: now,
+      last_message_preview: 'Is the NEET batch open?',
+    },
+  });
+
+  const unassignedContact = await db.wa_contacts.create({
+    data: {
+      account_id: accountId,
+      audience_id: null,
+      phone_e164: unassignedPhone,
+      full_name: 'E2E Unassigned Lead',
+      email: 'e2e.unassigned@example.com',
+      city: 'Chennai',
+      tags: [],
+      attributes: {},
+      opt_in: false,
+      last_interaction_at: now,
+      last_inbound_at: now,
+    },
+  });
+  const unassignedConversation = await db.wa_conversations.create({
+    data: {
+      account_id: accountId,
+      contact_id: unassignedContact.id,
+      phone_e164: unassignedPhone,
+      is_open: true,
+      unread_count: 0,
+      last_inbound_at: now,
+      last_message_at: now,
+      last_message_preview: 'Which audience should this lead belong to?',
+    },
+  });
+
   await db.wa_messages.createMany({
     data: [
       {
+        account_id: accountId,
+        conversation_id: scopedConversation.id,
+        direction: 'inbound',
+        kind: 'text',
+        body: 'Is the NEET batch open?',
+        wamid: `wamid.e2e.${Date.now()}.scoped`,
+        sent_at: now,
+      },
+      {
+        account_id: accountId,
+        conversation_id: unassignedConversation.id,
+        direction: 'inbound',
+        kind: 'text',
+        body: 'Which audience should this lead belong to?',
+        wamid: `wamid.e2e.${Date.now()}.unassigned`,
+        sent_at: now,
+      },
+      {
+        account_id: accountId,
         conversation_id: conversation.id,
         direction: 'inbound',
         kind: 'text',
@@ -145,6 +265,7 @@ async function main(): Promise<void> {
         sent_at: new Date(now.getTime() - 5 * 60 * 1000),
       },
       {
+        account_id: accountId,
         conversation_id: conversation.id,
         direction: 'outbound',
         kind: 'text',
@@ -155,6 +276,7 @@ async function main(): Promise<void> {
         sent_at: new Date(now.getTime() - 3 * 60 * 1000),
       },
       {
+        account_id: accountId,
         conversation_id: conversation.id,
         direction: 'note',
         kind: 'note',
@@ -163,6 +285,7 @@ async function main(): Promise<void> {
         sent_at: new Date(now.getTime() - 2 * 60 * 1000),
       },
       {
+        account_id: accountId,
         conversation_id: conversation.id,
         direction: 'inbound',
         kind: 'image',
@@ -173,6 +296,7 @@ async function main(): Promise<void> {
         sent_at: new Date(now.getTime() - 60 * 1000),
       },
       {
+        account_id: accountId,
         conversation_id: closedConversation.id,
         direction: 'inbound',
         kind: 'text',
@@ -185,6 +309,8 @@ async function main(): Promise<void> {
 
   const plainTemplate = await db.wa_templates.create({
     data: {
+      account_id: accountId,
+      audience_id: audienceId,
       name: plainTemplateName,
       language: 'en_US',
       category: 'UTILITY',
@@ -197,6 +323,8 @@ async function main(): Promise<void> {
   });
   await db.wa_templates.create({
     data: {
+      account_id: accountId,
+      audience_id: audienceId,
       name: dynamicTemplateName,
       language: 'en_US',
       category: 'UTILITY',
@@ -215,8 +343,51 @@ async function main(): Promise<void> {
     },
   });
 
+  await db.wa_templates.create({
+    data: {
+      account_id: accountId,
+      audience_id: audienceId,
+      name: campaignPreviewTemplateName,
+      language: 'en_US',
+      category: 'UTILITY',
+      status: 'approved',
+      approved_at: now,
+      header: { type: 'text', text: 'Fee reminder' },
+      body: 'Hello {{1}}, your {{2}} fee is ready.',
+      footer: 'Reply STOP to opt out',
+      variable_count: 2,
+      buttons: [
+        {
+          type: 'URL',
+          text: 'Open fee page',
+          url: 'https://example.com/fees/{{1}}',
+          example: 'FEE-42',
+        },
+        { type: 'QUICK_REPLY', text: 'Pay now' },
+        { type: 'QUICK_REPLY', text: 'Talk to us' },
+      ],
+    },
+  });
+
+  await db.wa_templates.create({
+    data: {
+      account_id: accountId,
+      audience_id: null,
+      name: unassignedTemplateName,
+      language: 'en_US',
+      category: 'UTILITY',
+      status: 'approved',
+      approved_at: now,
+      body: 'Your audience assignment is pending.',
+      variable_count: 0,
+      buttons: [],
+    },
+  });
+
   const retryReady = await db.wa_campaigns.create({
     data: {
+      account_id: accountId,
+      audience_id: audienceId,
       name: retryReadyCampaignName,
       template_id: plainTemplate.id,
       template_name: plainTemplate.name,
@@ -234,6 +405,8 @@ async function main(): Promise<void> {
   });
   const retryExhausted = await db.wa_campaigns.create({
     data: {
+      account_id: accountId,
+      audience_id: audienceId,
       name: retryExhaustedCampaignName,
       template_id: plainTemplate.id,
       template_name: plainTemplate.name,
@@ -253,6 +426,7 @@ async function main(): Promise<void> {
   await db.wa_campaign_recipients.createMany({
     data: [
       {
+        account_id: accountId,
         campaign_id: retryReady.id,
         contact_id: closedContact.id,
         phone_e164: closedPhone,
@@ -266,6 +440,7 @@ async function main(): Promise<void> {
         status_at: now,
       },
       {
+        account_id: accountId,
         campaign_id: retryExhausted.id,
         contact_id: closedContact.id,
         phone_e164: closedPhone,

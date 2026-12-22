@@ -185,8 +185,24 @@ describe.runIf(config.DATABASE_URL !== undefined)('admin master data', () => {
       .set(auth(adminToken))
       .send({ name: unique('Test District'), state_id: stateId })
       .expect(201);
-    createdIds.district.add(district.body.data.id as string);
+    const districtId = district.body.data.id as string;
+    createdIds.district.add(districtId);
     expect(district.body.data.state_id).toBe(stateId);
+    expect(district.body.data.is_launched).toBe(false);
+
+    const launched = await supertest(app)
+      .put(`/v1/admin/master/district/${districtId}`)
+      .set(auth(adminToken))
+      .send({ is_launched: true })
+      .expect(200);
+    expect(launched.body.data.is_launched).toBe(true);
+
+    const unlaunched = await supertest(app)
+      .put(`/v1/admin/master/district/${districtId}`)
+      .set(auth(adminToken))
+      .send({ is_launched: false })
+      .expect(200);
+    expect(unlaunched.body.data.is_launched).toBe(false);
 
     const classRow = await supertest(app)
       .post('/v1/admin/master/class')
@@ -265,6 +281,181 @@ describe.runIf(config.DATABASE_URL !== undefined)('admin master data', () => {
       .delete(`/v1/admin/master/class-subjects/${classId}/${subjectId}`)
       .set(auth(adminToken))
       .expect(204);
+  });
+
+  it('filters public districts to active launched districts when requested', async () => {
+    const state = await supertest(app)
+      .post('/v1/admin/master/state')
+      .set(auth(adminToken))
+      .send({ name: unique('Launch State') })
+      .expect(201);
+    const stateId = state.body.data.id as string;
+    createdIds.state.add(stateId);
+
+    const launched = await supertest(app)
+      .post('/v1/admin/master/district')
+      .set(auth(adminToken))
+      .send({ name: unique('Launched District'), state_id: stateId, is_launched: true })
+      .expect(201);
+    const launchedId = launched.body.data.id as string;
+    createdIds.district.add(launchedId);
+
+    const unlaunched = await supertest(app)
+      .post('/v1/admin/master/district')
+      .set(auth(adminToken))
+      .send({ name: unique('Unlaunched District'), state_id: stateId })
+      .expect(201);
+    const unlaunchedId = unlaunched.body.data.id as string;
+    createdIds.district.add(unlaunchedId);
+
+    const inactive = await supertest(app)
+      .post('/v1/admin/master/district')
+      .set(auth(adminToken))
+      .send({
+        name: unique('Inactive District'),
+        state_id: stateId,
+        is_active: false,
+        is_launched: true,
+      })
+      .expect(201);
+    createdIds.district.add(inactive.body.data.id as string);
+
+    const launchedOnly = await supertest(app)
+      .get('/v1/master/districts')
+      .query({ state_id: stateId, launched_only: 'true' })
+      .set(auth(teacherToken))
+      .expect(200);
+    expect(launchedOnly.body.data.items).toEqual([
+      { id: launchedId, state_id: stateId, name: launched.body.data.name, is_launched: true },
+    ]);
+
+    const allActive = await supertest(app)
+      .get('/v1/master/districts')
+      .query({ state_id: stateId })
+      .set(auth(teacherToken))
+      .expect(200);
+    expect(allActive.body.data.items.map((item: { id: string }) => item.id)).toEqual(
+      expect.arrayContaining([launchedId, unlaunchedId]),
+    );
+    expect(allActive.body.data.items).toHaveLength(2);
+
+    const invalid = await supertest(app)
+      .get('/v1/master/districts')
+      .query({ launched_only: 'yes' })
+      .set(auth(teacherToken))
+      .expect(400);
+    expect(invalid.body.error.code).toBe('VALIDATION_ERROR');
+  });
+
+  it('resolves active PINs with launch state and rejects malformed, inactive and unknown PINs', async () => {
+    const state = await supertest(app)
+      .post('/v1/admin/master/state')
+      .set(auth(adminToken))
+      .send({ name: unique('PIN State') })
+      .expect(201);
+    const stateId = state.body.data.id as string;
+    createdIds.state.add(stateId);
+
+    const launched = await supertest(app)
+      .post('/v1/admin/master/district')
+      .set(auth(adminToken))
+      .send({ name: unique('PIN Launched District'), state_id: stateId, is_launched: true })
+      .expect(201);
+    const launchedId = launched.body.data.id as string;
+    createdIds.district.add(launchedId);
+
+    const unlaunched = await supertest(app)
+      .post('/v1/admin/master/district')
+      .set(auth(adminToken))
+      .send({ name: unique('PIN Unlaunched District'), state_id: stateId })
+      .expect(201);
+    const unlaunchedId = unlaunched.body.data.id as string;
+    createdIds.district.add(unlaunchedId);
+
+    const launchedPin = '560091';
+    const unlaunchedPin = '560092';
+    const inactivePin = '560093';
+
+    await db.pincodes.deleteMany({
+      where: { pincode: { in: [launchedPin, unlaunchedPin, inactivePin] } },
+    });
+    await db.pincodes.createMany({
+      data: [
+        {
+          pincode: launchedPin,
+          district_id: launchedId,
+          state_id: stateId,
+          locality: 'Launched locality',
+          is_active: true,
+          source: 'test',
+        },
+        {
+          pincode: unlaunchedPin,
+          district_id: unlaunchedId,
+          state_id: stateId,
+          locality: 'Unlaunched locality',
+          is_active: true,
+          source: 'test',
+        },
+        {
+          pincode: inactivePin,
+          district_id: launchedId,
+          state_id: stateId,
+          locality: 'Inactive locality',
+          is_active: false,
+          source: 'test',
+        },
+      ],
+    });
+
+    try {
+      const launchedRes = await supertest(app)
+        .get(`/v1/master/pincodes/${launchedPin}`)
+        .set(auth(teacherToken))
+        .expect(200);
+      expect(launchedRes.body.data).toMatchObject({
+        pincode: launchedPin,
+        locality_name: 'Launched locality',
+        is_launched: true,
+        state: { id: stateId, name: state.body.data.name },
+        district: { id: launchedId, name: launched.body.data.name, state_id: stateId },
+      });
+
+      const unlaunchedRes = await supertest(app)
+        .get(`/v1/master/pincodes/${unlaunchedPin}`)
+        .set(auth(teacherToken))
+        .expect(200);
+      expect(unlaunchedRes.body.data).toMatchObject({
+        pincode: unlaunchedPin,
+        locality_name: 'Unlaunched locality',
+        is_launched: false,
+        district: { id: unlaunchedId, name: unlaunched.body.data.name, state_id: stateId },
+      });
+
+      const malformed = await supertest(app)
+        .get('/v1/master/pincodes/12345')
+        .set(auth(teacherToken))
+        .expect(400);
+      expect(malformed.body.error.code).toBe('VALIDATION_ERROR');
+      expect(malformed.body.error.fields).toEqual([
+        { field: 'pincode', issue: 'must be a 6-digit PIN' },
+      ]);
+
+      for (const missingPin of ['000000', inactivePin]) {
+        const missing = await supertest(app)
+          .get(`/v1/master/pincodes/${missingPin}`)
+          .set(auth(teacherToken))
+          .expect(404);
+        expect(missing.body.error.code).toBe('NOT_FOUND');
+        expect(missing.body.error.message).toBe(
+          `We couldn't find PIN code ${missingPin}. Check the 6 digits and try again.`,
+        );
+      }
+    } finally {
+      await db.pincodes.deleteMany({
+        where: { pincode: { in: [launchedPin, unlaunchedPin, inactivePin] } },
+      });
+    }
   });
 
   it('filters and paginates a master list with stable facets', async () => {

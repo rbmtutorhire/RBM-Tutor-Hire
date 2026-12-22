@@ -5,7 +5,7 @@ import type {
   WhatsappConversation,
   WhatsappInboxNote,
 } from '@rbm/contracts';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ChevronDown,
   History,
@@ -21,8 +21,12 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
+import { Select } from '@/components/ui/select';
+import { useSnackbar } from '@/components/ui/snackbar';
 import { ContactTagsDialog } from '@/components/whatsapp/contact-tags-dialog';
+import { useWhatsappAccount } from '@/components/whatsapp/whatsapp-account-provider';
 import { api, ApiError } from '@/lib/api-client';
+import { whatsappQueryKey } from '@/lib/whatsapp-query-keys';
 import { cn } from '@/lib/utils';
 
 const dateFormatter = new Intl.DateTimeFormat('en-IN', {
@@ -100,21 +104,46 @@ export function InboxContactPanel({
   className?: string;
 }) {
   const titleId = useId();
+  const queryClient = useQueryClient();
+  const { success } = useSnackbar();
+  const { audiences, refreshAudiences } = useWhatsappAccount();
   const panelRef = useRef<HTMLElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   const [tagsOpen, setTagsOpen] = useState(false);
+  const [assignAudienceId, setAssignAudienceId] = useState('');
   const tagsOpenRef = useRef(tagsOpen);
 
   tagsOpenRef.current = tagsOpen;
 
   useEffect(() => {
     setTagsOpen(false);
+    setAssignAudienceId('');
   }, [conversation.contact_id]);
 
   const contactQuery = useQuery({
-    queryKey: ['admin', 'whatsapp', 'contact', conversation.contact_id],
+    queryKey: whatsappQueryKey('contact', conversation.contact_id),
     queryFn: () => api.admin.whatsapp.contacts.get(conversation.contact_id),
   });
+  const assignMutation = useMutation({
+    mutationFn: () =>
+      api.admin.whatsapp.contacts.update(conversation.contact_id, {
+        audience_id: assignAudienceId,
+      }),
+    onSuccess: async () => {
+      const audience = audiences.find((item) => item.audience_id === assignAudienceId);
+      success('Contact assigned', `Conversations now belong to ${audience?.name ?? 'the audience'}.`);
+      setAssignAudienceId('');
+      await Promise.all([
+        refreshAudiences(),
+        queryClient.invalidateQueries({
+          queryKey: ['admin', 'whatsapp', 'contact', conversation.contact_id],
+        }),
+        queryClient.invalidateQueries({ queryKey: ['admin', 'whatsapp', 'conversations'] }),
+        queryClient.invalidateQueries({ queryKey: ['admin', 'whatsapp', 'contacts'] }),
+      ]);
+    },
+  });
+  const activeAudiences = audiences.filter((audience) => audience.is_active);
 
   useEffect(() => {
     if (onClose === undefined) {
@@ -187,7 +216,7 @@ export function InboxContactPanel({
       aria-labelledby={titleId}
       aria-label="Contact details"
       className={cn(
-        'flex min-h-0 w-full flex-col overflow-hidden border-line bg-canvas/40 xl:w-[300px] xl:shrink-0 xl:border-l',
+        'flex min-h-0 w-full flex-col overflow-hidden border-line bg-canvas/40 xl:w-[320px] xl:shrink-0 xl:border-l',
         className,
       )}
     >
@@ -203,7 +232,7 @@ export function InboxContactPanel({
             ref={closeRef}
             type="button"
             aria-label="Close contact details"
-            className="-m-2 inline-flex size-8 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-subtle hover:text-ink"
+            className="-m-2 inline-flex size-11 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-subtle hover:text-ink"
             onClick={onClose}
           >
             <X aria-hidden="true" className="size-3.5" />
@@ -215,7 +244,10 @@ export function InboxContactPanel({
         {contactQuery.isPending ? (
           <div aria-busy="true" aria-label="Loading contact details" className="space-y-1.5">
             {Array.from({ length: 4 }, (_, index) => (
-              <div key={index} className="space-y-2 rounded-card border border-line bg-surface p-2.5">
+              <div
+                key={index}
+                className="space-y-2 rounded-card border border-line bg-surface p-2.5"
+              >
                 <div className="h-4 w-2/3 animate-pulse rounded bg-subtle" />
                 <div className="h-3 w-full animate-pulse rounded bg-subtle" />
                 <div className="h-3 w-4/5 animate-pulse rounded bg-subtle" />
@@ -229,7 +261,7 @@ export function InboxContactPanel({
               type="button"
               variant="outline"
               size="sm"
-              className="mt-2 min-h-8 text-[11px]"
+              className="mt-2 min-h-11 text-[11px]"
               onClick={() => void contactQuery.refetch()}
             >
               Retry
@@ -251,7 +283,7 @@ export function InboxContactPanel({
                 type="button"
                 variant="outline"
                 size="sm"
-                className="mt-2 min-h-8 w-full text-[11px]"
+                className="mt-2 min-h-11 w-full text-[11px]"
                 onClick={onManage}
               >
                 View details
@@ -279,9 +311,7 @@ export function InboxContactPanel({
                     <MapPin aria-hidden="true" className="size-3" />
                     City
                   </dt>
-                  <dd className="text-right font-medium text-ink">
-                    {contact.city ?? 'Not added'}
-                  </dd>
+                  <dd className="text-right font-medium text-ink">{contact.city ?? 'Not added'}</dd>
                 </div>
                 <div className="flex items-center justify-between gap-2">
                   <dt className="text-ink-muted">Marketing opt-in</dt>
@@ -315,8 +345,52 @@ export function InboxContactPanel({
                 </div>
               </dl>
 
+              {contact.audience_id === null ? (
+                <div className="mt-3 space-y-2 rounded-card border border-warning/30 bg-warning-soft p-2.5">
+                  <p className="text-[11px] font-semibold text-warning">Unassigned contact</p>
+                  <p className="text-[11px] text-ink-secondary">
+                    Assign this contact to an audience before sending templates.
+                  </p>
+                  <label
+                    htmlFor={`assign-contact-audience-${conversation.contact_id}`}
+                    className="sr-only"
+                  >
+                    Audience for {name}
+                  </label>
+                  <Select
+                    id={`assign-contact-audience-${conversation.contact_id}`}
+                    className="h-11 text-xs"
+                    value={assignAudienceId}
+                    disabled={assignMutation.isPending || activeAudiences.length === 0}
+                    onChange={(event) => setAssignAudienceId(event.target.value)}
+                  >
+                    <option value="">Choose an audience</option>
+                    {activeAudiences.map((audience) => (
+                      <option key={audience.audience_id} value={audience.audience_id}>
+                        {audience.name}
+                      </option>
+                    ))}
+                  </Select>
+                  <Button
+                    type="button"
+                    size="sm"
+                    className="min-h-11 w-full text-[11px]"
+                    loading={assignMutation.isPending}
+                    disabled={assignMutation.isPending || assignAudienceId === ''}
+                    onClick={() => assignMutation.mutate()}
+                  >
+                    Assign to audience
+                  </Button>
+                  {assignMutation.isError ? (
+                    <p role="alert" className="text-[11px] text-danger">
+                      {errorMessage(assignMutation.error)}
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
+
               <details className="group mt-3 border-t border-line pt-2.5">
-                <summary className="flex min-h-8 cursor-pointer list-none items-center justify-between gap-2 text-[11px] font-semibold text-ink">
+                <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 text-[11px] font-semibold text-ink">
                   Show more
                   <ChevronDown
                     aria-hidden="true"
@@ -326,7 +400,9 @@ export function InboxContactPanel({
                 <dl className="mt-2 space-y-1.5 text-[11px]">
                   <div className="flex items-start justify-between gap-2">
                     <dt className="text-ink-muted">Last interaction</dt>
-                    <dd className="text-right text-ink">{formatDate(contact.last_interaction_at)}</dd>
+                    <dd className="text-right text-ink">
+                      {formatDate(contact.last_interaction_at)}
+                    </dd>
                   </div>
                   <div className="flex items-start justify-between gap-2">
                     <dt className="text-ink-muted">Created</dt>
@@ -354,7 +430,7 @@ export function InboxContactPanel({
                   type="button"
                   variant="ghost"
                   size="sm"
-                  className="min-h-8 text-[11px]"
+                  className="min-h-11 text-[11px]"
                   aria-haspopup="dialog"
                   onClick={() => setTagsOpen(true)}
                 >
@@ -386,7 +462,7 @@ export function InboxContactPanel({
                   type="button"
                   variant="ghost"
                   size="sm"
-                  className="min-h-8 text-[11px]"
+                  className="min-h-11 text-[11px]"
                   onClick={onViewNotes}
                 >
                   {notes.length === 0 ? 'Add note' : 'View all'}
@@ -472,7 +548,7 @@ export function InboxContactPanel({
               type="button"
               variant="outline"
               size="sm"
-              className="min-h-8 w-full text-[11px]"
+              className="min-h-11 w-full text-[11px]"
               onClick={onManage}
             >
               Manage contact

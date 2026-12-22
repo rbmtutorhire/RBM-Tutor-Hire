@@ -16,6 +16,7 @@ import { PageLoader } from '@/components/ui/page-loader';
 import { Select } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { api } from '@/lib/api-client';
+import { revealFirstError } from '@/lib/form-feedback';
 import {
   nextTeacherOnboardingStep,
   previousTeacherOnboardingStep,
@@ -48,6 +49,7 @@ export function PersonalStep() {
   });
   const { reset } = form;
   const initializedFor = useRef<string | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (teacher === undefined || initializedFor.current === teacher.teacher_id) {
@@ -78,6 +80,12 @@ export function PersonalStep() {
     },
   });
 
+  useEffect(() => {
+    if (mutation.isError) {
+      revealFirstError(rootRef.current);
+    }
+  }, [mutation.isError]);
+
   async function persist(values: TeacherBaseRequest, destination: 'next' | 'dashboard') {
     try {
       await mutation.mutateAsync(values);
@@ -98,6 +106,7 @@ export function PersonalStep() {
     const valid = await form.trigger();
 
     if (!valid) {
+      revealFirstError(rootRef.current);
       return;
     }
 
@@ -120,7 +129,7 @@ export function PersonalStep() {
   const hasErrors = attempted && Object.keys(errors).length > 0;
 
   return (
-    <div className="space-y-6">
+    <div ref={rootRef} className="space-y-6">
       {hasErrors ? (
         <Alert variant="error" title="Check the highlighted fields">
           Some required details are missing or invalid. Fix them before continuing.

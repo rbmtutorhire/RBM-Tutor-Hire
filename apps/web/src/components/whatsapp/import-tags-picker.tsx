@@ -47,7 +47,7 @@ function TagChips({
       {tags.map((tag) => (
         <li
           key={tag}
-          className="inline-flex min-h-8 items-center gap-1 rounded-full border border-line bg-subtle px-3 text-xs font-medium text-ink"
+          className="inline-flex min-h-11 items-center gap-1 rounded-full border border-line bg-subtle pl-3 text-xs font-medium text-ink"
         >
           <TagDot color={colorFor?.(tag)} />
           {tag}
@@ -55,7 +55,7 @@ function TagChips({
             <button
               type="button"
               aria-label={`Remove ${tag}`}
-              className="-mr-2 inline-flex size-8 items-center justify-center rounded-full text-ink-muted hover:bg-surface hover:text-ink"
+              className="inline-flex size-11 items-center justify-center rounded-full text-ink-muted hover:bg-surface hover:text-ink"
               onClick={() => onRemove(tag)}
             >
               <X aria-hidden="true" className="size-3.5" />
@@ -204,9 +204,7 @@ export function TagPickerFields({
           aria-expanded={showList}
           aria-controls={showList ? listId : undefined}
           aria-autocomplete="list"
-          aria-activedescendant={
-            activeIndex >= 0 ? `${listId}-option-${activeIndex}` : undefined
-          }
+          aria-activedescendant={activeIndex >= 0 ? `${listId}-option-${activeIndex}` : undefined}
           aria-describedby={error === null ? undefined : errorId}
           aria-invalid={error === null ? undefined : true}
           onChange={(event) => {

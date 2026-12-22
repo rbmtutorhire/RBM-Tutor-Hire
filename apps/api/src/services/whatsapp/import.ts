@@ -12,6 +12,9 @@ import { Prisma } from '../../generated/prisma/client.js';
 import type { Db } from '../../lib/db.js';
 import { CsvParseError, csvHeaderIndex, parseCsv } from '../../lib/csv.js';
 import { ApiError } from '../../lib/errors.js';
+import { getWhatsappAccountId } from './account-context.js';
+import { getWhatsappAudienceId } from './audience-context.js';
+import { assertActiveWhatsappAudience } from './audiences.js';
 import { normalizePhoneE164 } from '../../lib/phone.js';
 import { normalizeWhatsappTags } from './contacts.js';
 
@@ -184,7 +187,7 @@ async function findExistingPhones(db: Db, phones: string[]): Promise<Set<string>
   for (let index = 0; index < phones.length; index += 1000) {
     const chunk = phones.slice(index, index + 1000);
     const rows = await db.wa_contacts.findMany({
-      where: { phone_e164: { in: chunk } },
+      where: { account_id: getWhatsappAccountId(), phone_e164: { in: chunk } },
       select: { phone_e164: true },
     });
 
@@ -259,17 +262,22 @@ export async function commitWhatsappImport(
   optIn: boolean,
   tags: string[],
 ): Promise<WhatsappImportCommitResponse> {
+  const accountId = getWhatsappAccountId();
+  const audienceId = getWhatsappAudienceId();
   const normalizedTags = normalizeWhatsappTags(tags);
+
+  await assertActiveWhatsappAudience(db, accountId, audienceId);
 
   if (normalizedTags.length > 0) {
     await db.wa_tags.createMany({
-      data: normalizedTags.map((tag) => ({ tag })),
+      data: normalizedTags.map((tag) => ({ account_id: accountId, tag })),
       skipDuplicates: true,
     });
   }
 
   await db.wa_imports.updateMany({
     where: {
+      account_id: accountId,
       status: 'running',
       created_at: { lt: new Date(Date.now() - 10 * 60_000) },
     },
@@ -281,6 +289,8 @@ export async function commitWhatsappImport(
   try {
     importRow = await db.wa_imports.create({
       data: {
+        account_id: accountId,
+        audience_id: audienceId,
         file_name: fileName,
         file_size_bytes: fileSizeBytes,
         mapping,
@@ -314,6 +324,8 @@ export async function commitWhatsappImport(
 
     const created = await db.wa_contacts.createMany({
       data: importable.map((candidate) => ({
+        account_id: accountId,
+        audience_id: audienceId,
         phone_e164: candidate.phone as string,
         full_name: candidate.fullName,
         email: candidate.email,
@@ -397,9 +409,12 @@ export async function listWhatsappImports(
   db: Db,
   query: WhatsappImportListQuery,
 ): Promise<WhatsappImportListResponse> {
+  const accountId = getWhatsappAccountId();
+  const where = { account_id: accountId, audience_id: getWhatsappAudienceId() };
   const [total, rows] = await Promise.all([
-    db.wa_imports.count(),
+    db.wa_imports.count({ where }),
     db.wa_imports.findMany({
+      where,
       orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
       skip: (query.page - 1) * query.limit,
       take: query.limit,

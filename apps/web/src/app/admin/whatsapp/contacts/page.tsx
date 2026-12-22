@@ -2,7 +2,7 @@
 
 import type { WhatsappContact, WhatsappContactListQuery, WhatsappTagColor } from '@rbm/contracts';
 import { useQuery } from '@tanstack/react-query';
-import { Archive, RotateCcw, Search, Tags, Upload } from 'lucide-react';
+import { Archive, Plus, RotateCcw, Search, Tags, Upload } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
@@ -18,11 +18,14 @@ import {
   ArchiveContactsDialog,
   type ArchiveTarget,
 } from '@/components/whatsapp/archive-contacts-dialog';
+import { AddContactSheet } from '@/components/whatsapp/add-contact-sheet';
 import { BulkTagsDialog } from '@/components/whatsapp/bulk-tags-dialog';
 import { ContactSheet, ContactTag } from '@/components/whatsapp/contact-sheet';
 import { ManageTagsDialog } from '@/components/whatsapp/manage-tags-dialog';
 import { RestoreContactsDialog } from '@/components/whatsapp/restore-contacts-dialog';
+import { useWhatsappAccount } from '@/components/whatsapp/whatsapp-account-provider';
 import { api } from '@/lib/api-client';
+import { whatsappQueryKey } from '@/lib/whatsapp-query-keys';
 
 const dateFormatter = new Intl.DateTimeFormat('en-IN', {
   dateStyle: 'medium',
@@ -119,6 +122,7 @@ function ContactActions({
         type="button"
         variant="outline"
         size="sm"
+        className="min-h-11"
         onClick={onRestore}
         aria-label={`Restore contact ${name}`}
       >
@@ -134,6 +138,7 @@ function ContactActions({
         type="button"
         variant="outline"
         size="sm"
+        className="min-h-11"
         onClick={onOpen}
         aria-label={`Open contact ${name}`}
       >
@@ -143,6 +148,7 @@ function ContactActions({
         type="button"
         variant="ghost"
         size="sm"
+        className="min-h-11"
         onClick={onArchive}
         aria-label={`Archive contact ${name}`}
       >
@@ -169,15 +175,17 @@ function DetailList({
   onRestore: () => void;
 }) {
   return (
-    <dl className="grid grid-cols-2 gap-3 text-sm">
-      <div>
-        <dt className="font-semibold text-ink">City</dt>
-        <dd className="text-ink-secondary">{contact.city ?? 'Not set'}</dd>
-      </div>
-      <div>
-        <dt className="font-semibold text-ink">Last activity</dt>
-        <dd className="text-ink-secondary">{formatDate(contact.last_interaction_at)}</dd>
-      </div>
+    <div className="grid grid-cols-2 gap-3 text-sm">
+      <dl className="col-span-2 grid grid-cols-2 gap-3">
+        <div>
+          <dt className="font-semibold text-ink">City</dt>
+          <dd className="text-ink-secondary">{contact.city ?? 'Not set'}</dd>
+        </div>
+        <div>
+          <dt className="font-semibold text-ink">Last activity</dt>
+          <dd className="text-ink-secondary">{formatDate(contact.last_interaction_at)}</dd>
+        </div>
+      </dl>
       <div className="col-span-2 flex flex-wrap gap-1">
         {contact.tags.length === 0 ? (
           <span className="text-ink-muted">No tags</span>
@@ -206,11 +214,13 @@ function DetailList({
           onRestore={onRestore}
         />
       </div>
-    </dl>
+    </div>
   );
 }
 
 export default function WhatsAppContactsPage() {
+  const { selectedAudience } = useWhatsappAccount();
+  const inactiveAudience = selectedAudience?.is_active === false;
   const [search, setSearch] = useState('');
   const [q, setQ] = useState('');
   const [tags, setTags] = useState<string[]>([]);
@@ -219,6 +229,7 @@ export default function WhatsAppContactsPage() {
   const [page, setPage] = useState(1);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [manageTagsOpen, setManageTagsOpen] = useState(false);
+  const [addContactOpen, setAddContactOpen] = useState(false);
   const [bulkTagsOpen, setBulkTagsOpen] = useState(false);
   const [archivedView, setArchivedView] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -250,7 +261,7 @@ export default function WhatsAppContactsPage() {
   };
 
   const contactsQuery = useQuery({
-    queryKey: ['admin', 'whatsapp', 'contacts', query],
+    queryKey: whatsappQueryKey('contacts', query),
     queryFn: () => api.admin.whatsapp.contacts.list(query),
     placeholderData: (previous) => previous,
   });
@@ -403,15 +414,44 @@ export default function WhatsAppContactsPage() {
                 <Tags aria-hidden="true" className="size-4" />
                 Manage tags
               </Button>
-              <Link
-                className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-control bg-accent px-4 text-sm font-semibold text-accent-contrast shadow-sm hover:bg-accent-hover"
-                href="/admin/whatsapp/contacts/import"
+              <Button
+                type="button"
+                variant="primary"
+                className="min-h-11"
+                disabled={inactiveAudience}
+                leadingIcon={<Plus aria-hidden="true" className="size-4" />}
+                onClick={() => setAddContactOpen(true)}
               >
-                <Upload aria-hidden="true" className="size-4" />
-                Import CSV
-              </Link>
+                Add contact
+              </Button>
+              {inactiveAudience ? (
+                <span
+                  aria-disabled="true"
+                  className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-control border border-line bg-subtle px-4 text-sm font-semibold text-ink-muted"
+                >
+                  <Upload aria-hidden="true" className="size-4" />
+                  Import CSV
+                </span>
+              ) : (
+                <Link
+                  className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-control border border-line-strong bg-surface px-4 text-sm font-semibold text-ink shadow-sm hover:bg-subtle"
+                  href="/admin/whatsapp/contacts/import"
+                >
+                  <Upload aria-hidden="true" className="size-4" />
+                  Import CSV
+                </Link>
+              )}
             </div>
           </header>
+
+          {inactiveAudience ? (
+            <Alert variant="warning" title="This audience is inactive">
+              <p>
+                Its contacts and history stay available, but adding or importing contacts is blocked
+                until it is activated again in Settings → Audiences.
+              </p>
+            </Alert>
+          ) : null}
 
           <Card>
             <CardContent className="space-y-4 pt-5">
@@ -428,7 +468,7 @@ export default function WhatsAppContactsPage() {
                     id="contact-search"
                     className="pl-9"
                     value={search}
-                    placeholder="Search name, phone, email or city"
+                    placeholder="Search name or phone"
                     onChange={(event) => setSearch(event.target.value)}
                   />
                 </div>
@@ -484,7 +524,7 @@ export default function WhatsAppContactsPage() {
                   <button
                     key={tag}
                     type="button"
-                    className="inline-flex min-h-9 items-center gap-2 rounded-full bg-primary-soft px-3 text-xs font-semibold text-primary"
+                    className="inline-flex min-h-11 items-center gap-2 rounded-full bg-primary-soft px-3 text-xs font-semibold text-primary"
                     onClick={() => setTags((current) => current.filter((item) => item !== tag))}
                   >
                     {tag}
@@ -493,7 +533,13 @@ export default function WhatsAppContactsPage() {
                   </button>
                 ))}
                 {filterActive ? (
-                  <Button type="button" variant="ghost" size="sm" onClick={resetFilters}>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="min-h-11"
+                    onClick={resetFilters}
+                  >
                     Reset filters
                   </Button>
                 ) : null}
@@ -512,7 +558,7 @@ export default function WhatsAppContactsPage() {
               <Button
                 type="button"
                 variant="outline"
-                className="mt-3"
+                className="mt-3 min-h-11"
                 onClick={() => void contactsQuery.refetch()}
               >
                 Retry
@@ -580,7 +626,7 @@ export default function WhatsAppContactsPage() {
                 <div key={index} className="h-16 animate-pulse rounded-card bg-subtle" />
               ))}
             </div>
-          ) : items.length === 0 ? (
+          ) : contactsQuery.isError ? null : items.length === 0 ? (
             <Card>
               <CardContent className="flex flex-col items-center gap-4 py-14 text-center">
                 <div className="space-y-1">
@@ -598,24 +644,44 @@ export default function WhatsAppContactsPage() {
                       ? 'Archived contacts appear here after you archive them.'
                       : filterActive
                         ? 'Reset the filters or try a broader search.'
-                        : 'Import a CSV to get started.'}
+                        : 'Import a CSV or add a contact to get started.'}
                   </p>
                 </div>
                 {filterActive ? (
-                  <Button type="button" variant="outline" onClick={resetFilters}>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="min-h-11"
+                    onClick={resetFilters}
+                  >
                     Reset filters
                   </Button>
                 ) : archivedView ? (
-                  <Button type="button" variant="outline" onClick={toggleArchivedView}>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="min-h-11"
+                    onClick={toggleArchivedView}
+                  >
                     Back to active contacts
                   </Button>
                 ) : (
-                  <Link
-                    className="inline-flex min-h-11 items-center justify-center rounded-control bg-accent px-4 text-sm font-semibold text-accent-contrast"
-                    href="/admin/whatsapp/contacts/import"
-                  >
-                    Import CSV
-                  </Link>
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    <Button
+                      type="button"
+                      className="min-h-11"
+                      leadingIcon={<Plus aria-hidden="true" className="size-4" />}
+                      onClick={() => setAddContactOpen(true)}
+                    >
+                      Add contact
+                    </Button>
+                    <Link
+                      className="inline-flex min-h-11 items-center justify-center rounded-control border border-line-strong bg-surface px-4 text-sm font-semibold text-ink hover:bg-subtle"
+                      href="/admin/whatsapp/contacts/import"
+                    >
+                      Import CSV
+                    </Link>
+                  </div>
                 )}
               </CardContent>
             </Card>
@@ -757,6 +823,7 @@ export default function WhatsAppContactsPage() {
                     <Button
                       type="button"
                       variant="outline"
+                      className="min-h-11"
                       disabled={pagination.page <= 1}
                       onClick={() => setPage((current) => Math.max(1, current - 1))}
                     >
@@ -765,6 +832,7 @@ export default function WhatsAppContactsPage() {
                     <Button
                       type="button"
                       variant="outline"
+                      className="min-h-11"
                       disabled={pagination.page >= pagination.total_pages}
                       onClick={() => setPage((current) => current + 1)}
                     >
@@ -784,6 +852,21 @@ export default function WhatsAppContactsPage() {
             onClose={() => setSelectedId(null)}
           />
         ) : null}
+
+        <AddContactSheet
+          open={addContactOpen}
+          onClose={() => setAddContactOpen(false)}
+          onCreated={(contact) => {
+            setAddContactOpen(false);
+            setArchivedView(false);
+            setSelectedId(contact.contact_id);
+          }}
+          onOpenExisting={(contactId) => {
+            setAddContactOpen(false);
+            setArchivedView(false);
+            setSelectedId(contactId);
+          }}
+        />
 
         <ManageTagsDialog
           open={manageTagsOpen}

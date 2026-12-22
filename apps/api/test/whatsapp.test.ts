@@ -1,6 +1,9 @@
+import type { Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+
 import pino from 'pino';
 import supertest from 'supertest';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createApp } from '../src/app.js';
 import { config } from '../src/config.js';
@@ -9,19 +12,28 @@ import { closeDb, getDb, type Db } from '../src/lib/db.js';
 import { parseCsv } from '../src/lib/csv.js';
 import { metaSignature } from '../src/lib/meta-signature.js';
 import { normalizePhoneE164 } from '../src/lib/phone.js';
+import { DEFAULT_WHATSAPP_ACCOUNT_ID } from '../src/services/whatsapp/account-context.js';
 import {
   buildTemplateComponents,
   drainCampaigns,
   drainQueue,
 } from '../src/services/whatsapp/broadcast.js';
+import { actOnWhatsappCampaign } from '../src/services/whatsapp/campaigns.js';
 import {
+  createWhatsappConversationNote,
+  markWhatsappConversationRead,
   retryWhatsappConversationMedia,
   sendWhatsappConversationMessage,
 } from '../src/services/whatsapp/conversations.js';
 import {
-  GraphRequestError,
-  type WhatsappSender,
-} from '../src/services/whatsapp/graph.js';
+  activeWhatsappEventStreamCount,
+  closeWhatsappEventStreams,
+  publishWhatsappInboxEvent,
+  registerWhatsappEventStream,
+  resetWhatsappEventHub,
+  subscribeWhatsappInboxEvents,
+} from '../src/services/whatsapp/events.js';
+import { GraphRequestError, type WhatsappSender } from '../src/services/whatsapp/graph.js';
 import { fetchPendingInboundMedia } from '../src/services/whatsapp/media.js';
 import { processMetaWebhook } from '../src/services/whatsapp/webhook.js';
 
@@ -37,6 +49,7 @@ let existingPhone: string;
 let newPhone: string;
 let templatePrefix: string;
 let campaignPrefix: string;
+let defaultAudienceId: string;
 const importedPhones = new Set<string>();
 const registryTags = new Set<string>();
 const dbEnabled = config.DATABASE_URL !== undefined;
@@ -51,6 +64,10 @@ beforeAll(async () => {
   }
 
   db = getDb();
+  const generalAudience = await db.wa_audiences.findFirstOrThrow({
+    where: { account_id: DEFAULT_WHATSAPP_ACCOUNT_ID, is_default: true },
+  });
+  defaultAudienceId = generalAudience.id;
   const email = `whatsapp.admin.${Date.now()}@example.com`;
   const user = await db.users.create({
     data: {
@@ -82,6 +99,7 @@ beforeAll(async () => {
 
   await db.wa_contacts.create({
     data: {
+      audience_id: defaultAudienceId,
       phone_e164: existingPhone,
       full_name: 'Existing Contact',
     },
@@ -96,7 +114,7 @@ afterAll(async () => {
   await db.wa_imports.deleteMany({ where: { file_name: 'contacts.csv' } });
   await db.wa_tags.deleteMany({ where: { tag: { in: [...registryTags] } } });
   await db.wa_contacts.deleteMany({
-    where: { phone_e164: { in: [...importedPhones] } },
+    where: { account_id: DEFAULT_WHATSAPP_ACCOUNT_ID, phone_e164: { in: [...importedPhones] } },
   });
   await db.wa_settings.deleteMany();
   await db.wa_campaigns.deleteMany({ where: { name: { startsWith: campaignPrefix } } });
@@ -123,6 +141,51 @@ describe('WhatsApp CSV and phone helpers', () => {
     expect(normalizePhoneE164('+91 98123-45678')).toBe('+919812345678');
     expect(normalizePhoneE164('12345')).toBeNull();
     expect(normalizePhoneE164('abc')).toBeNull();
+  });
+});
+
+describe('WhatsApp inbox event hub', () => {
+  afterEach(() => {
+    resetWhatsappEventHub();
+  });
+
+  it('delivers validated events and closes registered streams', () => {
+    const received: Array<{ scope: string; conversation_id: string; type: string }> = [];
+    const unsubscribe = subscribeWhatsappInboxEvents((event) => {
+      received.push(event);
+    });
+    let closed = false;
+    const unregister = registerWhatsappEventStream(() => {
+      closed = true;
+    });
+
+    publishWhatsappInboxEvent({
+      conversation_id: '00000000-0000-4000-8000-000000000002',
+      scope: 'thread',
+      occurred_at: new Date('2026-12-13T04:30:02Z'),
+    });
+    expect(activeWhatsappEventStreamCount()).toBe(1);
+
+    closeWhatsappEventStreams();
+    expect(closed).toBe(true);
+    expect(activeWhatsappEventStreamCount()).toBe(0);
+
+    unsubscribe();
+    unregister();
+    publishWhatsappInboxEvent({
+      conversation_id: '00000000-0000-4000-8000-000000000002',
+      scope: 'inbox',
+    });
+
+    expect(received).toEqual([
+      {
+        type: 'inbox.updated',
+        account_id: DEFAULT_WHATSAPP_ACCOUNT_ID,
+        conversation_id: '00000000-0000-4000-8000-000000000002',
+        scope: 'thread',
+        occurred_at: '2026-12-13T04:30:02.000Z',
+      },
+    ]);
   });
 });
 
@@ -375,8 +438,8 @@ describe.runIf(dbEnabled)('WhatsApp settings and contacts API', () => {
 
     await db.wa_contacts.createMany({
       data: [
-        { phone_e164: firstPhone, tags: [tagA, tagB] },
-        { phone_e164: secondPhone, tags: [tagB, tagC] },
+        { audience_id: defaultAudienceId, phone_e164: firstPhone, tags: [tagA, tagB] },
+        { audience_id: defaultAudienceId, phone_e164: secondPhone, tags: [tagB, tagC] },
       ],
     });
 
@@ -396,11 +459,11 @@ describe.runIf(dbEnabled)('WhatsApp settings and contacts API', () => {
       description: null,
     });
 
-    const firstAfterRename = await db.wa_contacts.findUniqueOrThrow({
-      where: { phone_e164: firstPhone },
+    const firstAfterRename = await db.wa_contacts.findFirstOrThrow({
+      where: { account_id: DEFAULT_WHATSAPP_ACCOUNT_ID, phone_e164: firstPhone },
     });
     expect(firstAfterRename.tags).toEqual([tagB]);
-    expect(await db.wa_tags.findUnique({ where: { tag: tagB } })).not.toBeNull();
+    expect(await db.wa_tags.findFirst({ where: { tag: tagB } })).not.toBeNull();
 
     const merge = await supertest(app)
       .post('/v1/admin/whatsapp/tags/action')
@@ -412,13 +475,13 @@ describe.runIf(dbEnabled)('WhatsApp settings and contacts API', () => {
     expect(merge.body.data.contacts_updated).toBe(2);
 
     const [firstAfterMerge, secondAfterMerge] = await Promise.all([
-      db.wa_contacts.findUniqueOrThrow({ where: { phone_e164: firstPhone } }),
-      db.wa_contacts.findUniqueOrThrow({ where: { phone_e164: secondPhone } }),
+      db.wa_contacts.findFirstOrThrow({ where: { account_id: DEFAULT_WHATSAPP_ACCOUNT_ID, phone_e164: firstPhone } }),
+      db.wa_contacts.findFirstOrThrow({ where: { account_id: DEFAULT_WHATSAPP_ACCOUNT_ID, phone_e164: secondPhone } }),
     ]);
     expect(firstAfterMerge.tags).toEqual([tagD]);
     expect(secondAfterMerge.tags).toEqual([tagD, tagC]);
-    expect(await db.wa_tags.findUnique({ where: { tag: tagB } })).toBeNull();
-    expect(await db.wa_tags.findUnique({ where: { tag: tagD } })).not.toBeNull();
+    expect(await db.wa_tags.findFirst({ where: { tag: tagB } })).toBeNull();
+    expect(await db.wa_tags.findFirst({ where: { tag: tagD } })).not.toBeNull();
 
     const blocked = await supertest(app)
       .post('/v1/admin/whatsapp/tags/action')
@@ -458,12 +521,12 @@ describe.runIf(dbEnabled)('WhatsApp settings and contacts API', () => {
     });
 
     const [firstAfterDelete, secondAfterDelete] = await Promise.all([
-      db.wa_contacts.findUniqueOrThrow({ where: { phone_e164: firstPhone } }),
-      db.wa_contacts.findUniqueOrThrow({ where: { phone_e164: secondPhone } }),
+      db.wa_contacts.findFirstOrThrow({ where: { account_id: DEFAULT_WHATSAPP_ACCOUNT_ID, phone_e164: firstPhone } }),
+      db.wa_contacts.findFirstOrThrow({ where: { account_id: DEFAULT_WHATSAPP_ACCOUNT_ID, phone_e164: secondPhone } }),
     ]);
     expect(firstAfterDelete.tags).toEqual([]);
     expect(secondAfterDelete.tags).toEqual([tagC]);
-    expect(await db.wa_tags.findUnique({ where: { tag: tagD } })).toBeNull();
+    expect(await db.wa_tags.findFirst({ where: { tag: tagD } })).toBeNull();
 
     const missing = await supertest(app)
       .post('/v1/admin/whatsapp/tags/action')
@@ -499,13 +562,13 @@ describe.runIf(dbEnabled)('WhatsApp settings and contacts API', () => {
 
     await db.wa_contacts.createMany({
       data: [
-        { phone_e164: firstPhone, tags: [removedTag] },
-        { phone_e164: secondPhone, tags: [removedTag] },
+        { audience_id: defaultAudienceId, phone_e164: firstPhone, tags: [removedTag] },
+        { audience_id: defaultAudienceId, phone_e164: secondPhone, tags: [removedTag] },
       ],
     });
 
-    const first = await db.wa_contacts.findUniqueOrThrow({ where: { phone_e164: firstPhone } });
-    const second = await db.wa_contacts.findUniqueOrThrow({ where: { phone_e164: secondPhone } });
+    const first = await db.wa_contacts.findFirstOrThrow({ where: { account_id: DEFAULT_WHATSAPP_ACCOUNT_ID, phone_e164: firstPhone } });
+    const second = await db.wa_contacts.findFirstOrThrow({ where: { account_id: DEFAULT_WHATSAPP_ACCOUNT_ID, phone_e164: secondPhone } });
 
     await supertest(app)
       .put(`/v1/admin/whatsapp/contacts/${first.id}`)
@@ -514,7 +577,7 @@ describe.runIf(dbEnabled)('WhatsApp settings and contacts API', () => {
       .send({ tags: [removedTag, autoTag] })
       .expect(200);
 
-    expect(await db.wa_tags.findUnique({ where: { tag: autoTag } })).not.toBeNull();
+    expect(await db.wa_tags.findFirst({ where: { tag: autoTag } })).not.toBeNull();
 
     const meta = await supertest(app)
       .post('/v1/admin/whatsapp/tags/action')
@@ -566,12 +629,12 @@ describe.runIf(dbEnabled)('WhatsApp settings and contacts API', () => {
     });
 
     const [firstAfter, secondAfter] = await Promise.all([
-      db.wa_contacts.findUniqueOrThrow({ where: { phone_e164: firstPhone } }),
-      db.wa_contacts.findUniqueOrThrow({ where: { phone_e164: secondPhone } }),
+      db.wa_contacts.findFirstOrThrow({ where: { account_id: DEFAULT_WHATSAPP_ACCOUNT_ID, phone_e164: firstPhone } }),
+      db.wa_contacts.findFirstOrThrow({ where: { account_id: DEFAULT_WHATSAPP_ACCOUNT_ID, phone_e164: secondPhone } }),
     ]);
     expect(firstAfter.tags).toEqual([autoTag, addedTag]);
     expect(secondAfter.tags).toEqual([addedTag]);
-    expect(await db.wa_tags.findUnique({ where: { tag: addedTag } })).not.toBeNull();
+    expect(await db.wa_tags.findFirst({ where: { tag: addedTag } })).not.toBeNull();
 
     const invalid = await supertest(app)
       .post('/v1/admin/whatsapp/contacts/tags')
@@ -600,16 +663,16 @@ describe.runIf(dbEnabled)('WhatsApp settings and contacts API', () => {
 
     await db.wa_contacts.createMany({
       data: [
-        { phone_e164: firstPhone, tags: [keptTag] },
-        { phone_e164: secondPhone, tags: [bulkTag] },
-        { phone_e164: thirdPhone, tags: [bulkTag, keptTag] },
+        { audience_id: defaultAudienceId, phone_e164: firstPhone, tags: [keptTag] },
+        { audience_id: defaultAudienceId, phone_e164: secondPhone, tags: [bulkTag] },
+        { audience_id: defaultAudienceId, phone_e164: thirdPhone, tags: [bulkTag, keptTag] },
       ],
     });
 
     const [first, second, third] = await Promise.all([
-      db.wa_contacts.findUniqueOrThrow({ where: { phone_e164: firstPhone } }),
-      db.wa_contacts.findUniqueOrThrow({ where: { phone_e164: secondPhone } }),
-      db.wa_contacts.findUniqueOrThrow({ where: { phone_e164: thirdPhone } }),
+      db.wa_contacts.findFirstOrThrow({ where: { account_id: DEFAULT_WHATSAPP_ACCOUNT_ID, phone_e164: firstPhone } }),
+      db.wa_contacts.findFirstOrThrow({ where: { account_id: DEFAULT_WHATSAPP_ACCOUNT_ID, phone_e164: secondPhone } }),
+      db.wa_contacts.findFirstOrThrow({ where: { account_id: DEFAULT_WHATSAPP_ACCOUNT_ID, phone_e164: thirdPhone } }),
     ]);
 
     const archiveSelected = await supertest(app)
@@ -653,11 +716,11 @@ describe.runIf(dbEnabled)('WhatsApp settings and contacts API', () => {
       .expect(200);
 
     expect(restoreSelected.body.data).toEqual({ restored: 1, skipped: 0 });
-    expect(await db.wa_contacts.findUniqueOrThrow({ where: { id: first.id } })).toMatchObject({
+    expect(await db.wa_contacts.findFirstOrThrow({ where: { id: first.id } })).toMatchObject({
       archived_at: null,
       tags: [restoredTag],
     });
-    expect(await db.wa_tags.findUnique({ where: { tag: restoredTag } })).not.toBeNull();
+    expect(await db.wa_tags.findFirst({ where: { tag: restoredTag } })).not.toBeNull();
 
     const archiveByTag = await supertest(app)
       .post('/v1/admin/whatsapp/contacts/archive')
@@ -697,12 +760,12 @@ describe.runIf(dbEnabled)('WhatsApp settings and contacts API', () => {
     expect(restoreBulk.body.data).toEqual({ restored: 2, skipped: 0 });
 
     const [secondAfterRestore, thirdAfterRestore] = await Promise.all([
-      db.wa_contacts.findUniqueOrThrow({ where: { id: second.id } }),
-      db.wa_contacts.findUniqueOrThrow({ where: { id: third.id } }),
+      db.wa_contacts.findFirstOrThrow({ where: { id: second.id } }),
+      db.wa_contacts.findFirstOrThrow({ where: { id: third.id } }),
     ]);
     expect(secondAfterRestore).toMatchObject({ archived_at: null, tags: [keptTag] });
     expect(thirdAfterRestore).toMatchObject({ archived_at: null, tags: [keptTag] });
-    expect(await db.wa_tags.findUnique({ where: { tag: keptTag } })).not.toBeNull();
+    expect(await db.wa_tags.findFirst({ where: { tag: keptTag } })).not.toBeNull();
 
     const noTags = await supertest(app)
       .post('/v1/admin/whatsapp/contacts/restore')
@@ -723,9 +786,91 @@ describe.runIf(dbEnabled)('WhatsApp settings and contacts API', () => {
     expect(notArchived.body.error.code).toBe('CONTACT_NOT_FOUND');
   });
 
+  it('creates one contact, normalises the phone and rejects duplicates', async () => {
+    const suffix = String(Date.now()).slice(-6);
+    const phone = phoneFrom(9);
+    const tag = `single-${suffix}`;
+    registryTags.add(tag);
+    importedPhones.add(phone);
+
+    const created = await supertest(app)
+      .post('/v1/admin/whatsapp/contacts')
+      .set('Origin', origin)
+      .set('Authorization', `Bearer ${accessToken}`)
+      .send({
+        phone_e164: phone,
+        full_name: '  Single Contact  ',
+        email: 'SINGLE@EXAMPLE.COM',
+        tags: [` ${tag.toUpperCase()} `, tag],
+        opt_in: true,
+      })
+      .expect(201);
+
+    expect(created.body.data).toMatchObject({
+      phone_e164: phone,
+      full_name: 'Single Contact',
+      email: 'single@example.com',
+      tags: [tag],
+      opt_in: true,
+      opt_in_source: 'manual',
+      is_suppressed: false,
+    });
+
+    expect(await db.wa_tags.findFirst({ where: { tag } })).not.toBeNull();
+
+    const duplicate = await supertest(app)
+      .post('/v1/admin/whatsapp/contacts')
+      .set('Origin', origin)
+      .set('Authorization', `Bearer ${accessToken}`)
+      .send({ phone_e164: phone, full_name: 'Again' })
+      .expect(409);
+
+    expect(duplicate.body.error.code).toBe('CONTACT_EXISTS');
+    expect(duplicate.body.error.details).toEqual({
+      contact_id: created.body.data.contact_id,
+      archived: false,
+    });
+
+    await db.wa_contacts.updateMany({
+      where: { id: created.body.data.contact_id },
+      data: { archived_at: new Date() },
+    });
+
+    const archivedDuplicate = await supertest(app)
+      .post('/v1/admin/whatsapp/contacts')
+      .set('Origin', origin)
+      .set('Authorization', `Bearer ${accessToken}`)
+      .send({ phone_e164: phone, full_name: 'Archived Again' })
+      .expect(409);
+
+    expect(archivedDuplicate.body.error.code).toBe('CONTACT_EXISTS');
+    expect(archivedDuplicate.body.error.details).toEqual({
+      contact_id: created.body.data.contact_id,
+      archived: true,
+    });
+
+    const invalidPhone = await supertest(app)
+      .post('/v1/admin/whatsapp/contacts')
+      .set('Origin', origin)
+      .set('Authorization', `Bearer ${accessToken}`)
+      .send({ phone_e164: '12345', full_name: 'Bad Phone' })
+      .expect(400);
+
+    expect(invalidPhone.body.error.code).toBe('VALIDATION_ERROR');
+
+    const missingName = await supertest(app)
+      .post('/v1/admin/whatsapp/contacts')
+      .set('Origin', origin)
+      .set('Authorization', `Bearer ${accessToken}`)
+      .send({ phone_e164: phoneFrom(10), full_name: '   ' })
+      .expect(400);
+
+    expect(missingName.body.error.code).toBe('VALIDATION_ERROR');
+  });
+
   it('rejects a phone update on an existing contact', async () => {
-    const contact = await db.wa_contacts.findUnique({
-      where: { phone_e164: newPhone },
+    const contact = await db.wa_contacts.findFirst({
+      where: { account_id: DEFAULT_WHATSAPP_ACCOUNT_ID, phone_e164: newPhone },
     });
 
     const response = await supertest(app)
@@ -809,6 +954,24 @@ describe.runIf(dbEnabled)('WhatsApp templates API', () => {
       .expect(400);
 
     expect(longFooter.body.error.fields).toContainEqual(
+      expect.objectContaining({ field: 'footer' }),
+    );
+
+    const footerPlaceholder = await supertest(app)
+      .post('/v1/admin/whatsapp/templates')
+      .set('Origin', origin)
+      .set('Authorization', `Bearer ${accessToken}`)
+      .send({
+        name,
+        language: 'en_US',
+        category: 'UTILITY',
+        body: 'Hello.',
+        footer: 'Reply {{1}}',
+        buttons: [],
+      })
+      .expect(400);
+
+    expect(footerPlaceholder.body.error.fields).toContainEqual(
       expect.objectContaining({ field: 'footer' }),
     );
 
@@ -1043,8 +1206,16 @@ describe.runIf(dbEnabled)('WhatsApp templates API', () => {
 
     const [, graphInit] = graphFetch.mock.calls[0] as [string, RequestInit];
     const payload = JSON.parse(graphInit.body as string) as {
+      name: string;
+      language: string;
+      category: string;
       components: Array<{ type: string; buttons?: unknown[] }>;
     };
+
+    expect(payload.name).toBe(name);
+    expect(payload.language).toBe('en_US');
+    expect(payload.category).toBe('MARKETING');
+
     const buttonComponent = payload.components.find((component) => component.type === 'BUTTONS');
 
     expect(buttonComponent?.buttons).toEqual([
@@ -1107,6 +1278,7 @@ describe.runIf(dbEnabled)('WhatsApp templates API', () => {
       name,
       status: 'draft',
       version: 1,
+      has_media_header: false,
     });
 
     const missingDetail = await supertest(app)
@@ -1214,6 +1386,7 @@ describe.runIf(dbEnabled)('WhatsApp templates API', () => {
       rejection_reason: null,
     });
     expect(approved.body.data.approved_at).toEqual(expect.any(String));
+    expect(approved.body.data.last_synced_at).toEqual(expect.any(String));
 
     const versioned = await supertest(app)
       .post('/v1/admin/whatsapp/templates')
@@ -1261,7 +1434,7 @@ describe.runIf(dbEnabled)('WhatsApp templates API', () => {
     }>;
     expect(listed.find((item) => item.template_id === templateId)).toMatchObject({
       version: 1,
-      status: 'disabled',
+      status: 'approved',
     });
     expect(listed.find((item) => item.template_id === versionId)).toMatchObject({
       version: 2,
@@ -1293,6 +1466,14 @@ describe.runIf(dbEnabled)('WhatsApp templates API', () => {
       rejection_reason: 'Sample content is missing.',
     });
 
+    const oldAfterRejection = await supertest(app)
+      .get(`/v1/admin/whatsapp/templates/${templateId}`)
+      .set('Origin', origin)
+      .set('Authorization', `Bearer ${accessToken}`)
+      .expect(200);
+
+    expect(oldAfterRejection.body.data.status).toBe('approved');
+
     graphFetch.mockResolvedValueOnce(
       graphResponse({
         data: [
@@ -1316,6 +1497,291 @@ describe.runIf(dbEnabled)('WhatsApp templates API', () => {
       status: 'rejected',
       rejection_reason: 'Sample content is missing.',
     });
+
+    const thirdVersion = await supertest(app)
+      .post('/v1/admin/whatsapp/templates')
+      .set('Origin', origin)
+      .set('Authorization', `Bearer ${accessToken}`)
+      .send({
+        name,
+        language: 'en_US',
+        category: 'UTILITY',
+        body: 'Updated again {{1}}, your order is ready.',
+        buttons: [],
+        based_on_template_id: versionId,
+      })
+      .expect(201);
+
+    expect(thirdVersion.body.data).toMatchObject({
+      name,
+      status: 'draft',
+      version: 3,
+    });
+    const thirdId = thirdVersion.body.data.template_id as string;
+
+    graphFetch.mockResolvedValueOnce(
+      graphResponse({ id: 'meta-template-3', status: 'PENDING', category: 'UTILITY' }),
+    );
+
+    await supertest(app)
+      .post(`/v1/admin/whatsapp/templates/${thirdId}/submit`)
+      .set('Origin', origin)
+      .set('Authorization', `Bearer ${accessToken}`)
+      .expect(200);
+
+    const oldWhileThirdPending = await supertest(app)
+      .get(`/v1/admin/whatsapp/templates/${templateId}`)
+      .set('Origin', origin)
+      .set('Authorization', `Bearer ${accessToken}`)
+      .expect(200);
+
+    expect(oldWhileThirdPending.body.data.status).toBe('approved');
+
+    graphFetch.mockResolvedValueOnce(
+      graphResponse({
+        data: [
+          {
+            id: 'meta-template-3',
+            name,
+            language: 'en_US',
+            status: 'APPROVED',
+            category: 'UTILITY',
+          },
+        ],
+      }),
+    );
+
+    const thirdApproved = await supertest(app)
+      .post(`/v1/admin/whatsapp/templates/${thirdId}/sync`)
+      .set('Origin', origin)
+      .set('Authorization', `Bearer ${accessToken}`)
+      .expect(200);
+
+    expect(thirdApproved.body.data).toMatchObject({
+      status: 'approved',
+      meta_template_id: 'meta-template-3',
+    });
+
+    const oldAfterApproval = await supertest(app)
+      .get(`/v1/admin/whatsapp/templates/${templateId}`)
+      .set('Origin', origin)
+      .set('Authorization', `Bearer ${accessToken}`)
+      .expect(200);
+
+    expect(oldAfterApproval.body.data.status).toBe('disabled');
+  });
+
+  it('restores a disabled previous version when Meta rejects the pending version', async () => {
+    const name = `${templatePrefix}_restore_rejected`;
+    const old = await db.wa_templates.create({
+      data: {
+        audience_id: defaultAudienceId,
+        name,
+        language: 'en_US',
+        category: 'UTILITY',
+        status: 'disabled',
+        version: 1,
+        body: 'Old approved content.',
+        meta_template_id: 'meta-restore-old',
+        approved_at: new Date(),
+      },
+    });
+    const pending = await db.wa_templates.create({
+      data: {
+        audience_id: defaultAudienceId,
+        name,
+        language: 'en_US',
+        category: 'UTILITY',
+        status: 'pending',
+        version: 2,
+        body: 'New content.',
+        meta_template_id: 'meta-restore-new',
+        submitted_at: new Date(),
+      },
+    });
+
+    graphFetch.mockResolvedValueOnce(
+      graphResponse({
+        data: [
+          {
+            id: 'meta-restore-new',
+            name,
+            language: 'en_US',
+            status: 'REJECTED',
+            rejected_reason: 'Meta rejected the new version.',
+          },
+        ],
+      }),
+    );
+
+    const rejected = await supertest(app)
+      .post(`/v1/admin/whatsapp/templates/${pending.id}/sync`)
+      .set('Origin', origin)
+      .set('Authorization', `Bearer ${accessToken}`)
+      .expect(200);
+
+    expect(rejected.body.data).toMatchObject({
+      status: 'rejected',
+      rejection_reason: 'Meta rejected the new version.',
+    });
+    expect(await db.wa_templates.findUniqueOrThrow({ where: { id: old.id } })).toMatchObject({
+      status: 'approved',
+    });
+  });
+
+  it('blocks submitting a version while the old approved template is an acknowledgement template', async () => {
+    const name = `${templatePrefix}_ack_in_use`;
+    const approved = await db.wa_templates.create({
+      data: {
+        audience_id: defaultAudienceId,
+        name,
+        language: 'en_US',
+        category: 'UTILITY',
+        status: 'approved',
+        version: 1,
+        body: 'You have been unsubscribed.',
+        approved_at: new Date(),
+      },
+    });
+
+    const created = await supertest(app)
+      .post('/v1/admin/whatsapp/templates')
+      .set('Origin', origin)
+      .set('Authorization', `Bearer ${accessToken}`)
+      .send({
+        name,
+        language: 'en_US',
+        category: 'UTILITY',
+        body: 'You are unsubscribed from updates.',
+        buttons: [],
+        based_on_template_id: approved.id,
+      })
+      .expect(201);
+
+    const versionId = created.body.data.template_id as string;
+    const settings = await db.wa_settings.findFirstOrThrow();
+
+    await db.wa_settings.update({
+      where: { id: settings.id },
+      data: { optout_template_id: approved.id },
+    });
+
+    try {
+      graphFetch.mockClear();
+
+      const blocked = await supertest(app)
+        .post(`/v1/admin/whatsapp/templates/${versionId}/submit`)
+        .set('Origin', origin)
+        .set('Authorization', `Bearer ${accessToken}`)
+        .expect(409);
+
+      expect(blocked.body.error.code).toBe('TEMPLATE_IN_USE');
+      expect(blocked.body.error.message).toContain('acknowledgement template');
+      expect(graphFetch).not.toHaveBeenCalled();
+      expect(await db.wa_templates.findUniqueOrThrow({ where: { id: approved.id } })).toMatchObject(
+        { status: 'approved' },
+      );
+      expect(await db.wa_templates.findUniqueOrThrow({ where: { id: versionId } })).toMatchObject({
+        status: 'draft',
+        meta_template_id: null,
+      });
+    } finally {
+      await db.wa_settings.update({
+        where: { id: settings.id },
+        data: { optout_template_id: null },
+      });
+    }
+  });
+
+  it('rejects configuring an acknowledged template while a newer version is pending', async () => {
+    const name = `${templatePrefix}_ack_pending`;
+    const old = await db.wa_templates.create({
+      data: {
+        audience_id: defaultAudienceId,
+        name,
+        language: 'en_US',
+        category: 'UTILITY',
+        status: 'approved',
+        version: 1,
+        body: 'You are unsubscribed.',
+        approved_at: new Date(),
+      },
+    });
+
+    await db.wa_templates.create({
+      data: {
+        audience_id: defaultAudienceId,
+        name,
+        language: 'en_US',
+        category: 'UTILITY',
+        status: 'pending',
+        version: 2,
+        body: 'Updated unsubscribe reply.',
+        meta_template_id: `meta_pending_${name}`,
+        submitted_at: new Date(),
+      },
+    });
+
+    const rejectedSettings = await supertest(app)
+      .put('/v1/admin/whatsapp/settings')
+      .set('Origin', origin)
+      .set('Authorization', `Bearer ${accessToken}`)
+      .send({ optout_template_id: old.id })
+      .expect(400);
+
+    expect(rejectedSettings.body.error.code).toBe('VALIDATION_ERROR');
+    expect(rejectedSettings.body.error.fields).toContainEqual(
+      expect.objectContaining({ field: 'optout_template_id' }),
+    );
+  });
+
+  it('rejects a new version created from a superseded source', async () => {
+    const name = `${templatePrefix}_superseded`;
+    const old = await db.wa_templates.create({
+      data: {
+        audience_id: defaultAudienceId,
+        name,
+        language: 'en_US',
+        category: 'UTILITY',
+        status: 'rejected',
+        version: 1,
+        body: 'Old rejected content.',
+        rejection_reason: 'Rejected for the test',
+      },
+    });
+
+    await db.wa_templates.create({
+      data: {
+        audience_id: defaultAudienceId,
+        name,
+        language: 'en_US',
+        category: 'UTILITY',
+        status: 'approved',
+        version: 2,
+        body: 'Current approved content.',
+        approved_at: new Date(),
+      },
+    });
+
+    const stale = await supertest(app)
+      .post('/v1/admin/whatsapp/templates')
+      .set('Origin', origin)
+      .set('Authorization', `Bearer ${accessToken}`)
+      .send({
+        name,
+        language: 'en_US',
+        category: 'UTILITY',
+        body: 'Stale revision.',
+        buttons: [],
+        based_on_template_id: old.id,
+      })
+      .expect(400);
+
+    expect(stale.body.error.code).toBe('VALIDATION_ERROR');
+    expect(stale.body.error.fields).toContainEqual(
+      expect.objectContaining({ field: 'based_on_template_id' }),
+    );
+    expect(await db.wa_templates.count({ where: { name, language: 'en_US' } })).toBe(2);
   });
 
   it('blocks submitting a version while the approved template is used by a campaign', async () => {
@@ -1369,6 +1835,7 @@ describe.runIf(dbEnabled)('WhatsApp templates API', () => {
 
     await db.wa_campaigns.create({
       data: {
+        audience_id: defaultAudienceId,
         name: campaignName,
         template_id: templateId,
         template_name: name,
@@ -1403,7 +1870,167 @@ describe.runIf(dbEnabled)('WhatsApp templates API', () => {
 
     expect(blocked.body.error.code).toBe('TEMPLATE_IN_USE');
     expect(blocked.body.error.message).toContain(campaignName);
+    expect(blocked.body.error.message).toContain(
+      'finish or cancel it before submitting the new version.',
+    );
     expect(graphFetch).not.toHaveBeenCalled();
+    expect(await db.wa_templates.findUniqueOrThrow({ where: { id: templateId } })).toMatchObject({
+      status: 'approved',
+    });
+    expect(
+      await db.wa_templates.findUniqueOrThrow({
+        where: { id: versioned.body.data.template_id as string },
+      }),
+    ).toMatchObject({ status: 'draft', meta_template_id: null });
+  });
+
+  it('disables pending, approved or rejected templates and blocks templates in use', async () => {
+    const approved = await db.wa_templates.create({
+      data: {
+        audience_id: defaultAudienceId,
+        name: `${templatePrefix}_disable_approved`,
+        language: 'en_US',
+        category: 'UTILITY',
+        status: 'approved',
+        body: 'Hello there',
+        approved_at: new Date(),
+      },
+    });
+
+    const disabled = await supertest(app)
+      .post(`/v1/admin/whatsapp/templates/${approved.id}/disable`)
+      .set('Origin', origin)
+      .set('Authorization', `Bearer ${accessToken}`)
+      .expect(200);
+
+    expect(disabled.body.data.status).toBe('disabled');
+    expect(graphFetch).not.toHaveBeenCalled();
+
+    await supertest(app)
+      .post(`/v1/admin/whatsapp/templates/${approved.id}/disable`)
+      .set('Origin', origin)
+      .set('Authorization', `Bearer ${accessToken}`)
+      .expect(200);
+
+    const rejected = await db.wa_templates.create({
+      data: {
+        audience_id: defaultAudienceId,
+        name: `${templatePrefix}_disable_rejected`,
+        language: 'en_US',
+        category: 'UTILITY',
+        status: 'rejected',
+        body: 'Hello there',
+        rejection_reason: 'Rejected for the test',
+      },
+    });
+
+    await supertest(app)
+      .post(`/v1/admin/whatsapp/templates/${rejected.id}/disable`)
+      .set('Origin', origin)
+      .set('Authorization', `Bearer ${accessToken}`)
+      .expect(200);
+
+    const pending = await db.wa_templates.create({
+      data: {
+        audience_id: defaultAudienceId,
+        name: `${templatePrefix}_disable_pending`,
+        language: 'en_US',
+        category: 'UTILITY',
+        status: 'pending',
+        body: 'Hello there',
+        meta_template_id: 'meta-pending-disable',
+        submitted_at: new Date(),
+      },
+    });
+
+    const disabledPending = await supertest(app)
+      .post(`/v1/admin/whatsapp/templates/${pending.id}/disable`)
+      .set('Origin', origin)
+      .set('Authorization', `Bearer ${accessToken}`)
+      .expect(200);
+
+    expect(disabledPending.body.data.status).toBe('disabled');
+
+    const draft = await db.wa_templates.create({
+      data: {
+        audience_id: defaultAudienceId,
+        name: `${templatePrefix}_disable_draft`,
+        language: 'en_US',
+        category: 'UTILITY',
+        status: 'draft',
+        body: 'Hello there',
+      },
+    });
+
+    const notAllowed = await supertest(app)
+      .post(`/v1/admin/whatsapp/templates/${draft.id}/disable`)
+      .set('Origin', origin)
+      .set('Authorization', `Bearer ${accessToken}`)
+      .expect(409);
+
+    expect(notAllowed.body.error.code).toBe('TEMPLATE_NOT_DISABLEABLE');
+
+    const inUse = await db.wa_templates.create({
+      data: {
+        audience_id: defaultAudienceId,
+        name: `${templatePrefix}_disable_in_use`,
+        language: 'en_US',
+        category: 'UTILITY',
+        status: 'approved',
+        body: 'Hello there',
+        approved_at: new Date(),
+      },
+    });
+
+    await db.wa_campaigns.create({
+      data: {
+        audience_id: defaultAudienceId,
+        name: `${campaignPrefix}_disable_blocking`,
+        template_id: inUse.id,
+        template_name: inUse.name,
+        language: 'en_US',
+        variable_mapping: [],
+        audience: {},
+        status: 'draft',
+      },
+    });
+
+    const blocked = await supertest(app)
+      .post(`/v1/admin/whatsapp/templates/${inUse.id}/disable`)
+      .set('Origin', origin)
+      .set('Authorization', `Bearer ${accessToken}`)
+      .expect(409);
+
+    expect(blocked.body.error.code).toBe('TEMPLATE_IN_USE');
+  });
+
+  it('reports a pending template that Meta has not listed yet', async () => {
+    const pending = await db.wa_templates.create({
+      data: {
+        audience_id: defaultAudienceId,
+        name: `${templatePrefix}_not_visible`,
+        language: 'en_US',
+        category: 'UTILITY',
+        status: 'pending',
+        body: 'Hello there',
+        meta_template_id: 'meta-not-visible',
+        submitted_at: new Date(),
+      },
+    });
+
+    graphFetch.mockResolvedValueOnce(graphResponse({ data: [] }));
+
+    const missing = await supertest(app)
+      .post(`/v1/admin/whatsapp/templates/${pending.id}/sync`)
+      .set('Origin', origin)
+      .set('Authorization', `Bearer ${accessToken}`)
+      .expect(502);
+
+    expect(missing.body.error.code).toBe('META_TEMPLATE_NOT_VISIBLE');
+
+    const refreshed = await db.wa_templates.findUniqueOrThrow({ where: { id: pending.id } });
+    expect(refreshed.status).toBe('pending');
+    expect(refreshed.last_synced_at).not.toBeNull();
   });
 
   it('keeps a draft when Meta rejects the submission request', async () => {
@@ -1559,6 +2186,7 @@ describe.runIf(dbEnabled)('WhatsApp sending and webhook processing', () => {
 
     const optout = await db.wa_templates.create({
       data: {
+        audience_id: defaultAudienceId,
         name: `${sendPrefix}_optout`,
         language: 'en_US',
         category: 'UTILITY',
@@ -1570,6 +2198,7 @@ describe.runIf(dbEnabled)('WhatsApp sending and webhook processing', () => {
     });
     const optin = await db.wa_templates.create({
       data: {
+        audience_id: defaultAudienceId,
         name: `${sendPrefix}_optin`,
         language: 'en_US',
         category: 'UTILITY',
@@ -1587,7 +2216,7 @@ describe.runIf(dbEnabled)('WhatsApp sending and webhook processing', () => {
 
   afterAll(async () => {
     const conversations = await db.wa_conversations.findMany({
-      where: { phone_e164: { in: [...sendPhones] } },
+      where: { account_id: DEFAULT_WHATSAPP_ACCOUNT_ID, phone_e164: { in: [...sendPhones] } },
       select: { id: true },
     });
     const conversationIds = conversations.map((conversation) => conversation.id);
@@ -1599,11 +2228,11 @@ describe.runIf(dbEnabled)('WhatsApp sending and webhook processing', () => {
       where: { conversation_id: { in: conversationIds } },
     });
     await db.wa_campaign_recipients.deleteMany({
-      where: { phone_e164: { in: [...sendPhones] } },
+      where: { account_id: DEFAULT_WHATSAPP_ACCOUNT_ID, phone_e164: { in: [...sendPhones] } },
     });
     await db.wa_conversations.deleteMany({ where: { id: { in: conversationIds } } });
     await db.wa_campaigns.deleteMany({ where: { name: { startsWith: sendPrefix } } });
-    await db.wa_contacts.deleteMany({ where: { phone_e164: { in: [...sendPhones] } } });
+    await db.wa_contacts.deleteMany({ where: { account_id: DEFAULT_WHATSAPP_ACCOUNT_ID, phone_e164: { in: [...sendPhones] } } });
     await db.wa_templates.deleteMany({ where: { name: { startsWith: sendPrefix } } });
     await db.wa_number_health.deleteMany({ where: { phone_number_id: 'pn_send' } });
     await db.wa_webhook_events.deleteMany();
@@ -1635,13 +2264,43 @@ describe.runIf(dbEnabled)('WhatsApp sending and webhook processing', () => {
     ]);
   });
 
+  it('adds the saved copy-code value for copy-code template buttons', () => {
+    expect(
+      buildTemplateComponents(
+        {
+          body: ['Asha'],
+          button: [{ button_index: 0, value: 'promo' }],
+        },
+        [
+          { type: 'URL', text: 'Open', url: 'https://example.com/{{1}}' },
+          { type: 'COPY_CODE', example: 'SAVE20' },
+        ],
+      ),
+    ).toEqual([
+      { type: 'body', parameters: [{ type: 'text', text: 'Asha' }] },
+      {
+        type: 'button',
+        sub_type: 'url',
+        index: 0,
+        parameters: [{ type: 'text', text: 'promo' }],
+      },
+      {
+        type: 'button',
+        sub_type: 'copy_code',
+        index: 1,
+        parameters: [{ type: 'coupon_code', coupon_code: 'SAVE20' }],
+      },
+    ]);
+  });
+
   it('drips one recipient, records the message and completes the campaign', async () => {
     const phone = nextPhone(11);
     const contact = await db.wa_contacts.create({
-      data: { phone_e164: phone, full_name: 'Send Contact' },
+      data: { audience_id: defaultAudienceId, phone_e164: phone, full_name: 'Send Contact' },
     });
     const template = await db.wa_templates.create({
       data: {
+        audience_id: defaultAudienceId,
         name: `${sendPrefix}_campaign`,
         language: 'en_US',
         category: 'MARKETING',
@@ -1654,6 +2313,7 @@ describe.runIf(dbEnabled)('WhatsApp sending and webhook processing', () => {
     });
     const campaign = await db.wa_campaigns.create({
       data: {
+        audience_id: defaultAudienceId,
         name: `${sendPrefix}_running`,
         template_id: template.id,
         template_name: template.name,
@@ -1705,12 +2365,300 @@ describe.runIf(dbEnabled)('WhatsApp sending and webhook processing', () => {
     expect(await db.wa_campaigns.findUniqueOrThrow({ where: { id: campaign.id } })).toMatchObject({
       status: 'completed',
     });
-    expect(await db.wa_contacts.findUniqueOrThrow({ where: { id: contact.id } })).toMatchObject({
-      unanswered_marketing_count: 1,
+    expect(await db.wa_contacts.findFirstOrThrow({ where: { id: contact.id } })).toMatchObject({
+      unanswered_marketing_count: 0,
+      last_marketing_sent_at: null,
     });
+    const sentMessage = await db.wa_messages.findUniqueOrThrow({
+      where: { wamid: outboundWamid },
+    });
+    expect(sentMessage).toMatchObject({
+      direction: 'outbound',
+      kind: 'template',
+      buttons: [{ type: 'URL', text: 'Open', url: 'https://example.com/promo' }],
+    });
+  });
+
+  it('skips campaign sends while the latest number health check is stale', async () => {
+    const now = new Date();
+    const phone = nextPhone(51);
+    const contact = await db.wa_contacts.create({
+      data: { audience_id: defaultAudienceId, phone_e164: phone, full_name: 'Stale Health Contact' },
+    });
+    const template = await db.wa_templates.create({
+      data: {
+        audience_id: defaultAudienceId,
+        name: `${sendPrefix}_stale_health`,
+        language: 'en_US',
+        category: 'MARKETING',
+        status: 'approved',
+        approved_at: new Date(),
+        body: 'Hello.',
+        variable_count: 0,
+        buttons: [],
+      },
+    });
+    const campaign = await db.wa_campaigns.create({
+      data: {
+        audience_id: defaultAudienceId,
+        name: `${sendPrefix}_stale_health`,
+        template_id: template.id,
+        template_name: template.name,
+        language: template.language,
+        variable_mapping: [],
+        audience: {},
+        status: 'running',
+        started_at: now,
+      },
+    });
+    const recipient = await db.wa_campaign_recipients.create({
+      data: {
+        campaign_id: campaign.id,
+        phone_e164: phone,
+        full_name: 'Stale Health Contact',
+        variables: { body: [], button: [] },
+        next_attempt_at: new Date(0),
+      },
+    });
+    const sendTemplate = vi.fn(async () => ({ messageId: `wamid.stale.${Date.now()}` }));
+
+    await db.wa_number_health.deleteMany({ where: { phone_number_id: 'pn_send' } });
+    await db.wa_number_health.create({
+      data: {
+        phone_number_id: 'pn_send',
+        quality_rating: 'GREEN',
+        is_send_blocked: false,
+        checked_at: new Date(now.getTime() - 16 * 60 * 1000),
+      },
+    });
+
+    try {
+      const result = await drainCampaigns({
+        db,
+        sender: { sendTemplate },
+        logger,
+        now,
+      });
+
+      expect(result.sent).toBe(0);
+      expect(sendTemplate).not.toHaveBeenCalled();
+      expect(
+        await db.wa_campaign_recipients.findUniqueOrThrow({ where: { id: recipient.id } }),
+      ).toMatchObject({ status: 'queued' });
+      expect(
+        await db.wa_campaigns.findUniqueOrThrow({ where: { id: campaign.id } }),
+      ).toMatchObject({ status: 'running' });
+    } finally {
+      await db.wa_number_health.deleteMany({ where: { phone_number_id: 'pn_send' } });
+      await db.wa_campaigns.deleteMany({ where: { id: campaign.id } });
+      await db.wa_templates.deleteMany({ where: { id: template.id } });
+      await db.wa_contacts.deleteMany({ where: { id: contact.id } });
+    }
+  });
+
+  it('records an in-flight send when the campaign is cancelled during the Graph call', async () => {
+    const phoneOne = nextPhone(31);
+    const phoneTwo = nextPhone(1031);
+    const contactOne = await db.wa_contacts.create({
+      data: { audience_id: defaultAudienceId, phone_e164: phoneOne, full_name: 'Cancel One' },
+    });
+    const contactTwo = await db.wa_contacts.create({
+      data: { audience_id: defaultAudienceId, phone_e164: phoneTwo, full_name: 'Cancel Two' },
+    });
+    const template = await db.wa_templates.create({
+      data: {
+        audience_id: defaultAudienceId,
+        name: `${sendPrefix}_cancel`,
+        language: 'en_US',
+        category: 'MARKETING',
+        status: 'approved',
+        approved_at: new Date(),
+        body: 'Hi {{1}}.',
+        variable_count: 1,
+      },
+    });
+    const campaign = await db.wa_campaigns.create({
+      data: {
+        audience_id: defaultAudienceId,
+        name: `${sendPrefix}_cancel`,
+        template_id: template.id,
+        template_name: template.name,
+        language: template.language,
+        variable_mapping: [],
+        audience: {},
+        status: 'running',
+        started_at: new Date(),
+      },
+    });
+    const first = await db.wa_campaign_recipients.create({
+      data: {
+        campaign_id: campaign.id,
+        contact_id: contactOne.id,
+        phone_e164: phoneOne,
+        full_name: contactOne.full_name,
+        variables: { body: ['Asha'], button: [] },
+        next_attempt_at: new Date(0),
+        queued_at: new Date(0),
+      },
+    });
+    const second = await db.wa_campaign_recipients.create({
+      data: {
+        campaign_id: campaign.id,
+        contact_id: contactTwo.id,
+        phone_e164: phoneTwo,
+        full_name: contactTwo.full_name,
+        variables: { body: ['Asha'], button: [] },
+        next_attempt_at: new Date(0),
+        queued_at: new Date(1),
+      },
+    });
+    const wamid = `wamid.cancel.${Date.now()}`;
+    const sendTemplate = vi.fn(async () => {
+      await actOnWhatsappCampaign(db, campaign.id, { action: 'cancel' });
+      return { messageId: wamid };
+    });
+
+    const result = await drainCampaigns({ db, sender: { sendTemplate }, logger });
+
+    expect(result.sent).toBe(1);
     expect(
-      await db.wa_messages.count({ where: { wamid: outboundWamid, direction: 'outbound' } }),
-    ).toBe(1);
+      await db.wa_campaign_recipients.findUniqueOrThrow({ where: { id: first.id } }),
+    ).toMatchObject({ status: 'sent', status_rank: 1, wamid, error_code: null });
+    expect(
+      await db.wa_campaign_recipients.findUniqueOrThrow({ where: { id: second.id } }),
+    ).toMatchObject({ status: 'cancelled', error_code: 'CAMPAIGN_CANCELLED' });
+    expect(await db.wa_campaigns.findUniqueOrThrow({ where: { id: campaign.id } })).toMatchObject({
+      status: 'cancelled',
+    });
+    expect(await db.wa_messages.count({ where: { wamid, direction: 'outbound' } })).toBe(1);
+  });
+
+  it('fails a stale claimed recipient as unknown instead of sending it twice', async () => {
+    const phone = nextPhone(41000001);
+    const contact = await db.wa_contacts.create({
+      data: { audience_id: defaultAudienceId, phone_e164: phone, full_name: 'Stale Claim' },
+    });
+    const template = await db.wa_templates.create({
+      data: {
+        audience_id: defaultAudienceId,
+        name: `${sendPrefix}_stale`,
+        language: 'en_US',
+        category: 'MARKETING',
+        status: 'approved',
+        approved_at: new Date(),
+        body: 'Hi {{1}}.',
+        variable_count: 1,
+      },
+    });
+    const campaign = await db.wa_campaigns.create({
+      data: {
+        audience_id: defaultAudienceId,
+        name: `${sendPrefix}_stale`,
+        template_id: template.id,
+        template_name: template.name,
+        language: template.language,
+        variable_mapping: [],
+        audience: {},
+        status: 'running',
+        started_at: new Date(),
+      },
+    });
+    const recipient = await db.wa_campaign_recipients.create({
+      data: {
+        campaign_id: campaign.id,
+        contact_id: contact.id,
+        phone_e164: phone,
+        full_name: contact.full_name,
+        variables: { body: ['Asha'], button: [] },
+        next_attempt_at: new Date(0),
+        queued_at: new Date(0),
+        claimed_at: new Date(Date.now() - 11 * 60 * 1000),
+      },
+    });
+    const sendTemplate = vi.fn(async () => ({ messageId: `wamid.stale.${Date.now()}` }));
+
+    const result = await drainCampaigns({ db, sender: { sendTemplate }, logger });
+
+    expect(sendTemplate).not.toHaveBeenCalled();
+    expect(result.sent).toBe(0);
+    expect(result.failed).toBe(1);
+    expect(
+      await db.wa_campaign_recipients.findUniqueOrThrow({ where: { id: recipient.id } }),
+    ).toMatchObject({
+      status: 'failed',
+      status_rank: 4,
+      attempts: 1,
+      claimed_at: null,
+      error_code: 'WA_SEND_UNKNOWN',
+    });
+    expect(await db.wa_campaigns.findUniqueOrThrow({ where: { id: campaign.id } })).toMatchObject({
+      status: 'failed',
+    });
+  });
+
+  it('records a late success for a recipient already failed as unknown', async () => {
+    const phone = nextPhone(42000001);
+    const contact = await db.wa_contacts.create({
+      data: { audience_id: defaultAudienceId, phone_e164: phone, full_name: 'Late Success' },
+    });
+    const template = await db.wa_templates.create({
+      data: {
+        audience_id: defaultAudienceId,
+        name: `${sendPrefix}_late`,
+        language: 'en_US',
+        category: 'MARKETING',
+        status: 'approved',
+        approved_at: new Date(),
+        body: 'Hi {{1}}.',
+        variable_count: 1,
+      },
+    });
+    const campaign = await db.wa_campaigns.create({
+      data: {
+        audience_id: defaultAudienceId,
+        name: `${sendPrefix}_late`,
+        template_id: template.id,
+        template_name: template.name,
+        language: template.language,
+        variable_mapping: [],
+        audience: {},
+        status: 'running',
+        started_at: new Date(),
+      },
+    });
+    const recipient = await db.wa_campaign_recipients.create({
+      data: {
+        campaign_id: campaign.id,
+        contact_id: contact.id,
+        phone_e164: phone,
+        full_name: contact.full_name,
+        variables: { body: ['Asha'], button: [] },
+        next_attempt_at: new Date(0),
+        queued_at: new Date(0),
+      },
+    });
+    const wamid = `wamid.late.${Date.now()}`;
+    const sendTemplate = vi.fn(async () => {
+      await db.wa_campaign_recipients.update({
+        where: { id: recipient.id },
+        data: {
+          status: 'failed',
+          status_rank: 4,
+          status_at: new Date(),
+          claimed_at: null,
+          error_code: 'WA_SEND_UNKNOWN',
+        },
+      });
+      return { messageId: wamid };
+    });
+
+    const result = await drainCampaigns({ db, sender: { sendTemplate }, logger });
+
+    expect(result.sent).toBe(1);
+    expect(result.failed).toBe(0);
+    expect(
+      await db.wa_campaign_recipients.findUniqueOrThrow({ where: { id: recipient.id } }),
+    ).toMatchObject({ status: 'sent', status_rank: 1, wamid, error_code: null });
   });
 
   it('verifies the webhook challenge and rejects a bad signature', async () => {
@@ -1740,7 +2688,7 @@ describe.runIf(dbEnabled)('WhatsApp sending and webhook processing', () => {
 
   it('handles STOP, dedupes redelivery, acknowledges once and processes START', async () => {
     const phone = nextPhone(21);
-    await db.wa_contacts.create({ data: { phone_e164: phone, full_name: 'Stop Contact' } });
+    await db.wa_contacts.create({ data: { audience_id: defaultAudienceId, phone_e164: phone, full_name: 'Stop Contact' } });
     const stopWamid = `wamid.in.stop.${Date.now()}`;
     webhookWamids.add(stopWamid);
     const stopPayload = webhookPayload({ type: 'text', body: 'STOP', wamid: stopWamid });
@@ -1749,7 +2697,7 @@ describe.runIf(dbEnabled)('WhatsApp sending and webhook processing', () => {
     expect(first.status).toBe(200);
     expect(first.body).toEqual({ received: true });
 
-    const stopped = await db.wa_contacts.findUniqueOrThrow({ where: { phone_e164: phone } });
+    const stopped = await db.wa_contacts.findFirstOrThrow({ where: { account_id: DEFAULT_WHATSAPP_ACCOUNT_ID, phone_e164: phone } });
     expect(stopped).toMatchObject({
       is_suppressed: true,
       suppression_reason: 'opt_out',
@@ -1788,7 +2736,7 @@ describe.runIf(dbEnabled)('WhatsApp sending and webhook processing', () => {
       webhookPayload({ type: 'text', body: 'start', wamid: startWamid }),
     );
     expect(started.status).toBe(200);
-    expect(await db.wa_contacts.findUniqueOrThrow({ where: { id: stopped.id } })).toMatchObject({
+    expect(await db.wa_contacts.findFirstOrThrow({ where: { id: stopped.id } })).toMatchObject({
       is_suppressed: false,
       opt_in: true,
       opt_in_source: 'inbound_reply',
@@ -1804,6 +2752,12 @@ describe.runIf(dbEnabled)('WhatsApp sending and webhook processing', () => {
     const sendTemplate = vi.fn(async () => ({ messageId: outboundWamid }));
     const sender: WhatsappSender = { sendTemplate };
     await drainCampaigns({ db, sender, logger });
+    const sendRecipient = await db.wa_campaign_recipients.findUniqueOrThrow({
+      where: { id: recipientId },
+    });
+    expect(
+      await db.wa_contacts.findFirstOrThrow({ where: { id: sendRecipient.contact_id! } }),
+    ).toMatchObject({ unanswered_marketing_count: 0, last_marketing_sent_at: null });
 
     const timestamp = String(Math.floor(Date.now() / 1000));
     const delivered = await postWebhook(
@@ -1818,6 +2772,11 @@ describe.runIf(dbEnabled)('WhatsApp sending and webhook processing', () => {
     expect(
       await db.wa_campaign_recipients.findUniqueOrThrow({ where: { id: recipientId } }),
     ).toMatchObject({ status: 'delivered', status_rank: 2 });
+    const deliveredContact = await db.wa_contacts.findFirstOrThrow({
+      where: { id: sendRecipient.contact_id! },
+    });
+    expect(deliveredContact).toMatchObject({ unanswered_marketing_count: 1 });
+    expect(deliveredContact.last_marketing_sent_at).not.toBeNull();
 
     const read = await postWebhook(
       webhookPayload({
@@ -1828,6 +2787,9 @@ describe.runIf(dbEnabled)('WhatsApp sending and webhook processing', () => {
       }),
     );
     expect(read.status).toBe(200);
+    expect(
+      await db.wa_contacts.findFirstOrThrow({ where: { id: sendRecipient.contact_id! } }),
+    ).toMatchObject({ unanswered_marketing_count: 1 });
 
     const lateFailure = await postWebhook(
       webhookPayload({
@@ -1847,16 +2809,718 @@ describe.runIf(dbEnabled)('WhatsApp sending and webhook processing', () => {
 
     const unknownWamid = `wamid.unknown.${Date.now()}`;
     const early = await postWebhook(
-      webhookPayload({ type: 'status', wamid: unknownWamid, status: 'delivered' }),
+      webhookPayload({
+        type: 'status',
+        wamid: unknownWamid,
+        status: 'delivered',
+        timestamp: '1797360000',
+      }),
     );
     expect(early.status).toBe(502);
     expect(early.body.error.code).toBe('META_SEND_FAILED');
+    expect(
+      await db.wa_webhook_events.count({
+        where: { event_key: { startsWith: `unmatched:status:${unknownWamid}:delivered:` } },
+      }),
+    ).toBe(1);
+
+    const retried = await postWebhook(
+      webhookPayload({
+        type: 'status',
+        wamid: unknownWamid,
+        status: 'delivered',
+        timestamp: '1797360000',
+      }),
+    );
+    expect(retried.status).toBe(502);
+    expect(
+      await db.wa_webhook_events.count({
+        where: { event_key: { startsWith: `unmatched:status:${unknownWamid}:delivered:` } },
+      }),
+    ).toBe(1);
+  });
+
+  it('records Meta status timestamp on status_at, message update and marketing exposure', async () => {
+    const phone = nextPhone(53);
+    const contact = await db.wa_contacts.create({
+      data: { audience_id: defaultAudienceId, phone_e164: phone, full_name: 'Meta Time Contact' },
+    });
+    const conversation = await db.wa_conversations.create({
+      data: { contact_id: contact.id, phone_e164: phone },
+    });
+    const template = await db.wa_templates.create({
+      data: {
+        audience_id: defaultAudienceId,
+        name: `${sendPrefix}_meta_time`,
+        language: 'en_US',
+        category: 'MARKETING',
+        status: 'approved',
+        approved_at: new Date(),
+        body: 'Hello.',
+        variable_count: 0,
+        buttons: [],
+      },
+    });
+    const campaign = await db.wa_campaigns.create({
+      data: {
+        audience_id: defaultAudienceId,
+        name: `${sendPrefix}_meta_time`,
+        template_id: template.id,
+        template_name: template.name,
+        language: template.language,
+        variable_mapping: [],
+        audience: {},
+        status: 'running',
+        started_at: new Date(),
+      },
+    });
+    const wamid = `wamid.meta_time.${Date.now()}`;
+    const recipient = await db.wa_campaign_recipients.create({
+      data: {
+        campaign_id: campaign.id,
+        contact_id: contact.id,
+        phone_e164: phone,
+        full_name: contact.full_name,
+        variables: { body: [], button: [] },
+        status: 'sent',
+        status_rank: 1,
+        sent_at: new Date(),
+        wamid,
+      },
+    });
+    const message = await db.wa_messages.create({
+      data: {
+        conversation_id: conversation.id,
+        direction: 'outbound',
+        kind: 'template',
+        body: 'Hello.',
+        wamid,
+        status: 'sent',
+      },
+    });
+    const eventAt = new Date(Math.floor((Date.now() - 5 * 60 * 1000) / 1000) * 1000);
+
+    try {
+      const response = await postWebhook(
+        webhookPayload({
+          type: 'status',
+          wamid,
+          status: 'delivered',
+          timestamp: String(Math.floor(eventAt.getTime() / 1000)),
+        }),
+      );
+
+      expect(response.status).toBe(200);
+      expect(
+        await db.wa_campaign_recipients.findUniqueOrThrow({ where: { id: recipient.id } }),
+      ).toMatchObject({ status: 'delivered', status_rank: 2, status_at: eventAt });
+      expect(
+        await db.wa_messages.findUniqueOrThrow({ where: { id: message.id } }),
+      ).toMatchObject({ status: 'delivered', updated_at: eventAt });
+      expect(
+        await db.wa_contacts.findFirstOrThrow({ where: { id: contact.id } }),
+      ).toMatchObject({ last_marketing_sent_at: eventAt, unanswered_marketing_count: 1 });
+    } finally {
+      await db.wa_conversations.deleteMany({ where: { contact_id: contact.id } });
+      await db.wa_campaigns.deleteMany({ where: { id: campaign.id } });
+      await db.wa_templates.deleteMany({ where: { id: template.id } });
+      await db.wa_contacts.deleteMany({ where: { id: contact.id } });
+    }
+  });
+
+  it('marks a completed campaign failed when webhooks fail every recipient', async () => {
+    const phoneOne = nextPhone(55);
+    const phoneTwo = nextPhone(56);
+    const contactOne = await db.wa_contacts.create({
+      data: { audience_id: defaultAudienceId, phone_e164: phoneOne, full_name: 'Webhook Fail One' },
+    });
+    const contactTwo = await db.wa_contacts.create({
+      data: { audience_id: defaultAudienceId, phone_e164: phoneTwo, full_name: 'Webhook Fail Two' },
+    });
+    const template = await db.wa_templates.create({
+      data: {
+        audience_id: defaultAudienceId,
+        name: `${sendPrefix}_webhook_fail`,
+        language: 'en_US',
+        category: 'MARKETING',
+        status: 'approved',
+        approved_at: new Date(),
+        body: 'Hello.',
+        variable_count: 0,
+        buttons: [],
+      },
+    });
+    const createCampaign = (name: string) =>
+      db.wa_campaigns.create({
+        data: {
+          audience_id: defaultAudienceId,
+          name: `${sendPrefix}_${name}`,
+          template_id: template.id,
+          template_name: template.name,
+          language: template.language,
+          variable_mapping: [],
+          audience: {},
+          status: 'completed',
+          started_at: new Date(),
+          completed_at: new Date(),
+        },
+      });
+    const campaignOne = await createCampaign('webhook_fail_all');
+    const campaignTwo = await createCampaign('webhook_fail_mixed');
+    const wamidOne = `wamid.webhook_fail.one.${Date.now()}`;
+    const wamidTwoA = `wamid.webhook_fail.two_a.${Date.now()}`;
+    const wamidTwoB = `wamid.webhook_fail.two_b.${Date.now()}`;
+    const timestamp = String(Math.floor(Date.now() / 1000));
+
+    try {
+      await db.wa_campaign_recipients.create({
+        data: {
+          campaign_id: campaignOne.id,
+          contact_id: contactOne.id,
+          phone_e164: phoneOne,
+          full_name: contactOne.full_name,
+          variables: { body: [], button: [] },
+          status: 'sent',
+          status_rank: 1,
+          sent_at: new Date(),
+          wamid: wamidOne,
+        },
+      });
+      await db.wa_campaign_recipients.createMany({
+        data: [
+          {
+            campaign_id: campaignTwo.id,
+            contact_id: contactOne.id,
+            phone_e164: phoneOne,
+            full_name: contactOne.full_name,
+            variables: { body: [], button: [] },
+            status: 'sent',
+            status_rank: 1,
+            sent_at: new Date(),
+            wamid: wamidTwoA,
+          },
+          {
+            campaign_id: campaignTwo.id,
+            contact_id: contactTwo.id,
+            phone_e164: phoneTwo,
+            full_name: contactTwo.full_name,
+            variables: { body: [], button: [] },
+            status: 'sent',
+            status_rank: 1,
+            sent_at: new Date(),
+            wamid: wamidTwoB,
+          },
+        ],
+      });
+
+      const failedAll = await postWebhook(
+        webhookPayload({
+          type: 'status',
+          wamid: wamidOne,
+          status: 'failed',
+          timestamp,
+          errors: [{ code: 131026, message: 'Undeliverable' }],
+        }),
+      );
+      expect(failedAll.status).toBe(200);
+      expect(
+        await db.wa_campaigns.findUniqueOrThrow({ where: { id: campaignOne.id } }),
+      ).toMatchObject({ status: 'failed' });
+
+      const failedSome = await postWebhook(
+        webhookPayload({
+          type: 'status',
+          wamid: wamidTwoA,
+          status: 'failed',
+          timestamp,
+          errors: [{ code: 131026, message: 'Undeliverable' }],
+        }),
+      );
+      expect(failedSome.status).toBe(200);
+      expect(
+        await db.wa_campaigns.findUniqueOrThrow({ where: { id: campaignTwo.id } }),
+      ).toMatchObject({ status: 'completed' });
+    } finally {
+      await db.wa_campaigns.deleteMany({ where: { id: { in: [campaignOne.id, campaignTwo.id] } } });
+      await db.wa_templates.deleteMany({ where: { id: template.id } });
+      await db.wa_contacts.deleteMany({
+        where: { id: { in: [contactOne.id, contactTwo.id] } },
+      });
+    }
+  });
+
+  it('clears old delivery fields on retry and ignores old statuses for a queued row', async () => {
+    const phone = nextPhone(43000001);
+    const contact = await db.wa_contacts.create({
+      data: { audience_id: defaultAudienceId, phone_e164: phone, full_name: 'Retry Reset' },
+    });
+    const conversation = await db.wa_conversations.create({
+      data: { contact_id: contact.id, phone_e164: phone },
+    });
+    const template = await db.wa_templates.create({
+      data: {
+        audience_id: defaultAudienceId,
+        name: `${sendPrefix}_retry`,
+        language: 'en_US',
+        category: 'MARKETING',
+        status: 'approved',
+        approved_at: new Date(),
+        body: 'Hi {{1}}.',
+        variable_count: 1,
+      },
+    });
+    const campaign = await db.wa_campaigns.create({
+      data: {
+        audience_id: defaultAudienceId,
+        name: `${sendPrefix}_retry`,
+        template_id: template.id,
+        template_name: template.name,
+        language: template.language,
+        variable_mapping: [],
+        audience: {},
+        status: 'running',
+        started_at: new Date(),
+      },
+    });
+    const oldWamid = `wamid.retry.old.${Date.now()}`;
+    const recipient = await db.wa_campaign_recipients.create({
+      data: {
+        campaign_id: campaign.id,
+        contact_id: contact.id,
+        phone_e164: phone,
+        full_name: contact.full_name,
+        variables: { body: ['Asha'], button: [] },
+        next_attempt_at: new Date(0),
+        queued_at: new Date(0),
+        status: 'failed',
+        status_rank: 4,
+        attempts: 1,
+        wamid: oldWamid,
+        sent_at: new Date(Date.now() - 60_000),
+        status_at: new Date(Date.now() - 30_000),
+        error_code: '131026',
+        error_message: 'Cannot receive.',
+      },
+    });
+    await db.wa_messages.create({
+      data: {
+        conversation_id: conversation.id,
+        direction: 'outbound',
+        kind: 'template',
+        body: 'Hi Asha.',
+        wamid: oldWamid,
+        status: 'sent',
+      },
+    });
+
+    await actOnWhatsappCampaign(db, campaign.id, { action: 'retry_failed' });
+
+    const reset = await db.wa_campaign_recipients.findUniqueOrThrow({
+      where: { id: recipient.id },
+    });
+    expect(reset).toMatchObject({
+      status: 'queued',
+      status_rank: 0,
+      wamid: null,
+      sent_at: null,
+      error_code: null,
+    });
+    expect(reset.status_at?.getTime()).toBeGreaterThan(Date.now() - 5000);
+
+    const late = await postWebhook(
+      webhookPayload({
+        type: 'status',
+        wamid: oldWamid,
+        status: 'delivered',
+        timestamp: '1797360100',
+      }),
+    );
+    expect(late.status).toBe(200);
+    expect(
+      await db.wa_campaign_recipients.findUniqueOrThrow({ where: { id: recipient.id } }),
+    ).toMatchObject({ status: 'queued', status_rank: 0 });
+    expect(
+      await db.wa_messages.findFirstOrThrow({ where: { wamid: oldWamid } }),
+    ).toMatchObject({ status: 'delivered' });
+
+    await db.wa_campaign_recipients.update({
+      where: { id: recipient.id },
+      data: { wamid: oldWamid },
+    });
+    const legacy = await postWebhook(
+      webhookPayload({
+        type: 'status',
+        wamid: oldWamid,
+        status: 'read',
+        timestamp: '1797360200',
+      }),
+    );
+    expect(legacy.status).toBe(200);
+    expect(
+      await db.wa_campaign_recipients.findUniqueOrThrow({ where: { id: recipient.id } }),
+    ).toMatchObject({ status: 'queued', status_rank: 0 });
+
+    await actOnWhatsappCampaign(db, campaign.id, { action: 'cancel' });
+  });
+
+  it('does not count a marketing send that Meta reports failed', async () => {
+    const phone = nextPhone(44000001);
+    const contact = await db.wa_contacts.create({
+      data: { audience_id: defaultAudienceId, phone_e164: phone, full_name: 'Failed Marketing' },
+    });
+    const template = await db.wa_templates.create({
+      data: {
+        audience_id: defaultAudienceId,
+        name: `${sendPrefix}_failed_marketing`,
+        language: 'en_US',
+        category: 'MARKETING',
+        status: 'approved',
+        approved_at: new Date(),
+        body: 'Hi {{1}}.',
+        variable_count: 1,
+      },
+    });
+    const campaign = await db.wa_campaigns.create({
+      data: {
+        audience_id: defaultAudienceId,
+        name: `${sendPrefix}_failed_marketing`,
+        template_id: template.id,
+        template_name: template.name,
+        language: template.language,
+        variable_mapping: [],
+        audience: {},
+        status: 'running',
+        started_at: new Date(),
+      },
+    });
+    const recipient = await db.wa_campaign_recipients.create({
+      data: {
+        campaign_id: campaign.id,
+        contact_id: contact.id,
+        phone_e164: phone,
+        full_name: contact.full_name,
+        variables: { body: ['Asha'], button: [] },
+        next_attempt_at: new Date(0),
+        queued_at: new Date(0),
+      },
+    });
+    const wamid = `wamid.failed.marketing.${Date.now()}`;
+    const drained = await drainCampaigns({
+      db,
+      sender: { sendTemplate: vi.fn(async () => ({ messageId: wamid })) },
+      logger,
+    });
+    expect(drained.sent).toBe(1);
+    expect(
+      await db.wa_campaign_recipients.findUniqueOrThrow({ where: { id: recipient.id } }),
+    ).toMatchObject({ status: 'sent', wamid });
+
+    const failed = await postWebhook(
+      webhookPayload({
+        type: 'status',
+        wamid,
+        status: 'failed',
+        timestamp: String(Math.floor(Date.now() / 1000)),
+        errors: [{ code: 131031, title: 'Business Account locked' }],
+      }),
+    );
+    expect(failed.status).toBe(200);
+    expect(
+      await db.wa_campaign_recipients.findUniqueOrThrow({ where: { id: recipient.id } }),
+    ).toMatchObject({ status: 'failed', status_rank: 4, error_code: '131031' });
+    expect(await db.wa_contacts.findFirstOrThrow({ where: { id: contact.id } })).toMatchObject({
+      unanswered_marketing_count: 0,
+      last_marketing_sent_at: null,
+    });
+  });
+
+  it('waits for a campaign row lock before acting on a campaign', async () => {
+    const phone = nextPhone(45000001);
+    const contact = await db.wa_contacts.create({
+      data: { audience_id: defaultAudienceId, phone_e164: phone, full_name: 'Locked Campaign' },
+    });
+    const template = await db.wa_templates.create({
+      data: {
+        audience_id: defaultAudienceId,
+        name: `${sendPrefix}_locked`,
+        language: 'en_US',
+        category: 'MARKETING',
+        status: 'approved',
+        approved_at: new Date(),
+        body: 'Hi {{1}}.',
+        variable_count: 1,
+      },
+    });
+    const campaign = await db.wa_campaigns.create({
+      data: {
+        audience_id: defaultAudienceId,
+        name: `${sendPrefix}_locked`,
+        template_id: template.id,
+        template_name: template.name,
+        language: template.language,
+        variable_mapping: [],
+        audience: {},
+        status: 'running',
+        started_at: new Date(),
+      },
+    });
+    const recipient = await db.wa_campaign_recipients.create({
+      data: {
+        campaign_id: campaign.id,
+        contact_id: contact.id,
+        phone_e164: phone,
+        full_name: contact.full_name,
+        variables: { body: ['Asha'], button: [] },
+        status: 'failed',
+        status_rank: 4,
+        attempts: 1,
+        error_code: '131026',
+        error_message: 'Cannot receive.',
+        next_attempt_at: new Date(0),
+        queued_at: new Date(0),
+      },
+    });
+
+    let lockAcquired!: () => void;
+    let releaseLock!: () => void;
+    const acquired = new Promise<void>((resolve) => {
+      lockAcquired = resolve;
+    });
+    const held = new Promise<void>((resolve) => {
+      releaseLock = resolve;
+    });
+    const lockTransaction = db.$transaction(async (transaction) => {
+      await transaction.$queryRaw`
+        SELECT "id" FROM "wa_campaigns" WHERE "id" = ${campaign.id}::uuid FOR UPDATE
+      `;
+      lockAcquired();
+      await held;
+    });
+    await acquired;
+
+    let settled = false;
+    const action = actOnWhatsappCampaign(db, campaign.id, {
+      action: 'retry_failed',
+    }).then((result) => {
+      settled = true;
+      return result;
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(settled).toBe(false);
+
+    releaseLock();
+    await lockTransaction;
+    await action;
+    expect(settled).toBe(true);
+
+    const retried = await db.wa_campaign_recipients.findUniqueOrThrow({
+      where: { id: recipient.id },
+    });
+    expect(retried).toMatchObject({ status: 'queued', status_rank: 0 });
+
+    const cancel = await actOnWhatsappCampaign(db, campaign.id, { action: 'cancel' });
+    expect(cancel).toMatchObject({ status: 'cancelled' });
+    expect(
+      await db.wa_campaign_recipients.count({
+        where: { campaign_id: campaign.id, status: 'queued' },
+      }),
+    ).toBe(0);
+  });
+
+  it('fails a snapshot recipient whose contact was archived before sending', async () => {
+    const phone = nextPhone(46000001);
+    const contact = await db.wa_contacts.create({
+      data: { audience_id: defaultAudienceId, phone_e164: phone, full_name: 'Archived Snapshot' },
+    });
+    const template = await db.wa_templates.create({
+      data: {
+        audience_id: defaultAudienceId,
+        name: `${sendPrefix}_archived`,
+        language: 'en_US',
+        category: 'MARKETING',
+        status: 'approved',
+        approved_at: new Date(),
+        body: 'Hi {{1}}.',
+        variable_count: 1,
+      },
+    });
+    const campaign = await db.wa_campaigns.create({
+      data: {
+        audience_id: defaultAudienceId,
+        name: `${sendPrefix}_archived`,
+        template_id: template.id,
+        template_name: template.name,
+        language: template.language,
+        variable_mapping: [],
+        audience: {},
+        status: 'running',
+        started_at: new Date(),
+      },
+    });
+    const recipient = await db.wa_campaign_recipients.create({
+      data: {
+        campaign_id: campaign.id,
+        contact_id: contact.id,
+        phone_e164: phone,
+        full_name: contact.full_name,
+        variables: { body: ['Asha'], button: [] },
+        next_attempt_at: new Date(0),
+        queued_at: new Date(0),
+      },
+    });
+    const archivedAt = new Date();
+    await db.wa_contacts.updateMany({
+      where: { id: contact.id },
+      data: { archived_at: archivedAt },
+    });
+    const sendTemplate = vi.fn(async () => ({ messageId: `wamid.archived.${Date.now()}` }));
+
+    const result = await drainCampaigns({ db, sender: { sendTemplate }, logger });
+
+    expect(sendTemplate).not.toHaveBeenCalled();
+    expect(result.sent).toBe(0);
+    expect(result.failed).toBe(1);
+    expect(
+      await db.wa_campaign_recipients.findUniqueOrThrow({ where: { id: recipient.id } }),
+    ).toMatchObject({
+      status: 'failed',
+      status_rank: 4,
+      error_code: 'CONTACT_ARCHIVED',
+      error_message: 'This contact is archived.',
+    });
+    expect(await db.wa_contacts.findFirstOrThrow({ where: { id: contact.id } })).toMatchObject({
+      archived_at: archivedAt,
+      last_sent_at: null,
+    });
+    expect(await db.wa_campaigns.findUniqueOrThrow({ where: { id: campaign.id } })).toMatchObject({
+      status: 'failed',
+    });
+  });
+
+  it('completes a campaign paused while its last send is in flight', async () => {
+    const phone = nextPhone(47000001);
+    const contact = await db.wa_contacts.create({
+      data: { audience_id: defaultAudienceId, phone_e164: phone, full_name: 'Pause In Flight' },
+    });
+    const template = await db.wa_templates.create({
+      data: {
+        audience_id: defaultAudienceId,
+        name: `${sendPrefix}_pause_flight`,
+        language: 'en_US',
+        category: 'MARKETING',
+        status: 'approved',
+        approved_at: new Date(),
+        body: 'Hi {{1}}.',
+        variable_count: 1,
+      },
+    });
+    const campaign = await db.wa_campaigns.create({
+      data: {
+        audience_id: defaultAudienceId,
+        name: `${sendPrefix}_pause_flight`,
+        template_id: template.id,
+        template_name: template.name,
+        language: template.language,
+        variable_mapping: [],
+        audience: {},
+        status: 'running',
+        started_at: new Date(),
+      },
+    });
+    const recipient = await db.wa_campaign_recipients.create({
+      data: {
+        campaign_id: campaign.id,
+        contact_id: contact.id,
+        phone_e164: phone,
+        full_name: contact.full_name,
+        variables: { body: ['Asha'], button: [] },
+        next_attempt_at: new Date(0),
+        queued_at: new Date(0),
+      },
+    });
+    const wamid = `wamid.pause.flight.${Date.now()}`;
+    const sendTemplate = vi.fn(async () => {
+      await actOnWhatsappCampaign(db, campaign.id, { action: 'pause' });
+      return { messageId: wamid };
+    });
+
+    const result = await drainCampaigns({ db, sender: { sendTemplate }, logger });
+
+    expect(result.sent).toBe(1);
+    expect(
+      await db.wa_campaign_recipients.findUniqueOrThrow({ where: { id: recipient.id } }),
+    ).toMatchObject({ status: 'sent', wamid });
+    expect(await db.wa_campaigns.findUniqueOrThrow({ where: { id: campaign.id } })).toMatchObject({
+      status: 'completed',
+      paused_reason: null,
+      paused_at: null,
+    });
+  });
+
+  it('completes an already paused campaign that has no queued recipients', async () => {
+    const phone = nextPhone(48000001);
+    const contact = await db.wa_contacts.create({
+      data: { audience_id: defaultAudienceId, phone_e164: phone, full_name: 'Paused Empty' },
+    });
+    const template = await db.wa_templates.create({
+      data: {
+        audience_id: defaultAudienceId,
+        name: `${sendPrefix}_paused_empty`,
+        language: 'en_US',
+        category: 'MARKETING',
+        status: 'approved',
+        approved_at: new Date(),
+        body: 'Hi {{1}}.',
+        variable_count: 1,
+      },
+    });
+    const campaign = await db.wa_campaigns.create({
+      data: {
+        audience_id: defaultAudienceId,
+        name: `${sendPrefix}_paused_empty`,
+        template_id: template.id,
+        template_name: template.name,
+        language: template.language,
+        variable_mapping: [],
+        audience: {},
+        status: 'paused',
+        paused_reason: 'operator',
+        paused_at: new Date(),
+        started_at: new Date(),
+      },
+    });
+    await db.wa_campaign_recipients.create({
+      data: {
+        campaign_id: campaign.id,
+        contact_id: contact.id,
+        phone_e164: phone,
+        full_name: contact.full_name,
+        variables: { body: ['Asha'], button: [] },
+        status: 'sent',
+        status_rank: 1,
+        sent_at: new Date(),
+        wamid: `wamid.paused.${Date.now()}`,
+        next_attempt_at: new Date(0),
+        queued_at: new Date(0),
+      },
+    });
+    const sendTemplate = vi.fn(async () => ({ messageId: `unused.${Date.now()}` }));
+
+    await drainCampaigns({ db, sender: { sendTemplate }, logger });
+
+    expect(sendTemplate).not.toHaveBeenCalled();
+    expect(await db.wa_campaigns.findUniqueOrThrow({ where: { id: campaign.id } })).toMatchObject({
+      status: 'completed',
+      paused_reason: null,
+      paused_at: null,
+    });
   });
 
   it('updates a queue message status without requiring a campaign recipient', async () => {
     const phone = nextPhone(22);
     const contact = await db.wa_contacts.create({
-      data: { phone_e164: phone, full_name: 'Queue Contact' },
+      data: { audience_id: defaultAudienceId, phone_e164: phone, full_name: 'Queue Contact' },
     });
     const conversation = await db.wa_conversations.create({
       data: { contact_id: contact.id, phone_e164: phone },
@@ -1887,7 +3551,7 @@ describe.runIf(dbEnabled)('WhatsApp sending and webhook processing', () => {
   it('stores the Meta reason when an outbound message fails', async () => {
     const phone = nextPhone(23);
     const contact = await db.wa_contacts.create({
-      data: { phone_e164: phone, full_name: 'Failed Contact' },
+      data: { audience_id: defaultAudienceId, phone_e164: phone, full_name: 'Failed Contact' },
     });
     const conversation = await db.wa_conversations.create({
       data: { contact_id: contact.id, phone_e164: phone },
@@ -1963,7 +3627,7 @@ describe.runIf(dbEnabled)('WhatsApp inbox API', () => {
     preview: string | null;
   }): Promise<string> {
     const contact = await db.wa_contacts.create({
-      data: { phone_e164: input.phone, full_name: input.name },
+      data: { audience_id: defaultAudienceId, phone_e164: input.phone, full_name: input.name },
     });
     const conversation = await db.wa_conversations.create({
       data: {
@@ -2035,17 +3699,18 @@ describe.runIf(dbEnabled)('WhatsApp inbox API', () => {
       preview: null,
     });
 
-    await db.wa_contacts.update({
-      where: { phone_e164: suppressedPhone },
+    await db.wa_contacts.updateMany({
+      where: { account_id: DEFAULT_WHATSAPP_ACCOUNT_ID, phone_e164: suppressedPhone },
       data: { is_suppressed: true, suppression_reason: 'opt_out', opt_in: false },
     });
-    await db.wa_contacts.update({
-      where: { phone_e164: cappedPhone },
+    await db.wa_contacts.updateMany({
+      where: { account_id: DEFAULT_WHATSAPP_ACCOUNT_ID, phone_e164: cappedPhone },
       data: { last_marketing_sent_at: new Date(now - 60 * 60 * 1000) },
     });
 
     const approvedTemplate = await db.wa_templates.create({
       data: {
+        audience_id: defaultAudienceId,
         name: `${inboxPrefix}_reply`,
         language: 'en_US',
         category: 'UTILITY',
@@ -2053,10 +3718,15 @@ describe.runIf(dbEnabled)('WhatsApp inbox API', () => {
         approved_at: new Date(),
         body: 'Hi {{1}}, your tutor is {{2}}.',
         variable_count: 2,
+        buttons: [
+          { type: 'URL', text: 'Open portal', url: 'https://example.com/portal' },
+          { type: 'QUICK_REPLY', text: 'Call me' },
+        ],
       },
     });
     const mediaTemplate = await db.wa_templates.create({
       data: {
+        audience_id: defaultAudienceId,
         name: `${inboxPrefix}_media`,
         language: 'en_US',
         category: 'UTILITY',
@@ -2069,6 +3739,7 @@ describe.runIf(dbEnabled)('WhatsApp inbox API', () => {
     });
     const draftTemplate = await db.wa_templates.create({
       data: {
+        audience_id: defaultAudienceId,
         name: `${inboxPrefix}_draft`,
         language: 'en_US',
         category: 'UTILITY',
@@ -2079,6 +3750,7 @@ describe.runIf(dbEnabled)('WhatsApp inbox API', () => {
     });
     const marketingTemplate = await db.wa_templates.create({
       data: {
+        audience_id: defaultAudienceId,
         name: `${inboxPrefix}_marketing`,
         language: 'en_US',
         category: 'MARKETING',
@@ -2090,6 +3762,7 @@ describe.runIf(dbEnabled)('WhatsApp inbox API', () => {
     });
     const dynamicUrlTemplate = await db.wa_templates.create({
       data: {
+        audience_id: defaultAudienceId,
         name: `${inboxPrefix}_dynamic_url`,
         language: 'en_US',
         category: 'UTILITY',
@@ -2153,7 +3826,7 @@ describe.runIf(dbEnabled)('WhatsApp inbox API', () => {
       where: { conversation_id: { in: conversationIds } },
     });
     await db.wa_conversations.deleteMany({ where: { id: { in: conversationIds } } });
-    await db.wa_contacts.deleteMany({ where: { phone_e164: { in: [...inboxPhones] } } });
+    await db.wa_contacts.deleteMany({ where: { account_id: DEFAULT_WHATSAPP_ACCOUNT_ID, phone_e164: { in: [...inboxPhones] } } });
     await db.wa_templates.deleteMany({ where: { name: { startsWith: inboxPrefix } } });
     await db.wa_number_health.deleteMany({ where: { phone_number_id: 'pn_send' } });
   });
@@ -2210,9 +3883,9 @@ describe.runIf(dbEnabled)('WhatsApp inbox API', () => {
       .set('Origin', origin)
       .set('Authorization', `Bearer ${accessToken}`)
       .expect(200);
-    const windowOpenIds = (
-      windowOpen.body.data.items as Array<{ conversation_id: string }>
-    ).map((item) => item.conversation_id);
+    const windowOpenIds = (windowOpen.body.data.items as Array<{ conversation_id: string }>).map(
+      (item) => item.conversation_id,
+    );
     expect(windowOpenIds).toContain(openConversationId);
     expect(windowOpenIds).not.toContain(closedConversationId);
 
@@ -2249,12 +3922,14 @@ describe.runIf(dbEnabled)('WhatsApp inbox API', () => {
       body: 'Reply from admin',
       status: 'read',
       media: null,
+      buttons: [],
     });
     expect(response.body.data.messages[1]).toMatchObject({
       direction: 'inbound',
       kind: 'text',
       body: 'Hello there',
       status: null,
+      buttons: [],
     });
     expect(response.body.data.notes).toEqual([
       expect.objectContaining({
@@ -2274,6 +3949,67 @@ describe.runIf(dbEnabled)('WhatsApp inbox API', () => {
     expect(older.body.data.messages[0].body).toBe('Hello there');
   });
 
+  it('returns the template buttons for a template message in the thread', async () => {
+    const templateConversationId = await createThread({
+      phone: nextInboxPhone(6),
+      name: 'Inbox Template',
+      isOpen: true,
+      unreadCount: 0,
+      lastInboundAt: null,
+      lastMessageAt: new Date(),
+      preview: 'Open your booking.',
+    });
+    await db.wa_messages.create({
+      data: {
+        conversation_id: templateConversationId,
+        direction: 'outbound',
+        kind: 'template',
+        body: 'Open your booking.',
+        template_id: dynamicUrlTemplateId,
+        status: 'sent',
+        wamid: `${inboxPrefix}:template-buttons-legacy`,
+        sent_at: new Date(Date.now() - 1000),
+      },
+    });
+    await db.wa_messages.create({
+      data: {
+        conversation_id: templateConversationId,
+        direction: 'outbound',
+        kind: 'template',
+        body: 'Open your booking.',
+        buttons: [{ type: 'URL', text: 'Open', url: 'https://example.com/bookings/ABC123' }],
+        template_id: dynamicUrlTemplateId,
+        status: 'sent',
+        wamid: `${inboxPrefix}:template-buttons-snapshot`,
+        sent_at: new Date(),
+      },
+    });
+
+    const response = await supertest(app)
+      .get(`/v1/admin/whatsapp/conversations/${templateConversationId}`)
+      .set('Origin', origin)
+      .set('Authorization', `Bearer ${accessToken}`)
+      .expect(200);
+
+    expect(response.body.data.messages[0]).toMatchObject({
+      kind: 'template',
+      body: 'Open your booking.',
+      buttons: [{ type: 'URL', text: 'Open', url: 'https://example.com/bookings/ABC123' }],
+    });
+    expect(response.body.data.messages[1]).toMatchObject({
+      kind: 'template',
+      body: 'Open your booking.',
+      buttons: [
+        {
+          type: 'URL',
+          text: 'Open',
+          url: 'https://example.com/bookings/{{1}}',
+          example: 'ABC123',
+        },
+      ],
+    });
+  });
+
   it('marks a thread read and clears its unread count', async () => {
     await supertest(app)
       .post(`/v1/admin/whatsapp/conversations/${openConversationId}/read`)
@@ -2290,6 +4026,118 @@ describe.runIf(dbEnabled)('WhatsApp inbox API', () => {
 
     expect(response.body.data.items[0].unread_count).toBe(0);
   });
+
+  it('streams authenticated inbox update events after commits', async () => {
+    await supertest(app).get('/v1/admin/whatsapp/events').set('Origin', origin).expect(401);
+
+    const server = await new Promise<Server>((resolve) => {
+      const listening = app.listen(0, () => resolve(listening));
+    });
+    const port = (server.address() as AddressInfo).port;
+    const abortController = new AbortController();
+    let noteId: string | null = null;
+
+    try {
+      const stream = await fetch(`http://127.0.0.1:${port}/v1/admin/whatsapp/events`, {
+        headers: {
+          Accept: 'text/event-stream',
+          Authorization: `Bearer ${accessToken}`,
+        },
+        signal: abortController.signal,
+      });
+
+      expect(stream.status).toBe(200);
+      expect(stream.headers.get('content-type')).toContain('text/event-stream');
+      expect(stream.headers.get('cache-control')).toBe('no-cache, no-transform');
+      expect(stream.headers.get('x-accel-buffering')).toBe('no');
+      expect(stream.body).not.toBeNull();
+
+      const reader = stream.body!.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+
+      async function readWithTimeout(): Promise<ReadableStreamReadResult<Uint8Array>> {
+        return new Promise((resolve, reject) => {
+          const timer = setTimeout(() => reject(new Error('Timed out waiting for SSE.')), 3_000);
+
+          reader.read().then(
+            (chunk) => {
+              clearTimeout(timer);
+              resolve(chunk);
+            },
+            (error: unknown) => {
+              clearTimeout(timer);
+              reject(error);
+            },
+          );
+        });
+      }
+
+      async function readEvent(): Promise<Record<string, unknown>> {
+        for (;;) {
+          const boundary = /\r?\n\r?\n/.exec(buffer);
+
+          if (boundary !== null) {
+            const block = buffer.slice(0, boundary.index);
+            buffer = buffer.slice(boundary.index + boundary[0].length);
+            const data = block
+              .split(/\r?\n/)
+              .filter((line) => line.startsWith('data:'))
+              .map((line) => line.slice(5).trimStart())
+              .join('\n');
+
+            if (data !== '') {
+              return JSON.parse(data) as Record<string, unknown>;
+            }
+
+            continue;
+          }
+
+          const chunk = await readWithTimeout();
+
+          if (chunk.done) {
+            throw new Error('SSE stream closed before an event arrived.');
+          }
+
+          buffer += decoder.decode(chunk.value, { stream: true });
+        }
+      }
+
+      const note = await createWhatsappConversationNote(db, openConversationId, {
+        body: `Stream note ${Date.now()}`,
+      });
+      noteId = note.note_id;
+
+      const threadEvent = await readEvent();
+      expect(threadEvent).toMatchObject({
+        type: 'inbox.updated',
+        conversation_id: openConversationId,
+        scope: 'thread',
+      });
+      expect(Number.isNaN(Date.parse(String(threadEvent.occurred_at)))).toBe(false);
+
+      await markWhatsappConversationRead(db, openConversationId);
+
+      const inboxEvent = await readEvent();
+      expect(inboxEvent).toMatchObject({
+        type: 'inbox.updated',
+        conversation_id: openConversationId,
+        scope: 'inbox',
+      });
+
+      await reader.cancel();
+    } finally {
+      abortController.abort();
+
+      if (noteId !== null) {
+        await db.wa_messages.deleteMany({ where: { id: noteId } });
+      }
+
+      await new Promise<void>((resolve) => {
+        server.close(() => resolve());
+      });
+    }
+  }, 15_000);
 
   it('closes and reopens a thread, and validates its state body', async () => {
     const closed = await supertest(app)
@@ -2400,7 +4248,7 @@ describe.runIf(dbEnabled)('WhatsApp inbox API', () => {
       });
       expect(conversation?.last_message_preview).toBe('Thanks for reaching out.');
 
-      const contact = await db.wa_contacts.findUnique({ where: { phone_e164: openPhone } });
+      const contact = await db.wa_contacts.findFirst({ where: { account_id: DEFAULT_WHATSAPP_ACCOUNT_ID, phone_e164: openPhone } });
       expect(contact?.last_sent_at).not.toBeNull();
     } finally {
       config.WA_GRAPH_MODE = originalMode;
@@ -2453,12 +4301,49 @@ describe.runIf(dbEnabled)('WhatsApp inbox API', () => {
         kind: 'template',
         template_id: approvedTemplateId,
         body: 'Hi Asha, your tutor is Noida.',
+        buttons: [
+          { type: 'URL', text: 'Open portal', url: 'https://example.com/portal' },
+          { type: 'QUICK_REPLY', text: 'Call me' },
+        ],
       });
 
       const conversation = await db.wa_conversations.findUnique({
         where: { id: closedWindowConversationId },
       });
       expect(conversation?.last_inbound_at).toBeNull();
+    } finally {
+      config.WA_GRAPH_MODE = originalMode;
+    }
+  });
+
+  it('sends a dynamic URL template from the inbox and snapshots the resolved link', async () => {
+    const originalMode = config.WA_GRAPH_MODE;
+    config.WA_GRAPH_MODE = 'simulator';
+
+    try {
+      const response = await supertest(app)
+        .post(`/v1/admin/whatsapp/conversations/${closedWindowConversationId}/messages`)
+        .set('Authorization', `Bearer ${accessToken}`)
+        .set('Origin', origin)
+        .send({
+          kind: 'template',
+          template_id: dynamicUrlTemplateId,
+          variables: [],
+          button_variables: [{ button_index: 0, value: 'ABC123' }],
+        });
+
+      expect(response.status).toBe(201);
+      expect(response.body.data.status).toBe('sent');
+
+      const message = await db.wa_messages.findUnique({
+        where: { id: response.body.data.message_id },
+      });
+      expect(message).toMatchObject({
+        kind: 'template',
+        template_id: dynamicUrlTemplateId,
+        body: 'Open your booking.',
+        buttons: [{ type: 'URL', text: 'Open', url: 'https://example.com/bookings/ABC123' }],
+      });
     } finally {
       config.WA_GRAPH_MODE = originalMode;
     }
@@ -2488,6 +4373,32 @@ describe.runIf(dbEnabled)('WhatsApp inbox API', () => {
       .send({ kind: 'template', template_id: dynamicUrlTemplateId, variables: [] });
     expect(dynamicUrl.status).toBe(409);
     expect(dynamicUrl.body.error.code).toBe('TEMPLATE_VARIABLES_MISMATCH');
+
+    const dynamicStaticTarget = await supertest(app)
+      .post(`/v1/admin/whatsapp/conversations/${closedWindowConversationId}/messages`)
+      .set('Authorization', `Bearer ${accessToken}`)
+      .set('Origin', origin)
+      .send({
+        kind: 'template',
+        template_id: dynamicUrlTemplateId,
+        variables: [],
+        button_variables: [{ button_index: 1, value: 'ABC123' }],
+      });
+    expect(dynamicStaticTarget.status).toBe(409);
+    expect(dynamicStaticTarget.body.error.code).toBe('TEMPLATE_VARIABLES_MISMATCH');
+
+    const dynamicWhitespace = await supertest(app)
+      .post(`/v1/admin/whatsapp/conversations/${closedWindowConversationId}/messages`)
+      .set('Authorization', `Bearer ${accessToken}`)
+      .set('Origin', origin)
+      .send({
+        kind: 'template',
+        template_id: dynamicUrlTemplateId,
+        variables: [],
+        button_variables: [{ button_index: 0, value: 'ABC 123' }],
+      });
+    expect(dynamicWhitespace.status).toBe(400);
+    expect(dynamicWhitespace.body.error.code).toBe('VALIDATION_ERROR');
 
     const variables = await supertest(app)
       .post(`/v1/admin/whatsapp/conversations/${closedWindowConversationId}/messages`)
@@ -2631,9 +4542,7 @@ describe.runIf(dbEnabled)('WhatsApp inbox API', () => {
       .set('Origin', origin);
 
     expect(thread.status).toBe(200);
-    expect(thread.body.data.notes).not.toContainEqual(
-      expect.objectContaining({ note_id: noteId }),
-    );
+    expect(thread.body.data.notes).not.toContainEqual(expect.objectContaining({ note_id: noteId }));
 
     const again = await supertest(app)
       .delete(`/v1/admin/whatsapp/conversations/${openConversationId}/notes/${noteId}`)
@@ -2661,45 +4570,35 @@ describe.runIf(dbEnabled)('WhatsApp inbox API', () => {
     let storedBytes = 0;
     let storedType: string | null = null;
 
-    const result = await retryWhatsappConversationMedia(
-      db,
-      openConversationId,
-      message.id,
-      {
-        fetchMedia: async () => ({
-          bytes: new Uint8Array([1, 2, 3]),
-          contentType: 'image/jpeg',
-        }),
-        storeMedia: async (key, bytes, contentType) => {
-          storedKey = key;
-          storedBytes = bytes.byteLength;
-          storedType = contentType;
-        },
+    const result = await retryWhatsappConversationMedia(db, openConversationId, message.id, {
+      fetchMedia: async () => ({
+        bytes: new Uint8Array([1, 2, 3]),
+        contentType: 'image/jpeg',
+      }),
+      storeMedia: async (key, bytes, contentType) => {
+        storedKey = key;
+        storedBytes = bytes.byteLength;
+        storedType = contentType;
       },
-    );
+    });
 
     expect(result).toEqual({ download_status: 'stored' });
-    expect(storedKey).toBe(`wa/inbound/${openConversationId}/${message.id}`);
+    expect(storedKey).toBe(`wa/inbound/00000000-0000-4000-8000-000000000001/${openConversationId}/${message.id}`);
     expect(storedBytes).toBe(3);
     expect(storedType).toBe('image/jpeg');
 
     const stored = await db.wa_messages.findUniqueOrThrow({ where: { id: message.id } });
     expect(stored).toMatchObject({
       download_status: 'stored',
-      storage_key: `wa/inbound/${openConversationId}/${message.id}`,
+      storage_key: `wa/inbound/00000000-0000-4000-8000-000000000001/${openConversationId}/${message.id}`,
       mime_type: 'image/jpeg',
     });
 
-    const idempotent = await retryWhatsappConversationMedia(
-      db,
-      openConversationId,
-      message.id,
-      {
-        fetchMedia: async () => {
-          throw new Error('Stored media should not be downloaded again.');
-        },
+    const idempotent = await retryWhatsappConversationMedia(db, openConversationId, message.id, {
+      fetchMedia: async () => {
+        throw new Error('Stored media should not be downloaded again.');
       },
-    );
+    });
     expect(idempotent).toEqual({ download_status: 'stored' });
 
     const expired = await db.wa_messages.create({
@@ -2781,7 +4680,7 @@ describe.runIf(dbEnabled)('WhatsApp inbox API', () => {
     expect(stored).toMatchObject({
       download_status: 'stored',
       download_attempts: 1,
-      storage_key: `wa/inbound/${openConversationId}/${message.id}`,
+      storage_key: `wa/inbound/00000000-0000-4000-8000-000000000001/${openConversationId}/${message.id}`,
     });
   });
 
@@ -2937,6 +4836,7 @@ describe.runIf(dbEnabled)('WhatsApp campaign API', () => {
 
     const template = await db.wa_templates.create({
       data: {
+        audience_id: defaultAudienceId,
         name: `${templatePrefix}_campaign_api`,
         language: 'en_US',
         category: 'MARKETING',
@@ -2955,6 +4855,7 @@ describe.runIf(dbEnabled)('WhatsApp campaign API', () => {
 
     const media = await db.wa_templates.create({
       data: {
+        audience_id: defaultAudienceId,
         name: `${templatePrefix}_campaign_media`,
         language: 'en_US',
         category: 'MARKETING',
@@ -2971,6 +4872,7 @@ describe.runIf(dbEnabled)('WhatsApp campaign API', () => {
     const eligiblePhone = nextCampaignPhone(0);
     const eligible = await db.wa_contacts.create({
       data: {
+        audience_id: defaultAudienceId,
         phone_e164: eligiblePhone,
         full_name: 'Campaign Eligible',
         city: 'Noida',
@@ -2985,6 +4887,7 @@ describe.runIf(dbEnabled)('WhatsApp campaign API', () => {
     await db.wa_contacts.createMany({
       data: [
         {
+          audience_id: defaultAudienceId,
           phone_e164: nextCampaignPhone(1),
           full_name: 'Campaign Non Opt In',
           tags: [tag],
@@ -2992,6 +4895,7 @@ describe.runIf(dbEnabled)('WhatsApp campaign API', () => {
           opt_in_source: 'manual',
         },
         {
+          audience_id: defaultAudienceId,
           phone_e164: nextCampaignPhone(2),
           full_name: 'Campaign Suppressed',
           tags: [tag],
@@ -3000,6 +4904,7 @@ describe.runIf(dbEnabled)('WhatsApp campaign API', () => {
           suppression_reason: 'opt_out',
         },
         {
+          audience_id: defaultAudienceId,
           phone_e164: nextCampaignPhone(3),
           full_name: 'Campaign Capped',
           tags: [tag],
@@ -3007,6 +4912,7 @@ describe.runIf(dbEnabled)('WhatsApp campaign API', () => {
           last_marketing_sent_at: new Date(),
         },
         {
+          audience_id: defaultAudienceId,
           phone_e164: nextCampaignPhone(4),
           full_name: 'Campaign Ignored',
           tags: [tag],
@@ -3050,6 +4956,102 @@ describe.runIf(dbEnabled)('WhatsApp campaign API', () => {
     ).toBe(before);
   });
 
+  it('rejects starting a campaign from an approved version when a newer version is pending', async () => {
+    const approved = await db.wa_templates.findUniqueOrThrow({ where: { id: templateId } });
+    const pending = await db.wa_templates.create({
+      data: {
+        audience_id: defaultAudienceId,
+        name: approved.name,
+        language: approved.language,
+        category: approved.category,
+        status: 'pending',
+        version: approved.version + 1,
+        body: 'Newer content waiting for Meta review.',
+        meta_template_id: `meta_campaign_pending_${approved.name}`,
+        submitted_at: new Date(),
+      },
+    });
+
+    try {
+      const blocked = await supertest(app)
+        .post('/v1/admin/whatsapp/campaigns/preview')
+        .set('Origin', origin)
+        .set('Authorization', `Bearer ${accessToken}`)
+        .send({
+          template_id: templateId,
+          audience: { type: 'tag', tag },
+          include_non_opt_in: false,
+        })
+        .expect(409);
+
+      expect(blocked.body.error.code).toBe('TEMPLATE_NOT_APPROVED');
+      expect(blocked.body.error.message).toContain('waiting for Meta review');
+    } finally {
+      await db.wa_templates.delete({ where: { id: pending.id } });
+    }
+  });
+
+  it('counts non-opt-in only among contacts that pass the other exclusions', async () => {
+    const nonOptTag = `${tag}_nonopt_preview`;
+    const phonesToAdd = [
+      nextCampaignPhone(20),
+      nextCampaignPhone(21),
+      nextCampaignPhone(22),
+    ];
+
+    try {
+      await db.wa_contacts.createMany({
+        data: [
+          {
+            audience_id: defaultAudienceId,
+            phone_e164: phonesToAdd[0]!,
+            full_name: 'Suppressed Non Opt In',
+            tags: [nonOptTag],
+            opt_in: false,
+            is_suppressed: true,
+            suppression_reason: 'opt_out',
+          },
+          {
+            audience_id: defaultAudienceId,
+            phone_e164: phonesToAdd[1]!,
+            full_name: 'Sendable Non Opt In',
+            tags: [nonOptTag],
+            opt_in: false,
+          },
+          {
+            audience_id: defaultAudienceId,
+            phone_e164: phonesToAdd[2]!,
+            full_name: 'Ignored Non Opt In',
+            tags: [nonOptTag],
+            opt_in: false,
+            unanswered_marketing_count: 5,
+          },
+        ],
+      });
+
+      const response = await supertest(app)
+        .post('/v1/admin/whatsapp/campaigns/preview')
+        .set('Origin', origin)
+        .set('Authorization', `Bearer ${accessToken}`)
+        .send({
+          template_id: templateId,
+          audience: { type: 'tag', tag: nonOptTag },
+          include_non_opt_in: false,
+        })
+        .expect(200);
+
+      expect(response.body.data.audience_preview).toEqual({
+        total: 3,
+        suppressed_excluded: 1,
+        frequency_capped: 0,
+        ignored_excluded: 1,
+        non_opt_in: 1,
+      });
+    } finally {
+      await db.wa_contacts.deleteMany({ where: { account_id: DEFAULT_WHATSAPP_ACCOUNT_ID, phone_e164: { in: phonesToAdd } } });
+    }
+  });
+
   it('creates a campaign, snapshots recipients and maps body and URL variables', async () => {
     const response = await createCampaign({
       name: `${campaignPrefix}_api_main`,
@@ -3070,6 +5072,8 @@ describe.runIf(dbEnabled)('WhatsApp campaign API', () => {
       template_name: `${templatePrefix}_campaign_api`,
       language: 'en_US',
       waiting_reason: null,
+      audience: { type: 'tag', tag },
+      include_non_opt_in: true,
       audience_preview: {
         total: 5,
         suppressed_excluded: 1,
@@ -3146,7 +5150,69 @@ describe.runIf(dbEnabled)('WhatsApp campaign API', () => {
       campaign_id: campaignId,
       status: 'draft',
       retry_count: 0,
+      audience: { type: 'tag', tag },
+      include_non_opt_in: true,
     });
+
+    expect(detail.body.data.webhook_events_received).toBe(false);
+
+    await db.wa_webhook_events.deleteMany({ where: { event_key: `${campaignPrefix}:detail` } });
+    await db.wa_webhook_events.create({
+      data: { event_key: `${campaignPrefix}:detail`, event_type: 'status' },
+    });
+
+    const detailWithUnrelatedEvent = await supertest(app)
+      .get(`/v1/admin/whatsapp/campaigns/${campaignId}`)
+      .set('Origin', origin)
+      .set('Authorization', `Bearer ${accessToken}`)
+      .expect(200);
+
+    expect(detailWithUnrelatedEvent.body.data.webhook_events_received).toBe(false);
+
+    await db.wa_webhook_events.deleteMany({ where: { event_key: `${campaignPrefix}:detail` } });
+
+    const recipientRow = await db.wa_campaign_recipients.findFirstOrThrow({
+      where: { campaign_id: campaignId },
+    });
+
+    await db.wa_campaign_recipients.update({
+      where: { id: recipientRow.id },
+      data: { status: 'sent', status_rank: 1, wamid: `${campaignPrefix}:detail-wamid` },
+    });
+
+    const detailWithSent = await supertest(app)
+      .get(`/v1/admin/whatsapp/campaigns/${campaignId}`)
+      .set('Origin', origin)
+      .set('Authorization', `Bearer ${accessToken}`)
+      .expect(200);
+
+    expect(detailWithSent.body.data.webhook_events_received).toBe(false);
+
+    await db.wa_campaign_recipients.update({
+      where: { id: recipientRow.id },
+      data: { status: 'delivered', status_rank: 2 },
+    });
+
+    const detailWithDelivery = await supertest(app)
+      .get(`/v1/admin/whatsapp/campaigns/${campaignId}`)
+      .set('Origin', origin)
+      .set('Authorization', `Bearer ${accessToken}`)
+      .expect(200);
+
+    expect(detailWithDelivery.body.data.webhook_events_received).toBe(true);
+
+    await db.wa_campaign_recipients.update({
+      where: { id: recipientRow.id },
+      data: {
+        status: recipientRow.status,
+        status_rank: recipientRow.status_rank,
+        wamid: recipientRow.wamid,
+      },
+    });
+
+    expect(listed).not.toHaveProperty('audience');
+    expect(listed).not.toHaveProperty('include_non_opt_in');
+    expect(listed).not.toHaveProperty('webhook_events_received');
 
     const recipients = await supertest(app)
       .get(`/v1/admin/whatsapp/campaigns/${campaignId}/recipients?limit=200`)
@@ -3290,7 +5356,7 @@ describe.runIf(dbEnabled)('WhatsApp campaign API', () => {
     expect(response.body.data.audience_preview.total).toBe(2);
 
     const contacts = await db.wa_contacts.findMany({
-      where: { phone_e164: { in: [first, second] } },
+      where: { account_id: DEFAULT_WHATSAPP_ACCOUNT_ID, phone_e164: { in: [first, second] } },
     });
 
     expect(contacts).toHaveLength(2);
@@ -3482,6 +5548,142 @@ describe.runIf(dbEnabled)('WhatsApp campaign API', () => {
     ).toBe(2);
   });
 
+  it('retries failed recipients on completed and failed campaigns once', async () => {
+    const template = await db.wa_templates.findUniqueOrThrow({ where: { id: templateId } });
+    const phonesForRetry = [nextCampaignPhone(30), nextCampaignPhone(31), nextCampaignPhone(32)];
+    const contacts = await Promise.all(
+      phonesForRetry.map((phone, index) =>
+        db.wa_contacts.create({
+          data: { audience_id: defaultAudienceId, phone_e164: phone, full_name: `Finished Retry ${index + 1}` },
+        }),
+      ),
+    );
+    const createCampaign = (name: string, status: 'completed' | 'failed') =>
+      db.wa_campaigns.create({
+        data: {
+          audience_id: defaultAudienceId,
+          name: `${campaignPrefix}_${name}`,
+          template_id: template.id,
+          template_name: template.name,
+          language: template.language,
+          variable_mapping: [],
+          audience: {},
+          status,
+          started_at: new Date(),
+          completed_at: new Date(),
+        },
+      });
+    const completedCampaign = await createCampaign('retry_completed', 'completed');
+    const failedCampaign = await createCampaign('retry_failed', 'failed');
+    const deliveredWamid = `wamid.retry.delivered.${Date.now()}`;
+    const failedWamid = `wamid.retry.failed.${Date.now()}`;
+    const allFailedWamid = `wamid.retry.all_failed.${Date.now()}`;
+
+    await db.wa_number_health.deleteMany({ where: { phone_number_id: 'pn_campaign' } });
+    await db.wa_number_health.create({
+      data: {
+        phone_number_id: 'pn_campaign',
+        quality_rating: 'GREEN',
+        messaging_limit_tier: 'TIER_UNLIMITED',
+        is_send_blocked: false,
+        checked_at: new Date(),
+      },
+    });
+
+    try {
+      const delivered = await db.wa_campaign_recipients.create({
+        data: {
+          campaign_id: completedCampaign.id,
+          contact_id: contacts[0]!.id,
+          phone_e164: phonesForRetry[0]!,
+          variables: { body: [], button: [] },
+          status: 'delivered',
+          status_rank: 2,
+          wamid: deliveredWamid,
+          attempts: 1,
+        },
+      });
+      const failed = await db.wa_campaign_recipients.create({
+        data: {
+          campaign_id: completedCampaign.id,
+          contact_id: contacts[1]!.id,
+          phone_e164: phonesForRetry[1]!,
+          variables: { body: [], button: [] },
+          status: 'failed',
+          status_rank: 4,
+          wamid: failedWamid,
+          error_code: '131026',
+          error_message: 'Undeliverable',
+          attempts: 1,
+        },
+      });
+      const allFailed = await db.wa_campaign_recipients.create({
+        data: {
+          campaign_id: failedCampaign.id,
+          contact_id: contacts[2]!.id,
+          phone_e164: phonesForRetry[2]!,
+          variables: { body: [], button: [] },
+          status: 'failed',
+          status_rank: 4,
+          wamid: allFailedWamid,
+          error_code: '131026',
+          error_message: 'Undeliverable',
+          attempts: 1,
+        },
+      });
+
+      const retried = await supertest(app)
+        .post(`/v1/admin/whatsapp/campaigns/${completedCampaign.id}/action`)
+        .set('Origin', origin)
+        .set('Authorization', `Bearer ${accessToken}`)
+        .send({ action: 'retry_failed' })
+        .expect(200);
+
+      expect(retried.body.data).toMatchObject({ status: 'running', retry_count: 1 });
+      expect(retried.body.data.completed_at).toBeNull();
+      expect(
+        await db.wa_campaign_recipients.findUniqueOrThrow({ where: { id: delivered.id } }),
+      ).toMatchObject({ status: 'delivered', status_rank: 2, wamid: deliveredWamid });
+      expect(
+        await db.wa_campaign_recipients.findUniqueOrThrow({ where: { id: failed.id } }),
+      ).toMatchObject({
+        status: 'queued',
+        status_rank: 0,
+        wamid: null,
+        sent_at: null,
+        error_code: null,
+        retry_count: 1,
+      });
+
+      const retryAgain = await supertest(app)
+        .post(`/v1/admin/whatsapp/campaigns/${completedCampaign.id}/action`)
+        .set('Origin', origin)
+        .set('Authorization', `Bearer ${accessToken}`)
+        .send({ action: 'retry_failed' })
+        .expect(409);
+      expect(retryAgain.body.error.code).toBe('CAMPAIGN_RETRY_EXHAUSTED');
+
+      const retriedFailed = await supertest(app)
+        .post(`/v1/admin/whatsapp/campaigns/${failedCampaign.id}/action`)
+        .set('Origin', origin)
+        .set('Authorization', `Bearer ${accessToken}`)
+        .send({ action: 'retry_failed' })
+        .expect(200);
+
+      expect(retriedFailed.body.data).toMatchObject({ status: 'running', retry_count: 1 });
+      expect(retriedFailed.body.data.completed_at).toBeNull();
+      expect(
+        await db.wa_campaign_recipients.findUniqueOrThrow({ where: { id: allFailed.id } }),
+      ).toMatchObject({ status: 'queued', status_rank: 0, wamid: null, retry_count: 1 });
+    } finally {
+      await db.wa_campaigns.deleteMany({
+        where: { id: { in: [completedCampaign.id, failedCampaign.id] } },
+      });
+      await db.wa_contacts.deleteMany({ where: { id: { in: contacts.map((row) => row.id) } } });
+      await db.wa_number_health.deleteMany({ where: { phone_number_id: 'pn_campaign' } });
+    }
+  });
+
   it('returns summary and number health, including a manual sync', async () => {
     const fetchMock = vi.fn(
       async () =>
@@ -3541,5 +5743,80 @@ describe.runIf(dbEnabled)('WhatsApp campaign API', () => {
     });
     expect(summary.body.data.daily_cap).toEqual(expect.any(Number));
     expect(summary.body.data.usage_percent).toEqual(expect.any(Number));
+  });
+
+  it('reads the portfolio messaging limit field on Graph v24 and newer', async () => {
+    await db.wa_number_health.deleteMany({ where: { phone_number_id: 'pn_campaign' } });
+    await supertest(app)
+      .put('/v1/admin/whatsapp/settings')
+      .set('Origin', origin)
+      .set('Authorization', `Bearer ${accessToken}`)
+      .send({ meta_graph_version: 'v27.0' })
+      .expect(200);
+
+    const fetchMock = vi.fn(async (input: string) => {
+      const url = new URL(input);
+      expect(url.searchParams.get('fields')).toBe(
+        'quality_rating,whatsapp_business_manager_messaging_limit,throughput',
+      );
+
+      return new Response(
+        JSON.stringify({
+          quality_rating: 'GREEN',
+          whatsapp_business_manager_messaging_limit: 'TIER_2K',
+          messaging_limit_tier: null,
+          throughput: 80,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    });
+
+    vi.stubGlobal('fetch', fetchMock);
+
+    try {
+      const synced = await supertest(app)
+        .post('/v1/admin/whatsapp/number-health/sync')
+        .set('Origin', origin)
+        .set('Authorization', `Bearer ${accessToken}`)
+        .expect(200);
+
+      expect(synced.body.data).toMatchObject({
+        quality_rating: 'GREEN',
+        messaging_limit_tier: 'TIER_2K',
+        throughput: 80,
+        is_send_blocked: false,
+        health_stale: false,
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      const health = await supertest(app)
+        .get('/v1/admin/whatsapp/number-health')
+        .set('Origin', origin)
+        .set('Authorization', `Bearer ${accessToken}`)
+        .expect(200);
+      expect(health.body.data).toMatchObject({
+        quality_rating: 'GREEN',
+        messaging_limit_tier: 'TIER_2K',
+      });
+
+      const summary = await supertest(app)
+        .get('/v1/admin/whatsapp/summary')
+        .set('Origin', origin)
+        .set('Authorization', `Bearer ${accessToken}`)
+        .expect(200);
+      expect(summary.body.data).toMatchObject({
+        quality_rating: 'GREEN',
+        messaging_limit_tier: 'TIER_2K',
+      });
+    } finally {
+      vi.unstubAllGlobals();
+      await supertest(app)
+        .put('/v1/admin/whatsapp/settings')
+        .set('Origin', origin)
+        .set('Authorization', `Bearer ${accessToken}`)
+        .send({ meta_graph_version: 'v23.0' })
+        .expect(200);
+      await db.wa_number_health.deleteMany({ where: { phone_number_id: 'pn_campaign' } });
+    }
   });
 });

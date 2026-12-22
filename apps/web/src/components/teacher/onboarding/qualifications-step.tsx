@@ -12,6 +12,7 @@ import { FormField } from '@/components/ui/form-field';
 import { Input } from '@/components/ui/input';
 import { PageLoader } from '@/components/ui/page-loader';
 import { api } from '@/lib/api-client';
+import { revealFirstError } from '@/lib/form-feedback';
 import {
   nextTeacherOnboardingStep,
   previousTeacherOnboardingStep,
@@ -53,6 +54,7 @@ export function QualificationsStep() {
   const [attempted, setAttempted] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
   const initializedFor = useRef<string | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (teacher === undefined || initializedFor.current === teacher.teacher_id) {
@@ -83,6 +85,12 @@ export function QualificationsStep() {
       );
     },
   });
+
+  useEffect(() => {
+    if (mutation.isError) {
+      revealFirstError(rootRef.current);
+    }
+  }, [mutation.isError]);
 
   function isDetailsComplete(id: string): boolean {
     const value = details[id] ?? emptyDetails;
@@ -149,6 +157,7 @@ export function QualificationsStep() {
       setValidationError(
         'Add the required details for every selected qualification before saving and exiting.',
       );
+      revealFirstError(rootRef.current);
       return;
     }
 
@@ -227,7 +236,7 @@ export function QualificationsStep() {
       : 'Add specialization, institute, passing year and percentage for every selected qualification.';
 
   return (
-    <div className="space-y-6">
+    <div ref={rootRef} className="space-y-6">
       {validationError !== null ? (
         <Alert variant="error" title="Could not save and exit">
           {validationError}
@@ -403,6 +412,8 @@ export function QualificationsStep() {
 
               if (payload !== null) {
                 void persist(payload, 'next');
+              } else {
+                revealFirstError(rootRef.current);
               }
             }}
           />

@@ -27,6 +27,7 @@ import type {
   AdminTeacherStrikeRequest,
   AdminTeacherStrikeResponse,
   AcceptInviteResponse,
+  AdminRequestCardListResponse,
   ChangeMobileRequest,
   ChangeMobileResponse,
   ChangePasswordRequest,
@@ -56,6 +57,10 @@ import type {
   RefreshResponse,
   RegisterRequest,
   RegisterResponse,
+  RequestCreateRequest,
+  RequestCreateResponse,
+  RequestListQuery,
+  RequestRespondRequest,
   RequirementCreateRequest,
   RequirementListQuery,
   RequirementListResponse,
@@ -94,15 +99,26 @@ import type {
   TeacherDocumentRegisterRequest,
   TeacherDocumentUploadUrlRequest,
   TeacherDocumentUploadUrlResponse,
+  TeacherRequest,
+  TeacherRequestListResponse,
   TeacherDomainRequest,
   TeacherLocationsRequest,
   TeacherSummary,
   VerifyEmailResponse,
   VerifyMobileRequest,
   VerifyMobileResponse,
-  WhatsappCampaign,
+  WhatsappAccount,
+  WhatsappAccountCreate,
+  WhatsappAccountListResponse,
+  WhatsappAccountUpdate,
+  WhatsappAudience,
+  WhatsappAudienceAssign,
+  WhatsappAudienceCreate,
+  WhatsappAudienceListResponse,
+  WhatsappAudienceUpdate,
   WhatsappCampaignAction,
   WhatsappCampaignCreate,
+  WhatsappCampaignDetail,
   WhatsappCampaignListQuery,
   WhatsappCampaignListResponse,
   WhatsappCampaignPreview,
@@ -112,6 +128,7 @@ import type {
   WhatsappContactArchiveResponse,
   WhatsappContactBulkTags,
   WhatsappContactBulkTagsResponse,
+  WhatsappContactCreate,
   WhatsappContactDetail,
   WhatsappContactListQuery,
   WhatsappContactListResponse,
@@ -211,6 +228,85 @@ function toQueryString(query: object): string {
 
 let accessToken: string | null = null;
 let refreshPromise: Promise<string> | null = null;
+let whatsappAccountId: string | null = null;
+let whatsappAudienceId: string | null = null;
+
+export function setWhatsappAccountId(accountId: string | null): void {
+  whatsappAccountId = accountId;
+}
+
+export function getWhatsappAccountId(): string | null {
+  return whatsappAccountId;
+}
+
+export function setWhatsappAudienceId(audienceId: string | null): void {
+  whatsappAudienceId = audienceId;
+}
+
+export function getWhatsappAudienceId(): string | null {
+  return whatsappAudienceId;
+}
+
+export function withWhatsappAccountParam(path: string): string {
+  if (whatsappAccountId === null) {
+    return path;
+  }
+
+  const queryIndex = path.indexOf('?');
+  const pathname = queryIndex === -1 ? path : path.slice(0, queryIndex);
+  const query = queryIndex === -1 ? '' : path.slice(queryIndex + 1);
+  const params = new URLSearchParams(query);
+
+  if (!params.has('account_id')) {
+    params.set('account_id', whatsappAccountId);
+  }
+
+  const nextQuery = params.toString();
+  return nextQuery === '' ? pathname : `${pathname}?${nextQuery}`;
+}
+
+const whatsappAudienceScopedPrefixes = [
+  '/v1/admin/whatsapp/contacts',
+  '/v1/admin/whatsapp/imports',
+  '/v1/admin/whatsapp/templates',
+  '/v1/admin/whatsapp/campaigns',
+  '/v1/admin/whatsapp/conversations',
+];
+
+function withWhatsappAudienceParam(path: string): string {
+  if (whatsappAudienceId === null) {
+    return path;
+  }
+
+  const queryIndex = path.indexOf('?');
+  const pathname = queryIndex === -1 ? path : path.slice(0, queryIndex);
+  const query = queryIndex === -1 ? '' : path.slice(queryIndex + 1);
+  const params = new URLSearchParams(query);
+
+  if (!params.has('audience_id')) {
+    params.set('audience_id', whatsappAudienceId);
+  }
+
+  const nextQuery = params.toString();
+  return nextQuery === '' ? pathname : `${pathname}?${nextQuery}`;
+}
+
+function scopeWhatsappOperatorPath(path: string): string {
+  if (
+    !path.startsWith('/v1/admin/whatsapp/') ||
+    path === '/v1/admin/whatsapp/accounts' ||
+    path.startsWith('/v1/admin/whatsapp/accounts?') ||
+    path.startsWith('/v1/admin/whatsapp/accounts/')
+  ) {
+    return path;
+  }
+
+  const withAccount = withWhatsappAccountParam(path);
+
+  return whatsappAudienceScopedPrefixes.some((prefix) => withAccount.startsWith(prefix))
+    ? withWhatsappAudienceParam(withAccount)
+    : withAccount;
+}
 
 export function setAccessToken(token: string | null): void {
   accessToken = token;
@@ -224,7 +320,7 @@ export function getAccessToken(): string | null {
   return accessToken;
 }
 
-function apiOrigin(): string {
+export function apiOrigin(): string {
   return (process.env.API_ORIGIN ?? 'http://localhost:3000').replace(/\/+$/, '');
 }
 
@@ -315,8 +411,10 @@ async function send<T>(path: string, options: RequestOptions = {}): Promise<T> {
 }
 
 async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const scopedPath = scopeWhatsappOperatorPath(path);
+
   try {
-    return await send<T>(path, options);
+    return await send<T>(scopedPath, options);
   } catch (error) {
     const canRefresh =
       error instanceof ApiError &&
@@ -326,7 +424,7 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
 
     if (!canRefresh) {
       if (error instanceof ApiError && options.reportError !== false) {
-        reportApiError(error, path, options);
+        reportApiError(error, scopedPath, options);
       }
 
       throw error;
@@ -341,7 +439,7 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
     }
 
     try {
-      return await send<T>(path, { ...options, retry: false });
+      return await send<T>(scopedPath, { ...options, retry: false });
     } catch (retryError) {
       const sessionExpired = retryError instanceof ApiError && retryError.status === 401;
 
@@ -349,7 +447,7 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
         clearAccessToken();
         notifySessionExpired();
       } else if (retryError instanceof ApiError && options.reportError !== false) {
-        reportApiError(retryError, path, options);
+        reportApiError(retryError, scopedPath, options);
       }
 
       throw retryError;
@@ -357,7 +455,9 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
   }
 }
 
-async function sendBlob(path: string): Promise<Blob> {
+async function sendBlob(rawPath: string): Promise<Blob> {
+  const path = scopeWhatsappOperatorPath(rawPath);
+
   async function attempt(): Promise<Response> {
     try {
       return await fetch(`${apiOrigin()}${path}`, {
@@ -549,12 +649,23 @@ export const api = {
     boards: () => request<MasterBoardsResponse>('/v1/master/boards'),
     schoolTypes: () => request<MasterSchoolTypesResponse>('/v1/master/school-types'),
     states: () => request<MasterStatesResponse>('/v1/master/states'),
-    districts: (stateId?: string) =>
-      request<MasterDistrictsResponse>(
-        stateId === undefined
-          ? '/v1/master/districts'
-          : `/v1/master/districts?state_id=${encodeURIComponent(stateId)}`,
-      ),
+    districts: (stateId?: string, options?: { launchedOnly?: boolean }) => {
+      const params = new URLSearchParams();
+
+      if (stateId !== undefined) {
+        params.set('state_id', stateId);
+      }
+
+      if (options?.launchedOnly === true) {
+        params.set('launched_only', 'true');
+      }
+
+      const query = params.toString();
+
+      return request<MasterDistrictsResponse>(
+        query === '' ? '/v1/master/districts' : `/v1/master/districts?${query}`,
+      );
+    },
     pincode: (pincode: string) =>
       request<MasterPincodeResponse>(`/v1/master/pincodes/${encodeURIComponent(pincode)}`),
     pincodesByDistrict: (districtId: string) =>
@@ -567,6 +678,15 @@ export const api = {
     qualifications: () => request<MasterQualificationsResponse>('/v1/master/qualifications'),
   },
   teacher: {
+    requests: {
+      list: () => request<TeacherRequestListResponse>('/v1/teacher/requests'),
+      get: (id: string) => request<TeacherRequest>(`/v1/teacher/requests/${id}`),
+      respond: (id: string, body: RequestRespondRequest) =>
+        request<TeacherRequest>(`/v1/teacher/requests/${id}/respond`, {
+          method: 'POST',
+          body,
+        }),
+    },
     updateBase: (body: TeacherBaseRequest) =>
       request<TeacherSummary>('/v1/me/teacher/base', { method: 'PUT', body }),
     updateDomain: (body: TeacherDomainRequest) =>
@@ -602,6 +722,12 @@ export const api = {
     },
   },
   admin: {
+    requests: {
+      list: (query: RequestListQuery) =>
+        request<AdminRequestCardListResponse>(`/v1/admin/requests?${toQueryString(query)}`),
+      create: (body: RequestCreateRequest) =>
+        request<RequestCreateResponse>('/v1/admin/requests', { method: 'POST', body }),
+    },
     master: {
       list: () => request<AdminMasterListResponse>('/v1/admin/master'),
       listPage: (type: AdminMasterType, query: AdminMasterListQuery) =>
@@ -707,6 +833,26 @@ export const api = {
       },
     },
     whatsapp: {
+      accounts: {
+        list: () => request<WhatsappAccountListResponse>('/v1/admin/whatsapp/accounts'),
+        create: (body: WhatsappAccountCreate) =>
+          request<WhatsappAccount>('/v1/admin/whatsapp/accounts', { method: 'POST', body }),
+        update: (id: string, body: WhatsappAccountUpdate) =>
+          request<WhatsappAccount>(`/v1/admin/whatsapp/accounts/${id}`, {
+            method: 'PATCH',
+            body,
+          }),
+      },
+      audiences: {
+        list: () => request<WhatsappAudienceListResponse>('/v1/admin/whatsapp/audiences'),
+        create: (body: WhatsappAudienceCreate) =>
+          request<WhatsappAudience>('/v1/admin/whatsapp/audiences', { method: 'POST', body }),
+        update: (id: string, body: WhatsappAudienceUpdate) =>
+          request<WhatsappAudience>(`/v1/admin/whatsapp/audiences/${id}`, {
+            method: 'PUT',
+            body,
+          }),
+      },
       summary: () => request<WhatsappSummary>('/v1/admin/whatsapp/summary'),
       numberHealth: () => request<WhatsappNumberHealth>('/v1/admin/whatsapp/number-health'),
       syncNumberHealth: () =>
@@ -750,19 +896,19 @@ export const api = {
             { method: 'POST', reportError: false },
           ),
         setState: (id: string, body: WhatsappConversationStateUpdate) =>
-          request<WhatsappConversation>(
-            `/v1/admin/whatsapp/conversations/${id}/state`,
-            { method: 'POST', body },
-          ),
+          request<WhatsappConversation>(`/v1/admin/whatsapp/conversations/${id}/state`, {
+            method: 'POST',
+            body,
+          }),
       },
       campaigns: {
         list: (query: WhatsappCampaignListQuery) =>
           request<WhatsappCampaignListResponse>(
             `/v1/admin/whatsapp/campaigns?${toQueryString(query)}`,
           ),
-        get: (id: string) => request<WhatsappCampaign>(`/v1/admin/whatsapp/campaigns/${id}`),
+        get: (id: string) => request<WhatsappCampaignDetail>(`/v1/admin/whatsapp/campaigns/${id}`),
         create: (body: WhatsappCampaignCreate) =>
-          request<WhatsappCampaign>('/v1/admin/whatsapp/campaigns', {
+          request<WhatsappCampaignDetail>('/v1/admin/whatsapp/campaigns', {
             method: 'POST',
             body,
             reportError: false,
@@ -774,7 +920,7 @@ export const api = {
             reportError: false,
           }),
         action: (id: string, body: WhatsappCampaignAction) =>
-          request<WhatsappCampaign>(`/v1/admin/whatsapp/campaigns/${id}/action`, {
+          request<WhatsappCampaignDetail>(`/v1/admin/whatsapp/campaigns/${id}/action`, {
             method: 'POST',
             body,
             reportError: false,
@@ -822,6 +968,8 @@ export const api = {
             `/v1/admin/whatsapp/contacts?${params.toString()}`,
           );
         },
+        create: (body: WhatsappContactCreate) =>
+          request<WhatsappContact>('/v1/admin/whatsapp/contacts', { method: 'POST', body }),
         get: (id: string) => request<WhatsappContactDetail>(`/v1/admin/whatsapp/contacts/${id}`),
         update: (id: string, body: WhatsappContactUpdate) =>
           request<WhatsappContact>(`/v1/admin/whatsapp/contacts/${id}`, { method: 'PUT', body }),
@@ -893,6 +1041,16 @@ export const api = {
           request<WhatsappTemplate>(`/v1/admin/whatsapp/templates/${id}/sync`, {
             method: 'POST',
             reportError: false,
+          }),
+        disable: (id: string) =>
+          request<WhatsappTemplate>(`/v1/admin/whatsapp/templates/${id}/disable`, {
+            method: 'POST',
+            reportError: false,
+          }),
+        assignAudience: (id: string, body: WhatsappAudienceAssign) =>
+          request<WhatsappTemplate>(`/v1/admin/whatsapp/templates/${id}/audience`, {
+            method: 'POST',
+            body,
           }),
       },
       settings: {

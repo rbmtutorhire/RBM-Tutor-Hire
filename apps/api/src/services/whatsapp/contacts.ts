@@ -4,6 +4,7 @@ import type {
   WhatsappContactArchiveResponse,
   WhatsappContactBulkTags,
   WhatsappContactBulkTagsResponse,
+  WhatsappContactCreate,
   WhatsappContactDetail,
   WhatsappContactListQuery,
   WhatsappContactListResponse,
@@ -20,6 +21,10 @@ import type {
 
 import type { Db } from '../../lib/db.js';
 import { ApiError } from '../../lib/errors.js';
+import { normalizePhoneE164 } from '../../lib/phone.js';
+import { getWhatsappAccountId } from './account-context.js';
+import { getWhatsappAudienceId } from './audience-context.js';
+import { assertActiveWhatsappAudience } from './audiences.js';
 import { toWhatsappConversation } from './conversations.js';
 import { getResolvedWhatsappSettings } from './settings.js';
 
@@ -41,6 +46,7 @@ function stringRecord(value: unknown): Record<string, string> {
 export function toWhatsappContact(row: ContactRow): WhatsappContact {
   return {
     contact_id: row.id,
+    audience_id: row.audience_id,
     phone_e164: row.phone_e164,
     full_name: row.full_name,
     email: row.email,
@@ -76,7 +82,10 @@ export async function listWhatsappContacts(
   db: Db,
   query: WhatsappContactListQuery,
 ): Promise<WhatsappContactListResponse> {
+  const accountId = getWhatsappAccountId();
   const where = {
+    account_id: accountId,
+    audience_id: getWhatsappAudienceId(),
     archived_at: query.archived === 'true' ? { not: null } : null,
     ...(query.q !== undefined
       ? {
@@ -120,6 +129,7 @@ export async function listWhatsappContacts(
 }
 
 export async function listWhatsappContactTags(db: Db): Promise<WhatsappContactTagListResponse> {
+  const accountId = getWhatsappAccountId();
   const rows = await db.$queryRaw<
     Array<{
       tag: string;
@@ -132,19 +142,19 @@ export async function listWhatsappContactTags(db: Db): Promise<WhatsappContactTa
     WITH active AS (
       SELECT tag, COUNT(*)::int AS contact_count
       FROM "wa_contacts", LATERAL unnest("tags") AS tag
-      WHERE "archived_at" IS NULL
+      WHERE "account_id" = ${accountId}::uuid AND "archived_at" IS NULL
       GROUP BY tag
     ),
     archived AS (
       SELECT tag, COUNT(*)::int AS archived_count
       FROM "wa_contacts", LATERAL unnest("tags") AS tag
-      WHERE "archived_at" IS NOT NULL
+      WHERE "account_id" = ${accountId}::uuid AND "archived_at" IS NOT NULL
       GROUP BY tag
     ),
     known AS (
       SELECT tag FROM active
       UNION
-      SELECT tag FROM "wa_tags"
+      SELECT tag FROM "wa_tags" WHERE "account_id" = ${accountId}::uuid
     )
     SELECT
       known.tag,
@@ -155,7 +165,7 @@ export async function listWhatsappContactTags(db: Db): Promise<WhatsappContactTa
     FROM known
     LEFT JOIN active ON active.tag = known.tag
     LEFT JOIN archived ON archived.tag = known.tag
-    LEFT JOIN "wa_tags" AS registry ON registry.tag = known.tag
+    LEFT JOIN "wa_tags" AS registry ON registry.tag = known.tag AND registry.account_id = ${accountId}::uuid
     ORDER BY contact_count DESC, known.tag ASC
   `;
 
@@ -174,12 +184,16 @@ function normalizeWhatsappTag(tag: string): string {
   return tag.trim().toLowerCase();
 }
 
-export async function ensureWhatsappTags(db: Db, tags: string[]): Promise<string[]> {
+export async function ensureWhatsappTags(
+  db: Db,
+  tags: string[],
+  accountId: string = getWhatsappAccountId(),
+): Promise<string[]> {
   const normalized = normalizeWhatsappTags(tags);
 
   if (normalized.length > 0) {
     await db.wa_tags.createMany({
-      data: normalized.map((tag) => ({ tag })),
+      data: normalized.map((tag) => ({ account_id: accountId, tag })),
       skipDuplicates: true,
     });
   }
@@ -191,6 +205,7 @@ export async function createWhatsappTag(
   db: Db,
   input: WhatsappTagCreate,
 ): Promise<WhatsappContactTagUsage> {
+  const accountId = getWhatsappAccountId();
   const tag = normalizeWhatsappTag(input.tag);
   const color = input.color ?? null;
   const description = input.description ?? null;
@@ -201,10 +216,10 @@ export async function createWhatsappTag(
 
   const existing = await db.$queryRaw<Array<{ exists: boolean }>>`
     SELECT (
-      EXISTS (SELECT 1 FROM "wa_tags" WHERE "tag" = ${tag})
+      EXISTS (SELECT 1 FROM "wa_tags" WHERE "account_id" = ${accountId}::uuid AND "tag" = ${tag})
       OR EXISTS (
         SELECT 1 FROM "wa_contacts"
-        WHERE "archived_at" IS NULL AND ${tag} = ANY("tags")
+        WHERE "account_id" = ${accountId}::uuid AND "archived_at" IS NULL AND ${tag} = ANY("tags")
       )
     ) AS "exists"
   `;
@@ -214,9 +229,9 @@ export async function createWhatsappTag(
   }
 
   const inserted = await db.$queryRaw<Array<{ tag: string }>>`
-    INSERT INTO "wa_tags" ("tag", "color", "description")
-    VALUES (${tag}, ${color}, ${description})
-    ON CONFLICT ("tag") DO NOTHING
+    INSERT INTO "wa_tags" ("account_id", "tag", "color", "description")
+    VALUES (${accountId}::uuid, ${tag}, ${color}, ${description})
+    ON CONFLICT ("account_id", "tag") DO NOTHING
     RETURNING "tag"
   `;
 
@@ -231,6 +246,7 @@ export async function archiveWhatsappContacts(
   db: Db,
   input: WhatsappContactArchive,
 ): Promise<WhatsappContactArchiveResponse> {
+  const accountId = getWhatsappAccountId();
   if (input.mode === 'tag') {
     const tag = normalizeWhatsappTag(input.tag);
 
@@ -242,15 +258,15 @@ export async function archiveWhatsappContacts(
 
     const updated = await db.$transaction(async (transaction) => {
       const result = await transaction.wa_contacts.updateMany({
-        where: { archived_at: null, tags: { has: tag } },
+        where: { account_id: accountId, archived_at: null, tags: { has: tag } },
         data: { archived_at: new Date(), updated_at: new Date() },
       });
 
       if (result.count === 0) {
         const existing = await transaction.$queryRaw<Array<{ exists: boolean }>>`
           SELECT (
-            EXISTS (SELECT 1 FROM "wa_tags" WHERE "tag" = ${tag})
-            OR EXISTS (SELECT 1 FROM "wa_contacts" WHERE ${tag} = ANY("tags"))
+            EXISTS (SELECT 1 FROM "wa_tags" WHERE "account_id" = ${accountId}::uuid AND "tag" = ${tag})
+            OR EXISTS (SELECT 1 FROM "wa_contacts" WHERE "account_id" = ${accountId}::uuid AND ${tag} = ANY("tags"))
           ) AS "exists"
         `;
 
@@ -260,9 +276,9 @@ export async function archiveWhatsappContacts(
       }
 
       await transaction.wa_tags.upsert({
-        where: { tag },
+        where: { account_id_tag: { account_id: accountId, tag } },
         update: {},
-        create: { tag },
+        create: { account_id: accountId, tag },
       });
 
       return result.count;
@@ -280,7 +296,7 @@ export async function archiveWhatsappContacts(
   }
 
   const active = await db.wa_contacts.count({
-    where: { id: { in: contactIds }, archived_at: null },
+    where: { account_id: accountId, id: { in: contactIds }, archived_at: null },
   });
 
   if (active !== input.confirm_count) {
@@ -291,12 +307,12 @@ export async function archiveWhatsappContacts(
 
   const updated = await db.$transaction(async (transaction) => {
     const selected = await transaction.wa_contacts.findMany({
-      where: { id: { in: contactIds }, archived_at: null },
+      where: { account_id: accountId, id: { in: contactIds }, archived_at: null },
       select: { tags: true },
     });
 
     const result = await transaction.wa_contacts.updateMany({
-      where: { id: { in: contactIds }, archived_at: null },
+      where: { account_id: accountId, id: { in: contactIds }, archived_at: null },
       data: { archived_at: new Date(), updated_at: new Date() },
     });
 
@@ -304,7 +320,7 @@ export async function archiveWhatsappContacts(
 
     if (retainedTags.length > 0) {
       await transaction.wa_tags.createMany({
-        data: retainedTags.map((tag) => ({ tag })),
+        data: retainedTags.map((tag) => ({ account_id: accountId, tag })),
         skipDuplicates: true,
       });
     }
@@ -319,6 +335,7 @@ export async function restoreWhatsappContacts(
   db: Db,
   input: WhatsappContactRestore,
 ): Promise<WhatsappContactRestoreResponse> {
+  const accountId = getWhatsappAccountId();
   const contactIds = [...new Set(input.contact_ids)];
   const tags = normalizeWhatsappTags(input.tags);
 
@@ -327,7 +344,7 @@ export async function restoreWhatsappContacts(
   }
 
   const archived = await db.wa_contacts.findMany({
-    where: { id: { in: contactIds }, archived_at: { not: null } },
+    where: { account_id: accountId, id: { in: contactIds }, archived_at: { not: null } },
     select: { id: true },
   });
 
@@ -337,12 +354,16 @@ export async function restoreWhatsappContacts(
 
   const result = await db.$transaction(async (transaction) => {
     const updated = await transaction.wa_contacts.updateMany({
-      where: { id: { in: archived.map((contact) => contact.id) }, archived_at: { not: null } },
+      where: {
+        account_id: accountId,
+        id: { in: archived.map((contact) => contact.id) },
+        archived_at: { not: null },
+      },
       data: { archived_at: null, tags, updated_at: new Date() },
     });
 
     await transaction.wa_tags.createMany({
-      data: tags.map((tag) => ({ tag })),
+      data: tags.map((tag) => ({ account_id: accountId, tag })),
       skipDuplicates: true,
     });
 
@@ -356,6 +377,7 @@ export async function mutateWhatsappTag(
   db: Db,
   input: WhatsappTagAction,
 ): Promise<WhatsappTagActionResponse> {
+  const accountId = getWhatsappAccountId();
   const tag = normalizeWhatsappTag(input.tag);
 
   if (tag.length === 0 || tag.length > 40) {
@@ -364,9 +386,11 @@ export async function mutateWhatsappTag(
 
   if (input.action === 'delete') {
     const updated = await db.$transaction(async (transaction) => {
-      const registryTag = await transaction.wa_tags.findUnique({ where: { tag } });
+      const registryTag = await transaction.wa_tags.findUnique({
+        where: { account_id_tag: { account_id: accountId, tag } },
+      });
       const activeCount = await transaction.wa_contacts.count({
-        where: { archived_at: null, tags: { has: tag } },
+        where: { account_id: accountId, archived_at: null, tags: { has: tag } },
       });
 
       if (activeCount > 0) {
@@ -382,7 +406,7 @@ export async function mutateWhatsappTag(
         UPDATE "wa_contacts"
         SET "tags" = array_remove("tags", ${tag}),
             "updated_at" = NOW()
-        WHERE ${tag} = ANY("tags")
+        WHERE "account_id" = ${accountId}::uuid AND ${tag} = ANY("tags")
       `;
 
       if (contactsUpdated === 0 && registryTag === null) {
@@ -390,7 +414,9 @@ export async function mutateWhatsappTag(
       }
 
       if (registryTag !== null) {
-        await transaction.wa_tags.delete({ where: { tag } });
+        await transaction.wa_tags.delete({
+          where: { account_id_tag: { account_id: accountId, tag } },
+        });
       }
 
       return contactsUpdated;
@@ -414,8 +440,12 @@ export async function mutateWhatsappTag(
     }
 
     const updated = await db.$transaction(async (transaction) => {
-      const registryTag = await transaction.wa_tags.findUnique({ where: { tag } });
-      const contactCount = await transaction.wa_contacts.count({ where: { tags: { has: tag } } });
+      const registryTag = await transaction.wa_tags.findUnique({
+        where: { account_id_tag: { account_id: accountId, tag } },
+      });
+      const contactCount = await transaction.wa_contacts.count({
+        where: { account_id: accountId, tags: { has: tag } },
+      });
 
       if (registryTag === null && contactCount === 0) {
         throw new ApiError('TAG_NOT_FOUND', 'Tag not found.');
@@ -432,9 +462,14 @@ export async function mutateWhatsappTag(
       }
 
       const saved = await transaction.wa_tags.upsert({
-        where: { tag },
+        where: { account_id_tag: { account_id: accountId, tag } },
         update: data as never,
-        create: { tag, color: input.color ?? null, description: input.description ?? null },
+        create: {
+          account_id: accountId,
+          tag,
+          color: input.color ?? null,
+          description: input.description ?? null,
+        },
       });
 
       return saved;
@@ -461,7 +496,9 @@ export async function mutateWhatsappTag(
   }
 
   const result = await db.$transaction(async (transaction) => {
-    const registryTag = await transaction.wa_tags.findUnique({ where: { tag } });
+    const registryTag = await transaction.wa_tags.findUnique({
+        where: { account_id_tag: { account_id: accountId, tag } },
+      });
     const contactsUpdated = await transaction.$executeRaw`
       UPDATE "wa_contacts"
       SET "tags" = ARRAY(
@@ -470,7 +507,7 @@ export async function mutateWhatsappTag(
             ORDER BY item
           ),
           "updated_at" = NOW()
-      WHERE ${tag} = ANY("tags")
+      WHERE "account_id" = ${accountId}::uuid AND ${tag} = ANY("tags")
     `;
 
     if (contactsUpdated === 0 && registryTag === null) {
@@ -478,13 +515,15 @@ export async function mutateWhatsappTag(
     }
 
     const saved = await transaction.wa_tags.upsert({
-      where: { tag: newTag },
+      where: { account_id_tag: { account_id: accountId, tag: newTag } },
       update: {},
-      create: { tag: newTag },
+      create: { account_id: accountId, tag: newTag },
     });
 
     if (registryTag !== null) {
-      await transaction.wa_tags.delete({ where: { tag } });
+      await transaction.wa_tags.delete({
+        where: { account_id_tag: { account_id: accountId, tag } },
+      });
     }
 
     return { contactsUpdated, saved };
@@ -504,6 +543,7 @@ export async function bulkUpdateWhatsappContactTags(
   db: Db,
   input: WhatsappContactBulkTags,
 ): Promise<WhatsappContactBulkTagsResponse> {
+  const accountId = getWhatsappAccountId();
   const contactIds = [...new Set(input.contact_ids)];
   const addTags = normalizeWhatsappTags(input.add_tags ?? []);
   const removeTags = normalizeWhatsappTags(input.remove_tags ?? []);
@@ -514,14 +554,14 @@ export async function bulkUpdateWhatsappContactTags(
 
   if (addTags.length > 0) {
     await db.wa_tags.createMany({
-      data: addTags.map((tag) => ({ tag })),
+      data: addTags.map((tag) => ({ account_id: accountId, tag })),
       skipDuplicates: true,
     });
   }
 
   const updated = await db.$transaction(async (transaction) => {
     const contacts = await transaction.wa_contacts.findMany({
-      where: { id: { in: contactIds }, archived_at: null },
+      where: { account_id: accountId, id: { in: contactIds }, archived_at: null },
       select: { id: true, tags: true },
     });
 
@@ -531,8 +571,7 @@ export async function bulkUpdateWhatsappContactTags(
       const kept = contact.tags.filter((tag) => !removeTags.includes(tag));
       const next = [...new Set([...kept, ...addTags])];
       const same =
-        next.length === contact.tags.length &&
-        next.every((tag) => contact.tags.includes(tag));
+        next.length === contact.tags.length && next.every((tag) => contact.tags.includes(tag));
 
       if (same) {
         continue;
@@ -560,8 +599,9 @@ export async function getWhatsappContact(
   db: Db,
   contactId: string,
 ): Promise<WhatsappContactDetail> {
+  const accountId = getWhatsappAccountId();
   const row = await db.wa_contacts.findFirst({
-    where: { id: contactId, archived_at: null },
+    where: { account_id: accountId, id: contactId, archived_at: null },
     include: {
       conversations: true,
       campaign_recipients: {
@@ -604,8 +644,9 @@ export async function updateWhatsappContact(
   contactId: string,
   input: WhatsappContactUpdate,
 ): Promise<WhatsappContact> {
+  const accountId = getWhatsappAccountId();
   const existing = await db.wa_contacts.findFirst({
-    where: { id: contactId, archived_at: null },
+    where: { account_id: accountId, id: contactId, archived_at: null },
   });
 
   if (existing === null) {
@@ -614,6 +655,11 @@ export async function updateWhatsappContact(
 
   const data: Record<string, unknown> = {};
   const nextTags = input.tags === undefined ? null : normalizeWhatsappTags(input.tags);
+
+  if (input.audience_id !== undefined) {
+    await assertActiveWhatsappAudience(db, accountId, input.audience_id);
+    data['audience_id'] = input.audience_id;
+  }
 
   if (input.full_name !== undefined) {
     data['full_name'] = input.full_name;
@@ -668,7 +714,7 @@ export async function updateWhatsappContact(
 
     if (nextTags !== null && nextTags.length > 0) {
       await transaction.wa_tags.createMany({
-        data: nextTags.map((tag) => ({ tag })),
+        data: nextTags.map((tag) => ({ account_id: accountId, tag })),
         skipDuplicates: true,
       });
     }
@@ -677,4 +723,99 @@ export async function updateWhatsappContact(
   });
 
   return toWhatsappContact(updated);
+}
+
+function isUniqueConstraintError(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    (error as { code?: unknown }).code === 'P2002'
+  );
+}
+
+function contactExistsError(existing: { id: string; archived_at: Date | null }): ApiError {
+  const archived = existing.archived_at !== null;
+
+  return new ApiError(
+    'CONTACT_EXISTS',
+    archived
+      ? 'This phone number belongs to an archived contact. Restore it from the archived view first.'
+      : 'A contact with this phone number already exists.',
+    { details: { contact_id: existing.id, archived } },
+  );
+}
+
+export async function createWhatsappContact(
+  db: Db,
+  input: WhatsappContactCreate,
+): Promise<WhatsappContact> {
+  const accountId = getWhatsappAccountId();
+  const audienceId = getWhatsappAudienceId();
+  const phone = normalizePhoneE164(input.phone_e164);
+
+  await assertActiveWhatsappAudience(db, accountId, audienceId);
+
+  if (phone === null) {
+    throw ApiError.validation([{ field: 'phone_e164', issue: 'must be a valid phone number' }]);
+  }
+
+  const existing = await db.wa_contacts.findUnique({
+    where: { account_id_phone_e164: { account_id: accountId, phone_e164: phone } },
+    select: { id: true, archived_at: true },
+  });
+
+  if (existing !== null) {
+    throw contactExistsError(existing);
+  }
+
+  const tags = normalizeWhatsappTags(input.tags ?? []);
+
+  try {
+    const created = await db.$transaction(async (transaction) => {
+      const row = await transaction.wa_contacts.create({
+        data: {
+          account_id: accountId,
+          audience_id: audienceId,
+          phone_e164: phone,
+          full_name: input.full_name,
+          email: input.email === undefined ? null : input.email.toLowerCase(),
+          tags,
+          attributes: input.attributes ?? {},
+          opt_in: input.opt_in,
+          opt_in_source: input.opt_in ? 'manual' : null,
+        },
+      });
+
+      if (tags.length > 0) {
+        await transaction.wa_tags.createMany({
+          data: tags.map((tag) => ({ account_id: accountId, tag })),
+          skipDuplicates: true,
+        });
+      }
+
+      return row;
+    });
+
+    return toWhatsappContact(created);
+  } catch (error) {
+    if (error instanceof ApiError) {
+      throw error;
+    }
+
+    if (!isUniqueConstraintError(error)) {
+      throw error;
+    }
+
+    const raced = await db.wa_contacts.findUnique({
+      where: { account_id_phone_e164: { account_id: accountId, phone_e164: phone } },
+      select: { id: true, archived_at: true },
+    });
+
+    if (raced !== null) {
+      throw contactExistsError(raced);
+    }
+
+    throw error;
+  }
 }

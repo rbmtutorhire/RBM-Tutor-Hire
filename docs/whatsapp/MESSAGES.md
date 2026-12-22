@@ -1,9 +1,9 @@
-# WhatsApp Broadcast Module — Messages and Statuses
+﻿# WhatsApp Broadcast Module — Messages and Statuses
 
 | Item | Details |
 | --- | --- |
-| Document | `docs/whatsapp/MESSAGES.md` v1.7 |
-| Status | v1.7 (2026-12-13) |
+| Document | `docs/whatsapp/MESSAGES.md` v1.8 |
+| Status | v1.8 (2026-12-20) |
 | Inherits | Envelope and copy conventions from `docs/API.md` §2 |
 
 **One line:** the variable contract, the status ranking, the inbound handling table and the text the operator sees.
@@ -33,6 +33,7 @@ It does not reuse marketplace notification templates (`notification_templates`),
 | Length | Body 1–1024 characters; header text 1–60; footer 1–60; quick-reply button text 1–25; URL button text 1–25 |
 | Button types | Quick reply and URL text 1-25; phone number 8-20 digits with an optional leading `+`; copy code 1-20. At most 10 buttons, 2 URLs, 1 phone and 1 copy code (`W-D70`). Quick replies and non-quick-reply buttons are each contiguous |
 | Button URL variable | A dynamic URL ends with exactly one `{{1}}`; the campaign supplies one fixed, non-empty value with no whitespace per dynamic URL button, keyed by the zero-based `button_index` in the template's `buttons` array (`W-D71`). Every dynamic URL button needs an entry; a static URL must not have one. The sample is only used for review and is not sent. A whole-link URL uses a redirect endpoint such as `https://go.example.com/{{1}}` |
+| Copy-code value | A `COPY_CODE` button needs a `coupon_code` on every send. This release sends the code saved on the template button (the builder's sample code), so it is fixed per approved template version (`W-D76`). The inbox template send uses the same value |
 | Category | `MARKETING`, `UTILITY`, `AUTHENTICATION`, picked by the operator. Meta may recategorise, and the sync stores the new value |
 
 ## 2. Recipient status ranking
@@ -49,9 +50,9 @@ It does not reuse marketplace notification templates (`notification_templates`),
 
 `replied` is a boolean flag. It is set on the single recipient whose campaign message is referenced by WhatsApp `context.id` when present. Without a context id, it is set on the latest campaign message sent to that contact in the 24 hours before the inbound reply. If neither matches, no campaign is credited. It never changes `status` (`W-D56`).
 
-An event with a lower rank does nothing. Three outcomes rank above `read`, so a `failed` or `cancelled` row can never be reopened by a late `delivered`. The one downward move is W15 `retry_failed`, which sets `failed` and `frequency_capped` rows back to `queued` once.
+An event with a lower rank does nothing. Three outcomes rank above `read`, so a `failed` or `cancelled` row can never be reopened by a late `delivered`. The one downward move is W15 `retry_failed`, which sets `failed` and `frequency_capped` rows back to `queued` once and clears the old `wamid`, `sent_at` and `status_at` (`W-D85`).
 
-A status event updates both the campaign recipient row and the matching inbox message row by `wamid` (`W-D42`). The inbox message row uses the same `sent`, `delivered`, `read`, `failed` values; it has no `queued` state because it is written when the send happens.
+A status event updates both the campaign recipient row and the matching inbox message row by `wamid` (`W-D42`). Status times use the Meta status `timestamp`, falling back to receipt time and clamping future values to receipt time (`W-D93`). The inbox message row uses the same `sent`, `delivered`, `read`, `failed` values; it has no `queued` state because it is written when the send happens.
 
 ## 3. Inbound message kinds
 
@@ -114,13 +115,14 @@ Each module error code in `API.md` §W9 has exactly one message. The UI does not
 - `WINDOW_CLOSED` — “The customer-service window has closed. Send an approved template instead.”
 - `TEMPLATE_NOT_APPROVED` — “This template is not approved by Meta yet.”
 - `CONTACT_SUPPRESSED` — “This contact opted out.”
+- `CONTACT_ARCHIVED` — “This contact is archived.”
 - `NON_OPT_IN_NOT_ACKNOWLEDGED` — “Confirm you want to message contacts without opt-in.”
 - `SEND_BLOCKED` — “Sending is blocked because number quality is not GREEN.”
 - `FREQUENCY_CAP_EXCEEDED` — “This contact already received a marketing broadcast in the last {h} hours.”
 - `MEDIA_TOO_LARGE` — “This file is larger than the 16 MB limit and was not saved.”
 - `CAMPAIGN_INVALID_TRANSITION` — “That action is not available while the campaign is {status}.”
 - `DAILY_LIMIT_REACHED` — “Today's sending limit is reached. Try again after 00:00 IST.”
-- `TEMPLATE_IN_USE` — “This template is still used by a campaign. Finish or cancel that campaign before submitting a new version.”
+- `TEMPLATE_IN_USE` — “This template is still used by the campaign "<name>". Please finish or cancel it before submitting the new version.” For several campaigns, names up to 10 as “these campaigns: <names>” and says “finish or cancel them”; the same sentence ends “before disabling it” for `W39`.
 - `MEDIA_TEMPLATE_UNSUPPORTED` — “Templates with an image or video cannot be sent yet. Choose a text template.”
 
 ## 7. Change log
@@ -135,3 +137,4 @@ Each module error code in `API.md` §W9 has exactly one message. The UI does not
 | v1.5 | 2026-12-11 | Exact-message STOP/START matching without punctuation stripping, default STOP/UNSUBSCRIBE and START lists, manual opt-in warning, exact-context reply attribution, waiting copy, partial-import copy, and new error copy for daily limit, template-in-use and media templates. |
 | v1.6 | 2026-12-12 | Added W-D70 button types and limits, separated the URL button variable from `variable_count`, and documented campaign-time mapping plus the redirect pattern for whole-link URLs. |
 | v1.7 | 2026-12-13 | Added W-D71: campaign URL-button values are fixed, keyed by zero-based `button_index`, and every dynamic URL button must be mapped. |
+| v1.8 | 2026-12-20 | Updated `TEMPLATE_IN_USE` copy to name up to 10 blocking campaigns and tell the operator to finish or cancel them before submitting a new version or disabling the template (`W-D80`). |

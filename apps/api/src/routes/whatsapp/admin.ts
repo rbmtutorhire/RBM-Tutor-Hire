@@ -1,10 +1,14 @@
 import {
+  whatsappAudienceAssignSchema,
+  whatsappAudienceCreateSchema,
+  whatsappAudienceUpdateSchema,
   whatsappCampaignActionSchema,
   whatsappCampaignCreateSchema,
   whatsappCampaignListQuerySchema,
   whatsappCampaignPreviewSchema,
   whatsappContactArchiveSchema,
   whatsappContactBulkTagsSchema,
+  whatsappContactCreateSchema,
   whatsappContactListQuerySchema,
   whatsappContactRestoreSchema,
   whatsappContactUpdateSchema,
@@ -57,6 +61,7 @@ import {
 import {
   archiveWhatsappContacts,
   bulkUpdateWhatsappContactTags,
+  createWhatsappContact,
   createWhatsappTag,
   getWhatsappContact,
   listWhatsappContactTags,
@@ -75,17 +80,68 @@ import {
   updateWhatsappSettings,
 } from '../../services/whatsapp/settings.js';
 import {
+  registerWhatsappEventStream,
+  subscribeWhatsappInboxEvents,
+} from '../../services/whatsapp/events.js';
+import {
+  assignWhatsappTemplateAudience,
   createWhatsappTemplate,
+  disableWhatsappTemplate,
   getWhatsappTemplate,
   listWhatsappTemplates,
   submitWhatsappTemplate,
   syncWhatsappTemplate,
   updateWhatsappTemplate,
 } from '../../services/whatsapp/templates.js';
+import { resolveWhatsappAccount } from '../../services/whatsapp/accounts.js';
+import {
+  getWhatsappAccountId,
+  runWithWhatsappAccount,
+} from '../../services/whatsapp/account-context.js';
+import { runWithWhatsappAudience } from '../../services/whatsapp/audience-context.js';
+import {
+  createWhatsappAudience,
+  listWhatsappAudiences,
+  resolveWhatsappAudience,
+  updateWhatsappAudience,
+} from '../../services/whatsapp/audiences.js';
 
 export const whatsappAdminRouter: ReturnType<typeof Router> = Router();
 
 whatsappAdminRouter.use(requireAuth, requireAdmin);
+whatsappAdminRouter.use(async (request, _response, next) => {
+  const rawAccountId = request.query['account_id'];
+  let accountId: string | undefined;
+
+  if (rawAccountId !== undefined) {
+    if (typeof rawAccountId !== 'string' || !z.uuid().safeParse(rawAccountId).success) {
+      throw ApiError.validation([{ field: 'account_id', issue: 'must be a valid UUID' }]);
+    }
+
+    accountId = rawAccountId;
+  }
+
+  const account = await resolveWhatsappAccount(getDb(), accountId);
+
+  if (request.method !== 'GET' && request.method !== 'HEAD' && !account.is_active) {
+    throw new ApiError('ACCOUNT_INACTIVE', 'This WhatsApp account is inactive.');
+  }
+
+  const rawAudienceId = request.query['audience_id'];
+  let selectedAudienceId: string | undefined;
+
+  if (rawAudienceId !== undefined) {
+    if (typeof rawAudienceId !== 'string' || !z.uuid().safeParse(rawAudienceId).success) {
+      throw ApiError.validation([{ field: 'audience_id', issue: 'must be a valid UUID' }]);
+    }
+
+    selectedAudienceId = rawAudienceId;
+  }
+
+  const audience = await resolveWhatsappAudience(getDb(), account.id, selectedAudienceId);
+
+  runWithWhatsappAccount(account, () => runWithWhatsappAudience(audience, () => next()));
+});
 
 const contactIdSchema = z.uuid();
 const maximumFileSize = 5 * 1024 * 1024;
@@ -236,6 +292,37 @@ const uploadCsvMiddleware: RequestHandler = (request, response, next) => {
   uploadCsv(request, response, next);
 };
 
+whatsappAdminRouter.get('/audiences', async (_request, response) => {
+  const audiences = await listWhatsappAudiences(getDb(), getWhatsappAccountId());
+
+  response.status(200).json({ success: true, data: { audiences } });
+});
+
+whatsappAdminRouter.post('/audiences', async (request, response) => {
+  const input = parseBody(whatsappAudienceCreateSchema, request);
+  const audience = await createWhatsappAudience(getDb(), getWhatsappAccountId(), input);
+
+  response.status(201).json({ success: true, data: audience });
+});
+
+whatsappAdminRouter.put('/audiences/:id', async (request, response) => {
+  const audienceId = contactIdSchema.safeParse(request.params.id);
+
+  if (!audienceId.success) {
+    throw new ApiError('AUDIENCE_NOT_FOUND', 'Audience not found.');
+  }
+
+  const input = parseBody(whatsappAudienceUpdateSchema, request);
+  const audience = await updateWhatsappAudience(
+    getDb(),
+    getWhatsappAccountId(),
+    audienceId.data,
+    input,
+  );
+
+  response.status(200).json({ success: true, data: audience });
+});
+
 whatsappAdminRouter.post(
   '/contacts/import/preview',
   uploadCsvMiddleware,
@@ -294,6 +381,13 @@ whatsappAdminRouter.get('/contacts', async (request, response) => {
   const result = await listWhatsappContacts(getDb(), query);
 
   response.status(200).json({ success: true, data: result });
+});
+
+whatsappAdminRouter.post('/contacts', async (request, response) => {
+  const input = parseBody(whatsappContactCreateSchema, request);
+  const contact = await createWhatsappContact(getDb(), input);
+
+  response.status(201).json({ success: true, data: contact });
 });
 
 whatsappAdminRouter.post('/contacts/archive', async (request, response) => {
@@ -411,6 +505,31 @@ whatsappAdminRouter.post('/templates/:id/sync', async (request, response) => {
   response.status(200).json({ success: true, data: template });
 });
 
+whatsappAdminRouter.post('/templates/:id/disable', async (request, response) => {
+  const templateId = contactIdSchema.safeParse(request.params.id);
+
+  if (!templateId.success) {
+    throw new ApiError('TEMPLATE_NOT_FOUND', 'Template not found.');
+  }
+
+  const template = await disableWhatsappTemplate(getDb(), templateId.data);
+
+  response.status(200).json({ success: true, data: template });
+});
+
+whatsappAdminRouter.post('/templates/:id/audience', async (request, response) => {
+  const templateId = contactIdSchema.safeParse(request.params.id);
+
+  if (!templateId.success) {
+    throw new ApiError('TEMPLATE_NOT_FOUND', 'Template not found.');
+  }
+
+  const input = parseBody(whatsappAudienceAssignSchema, request);
+  const template = await assignWhatsappTemplateAudience(getDb(), templateId.data, input);
+
+  response.status(200).json({ success: true, data: template });
+});
+
 whatsappAdminRouter.get('/settings', async (_request, response) => {
   const settings = await getPublicWhatsappSettings(getDb());
 
@@ -432,6 +551,70 @@ whatsappAdminRouter.get('/summary', async (_request, response) => {
   const summary = await getWhatsappSummary(getDb());
 
   response.status(200).json({ success: true, data: summary });
+});
+
+whatsappAdminRouter.get('/events', (request, response) => {
+  response.status(200);
+  response.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  response.setHeader('Cache-Control', 'no-cache, no-transform');
+  response.setHeader('Connection', 'keep-alive');
+  response.setHeader('X-Accel-Buffering', 'no');
+  response.flushHeaders();
+  response.write('retry: 5000\n: connected\n\n');
+
+  let cleanedUp = false;
+  let unsubscribe = (): void => {};
+  let unregister = (): void => {};
+  const timers: { heartbeat?: NodeJS.Timeout } = {};
+
+  function cleanup(): void {
+    if (cleanedUp) {
+      return;
+    }
+
+    cleanedUp = true;
+    unsubscribe();
+    unregister();
+
+    if (timers.heartbeat !== undefined) {
+      clearInterval(timers.heartbeat);
+    }
+  }
+
+  function close(): void {
+    cleanup();
+
+    if (!response.writableEnded) {
+      response.end();
+    }
+  }
+
+  function write(chunk: string): void {
+    if (cleanedUp || response.writableEnded) {
+      return;
+    }
+
+    try {
+      response.write(chunk);
+    } catch {
+      close();
+    }
+  }
+
+  const streamAccountId = getWhatsappAccountId();
+  unsubscribe = subscribeWhatsappInboxEvents((event) => {
+    if (event.account_id !== streamAccountId) {
+      return;
+    }
+
+    write(`data: ${JSON.stringify(event)}\n\n`);
+  });
+  unregister = registerWhatsappEventStream(close);
+  timers.heartbeat = setInterval(() => write(': heartbeat\n\n'), 15_000);
+  timers.heartbeat.unref?.();
+
+  request.on('aborted', cleanup);
+  response.on('close', cleanup);
 });
 
 whatsappAdminRouter.get('/number-health', async (_request, response) => {
@@ -466,32 +649,20 @@ whatsappAdminRouter.get('/conversations/:id', async (request, response) => {
 
 whatsappAdminRouter.post('/conversations/:id/messages', async (request, response) => {
   const input = parseBody(whatsappConversationMessageSendSchema, request);
-  const result = await sendWhatsappConversationMessage(
-    getDb(),
-    conversationIdFrom(request),
-    input,
-  );
+  const result = await sendWhatsappConversationMessage(getDb(), conversationIdFrom(request), input);
 
   response.status(201).json({ success: true, data: result });
 });
 
 whatsappAdminRouter.post('/conversations/:id/notes', async (request, response) => {
   const input = parseBody(whatsappConversationNoteCreateSchema, request);
-  const result = await createWhatsappConversationNote(
-    getDb(),
-    conversationIdFrom(request),
-    input,
-  );
+  const result = await createWhatsappConversationNote(getDb(), conversationIdFrom(request), input);
 
   response.status(201).json({ success: true, data: result });
 });
 
 whatsappAdminRouter.delete('/conversations/:id/notes/:note_id', async (request, response) => {
-  await deleteWhatsappConversationNote(
-    getDb(),
-    conversationIdFrom(request),
-    noteIdFrom(request),
-  );
+  await deleteWhatsappConversationNote(getDb(), conversationIdFrom(request), noteIdFrom(request));
 
   response.status(204).send();
 });
@@ -555,29 +726,18 @@ whatsappAdminRouter.get('/campaigns/:id', async (request, response) => {
 
 whatsappAdminRouter.post('/campaigns/:id/action', async (request, response) => {
   const input = parseBody(whatsappCampaignActionSchema, request);
-  const campaign = await actOnWhatsappCampaign(
-    getDb(),
-    campaignIdFrom(request),
-    input,
-  );
+  const campaign = await actOnWhatsappCampaign(getDb(), campaignIdFrom(request), input);
 
   response.status(200).json({ success: true, data: campaign });
 });
 
 whatsappAdminRouter.get('/campaigns/:id/recipients', async (request, response) => {
   const query = parseQuery(whatsappRecipientListQuerySchema, request);
-  const result = await listWhatsappCampaignRecipients(
-    getDb(),
-    campaignIdFrom(request),
-    query,
-  );
+  const result = await listWhatsappCampaignRecipients(getDb(), campaignIdFrom(request), query);
 
   if (result.format === 'csv') {
     response.setHeader('Content-Type', 'text/csv; charset=utf-8');
-    response.setHeader(
-      'Content-Disposition',
-      'attachment; filename="campaign-recipients.csv"',
-    );
+    response.setHeader('Content-Disposition', 'attachment; filename="campaign-recipients.csv"');
     response.status(200).send(result.csv);
     return;
   }

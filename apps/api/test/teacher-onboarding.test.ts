@@ -14,8 +14,11 @@ const app = createApp({ logger });
 const origin = 'http://localhost:3000';
 const password = 'correct horse battery staple';
 
+const testPincode = '560002';
+
 let db: Db;
 let counter = 0;
+let createdPincode = false;
 const createdUserIds = new Set<string>();
 
 function uniqueEmail(prefix: string): string {
@@ -76,6 +79,28 @@ async function login(email: string): Promise<string> {
 describe.runIf(config.DATABASE_URL !== undefined)('teacher onboarding', () => {
   beforeAll(async () => {
     db = getDb();
+    const district = await db.districts.findFirst({ select: { id: true, state_id: true } });
+    const existingPincode = await db.pincodes.findUnique({ where: { pincode: testPincode } });
+
+    if (district === null) {
+      throw new Error('Seed data missing districts.');
+    }
+
+    if (existingPincode === null) {
+      await db.pincodes.create({
+        data: {
+          pincode: testPincode,
+          district_id: district.id,
+          state_id: district.state_id,
+          locality: 'Test locality',
+          is_active: true,
+          source: 'test',
+        },
+      });
+      createdPincode = true;
+    } else if (existingPincode.is_active !== true) {
+      throw new Error('Test pincode exists but is inactive.');
+    }
   });
 
   afterAll(async () => {
@@ -88,6 +113,9 @@ describe.runIf(config.DATABASE_URL !== undefined)('teacher onboarding', () => {
     }
 
     await db.auth_rate_events.deleteMany({});
+    if (createdPincode) {
+      await db.pincodes.deleteMany({ where: { pincode: testPincode, source: 'test' } });
+    }
     await closeDb();
   });
 
@@ -199,9 +227,15 @@ describe.runIf(config.DATABASE_URL !== undefined)('teacher onboarding', () => {
     const locations = await supertest(app)
       .put('/v1/me/teacher/locations')
       .set('Authorization', `Bearer ${token}`)
-      .send({ district_ids: [district!.id] })
+      .send({
+        district_ids: [district!.id],
+        home_pincode: testPincode,
+        address: '12 Test Street',
+      })
       .expect(200);
     expect(locations.body.data.current_step).toBe(5);
+    expect(locations.body.data.home_pincode).toBe(testPincode);
+    expect(locations.body.data.address).toBe('12 Test Street');
 
     const saved = await db.onboarding_events.findMany({
       where: { user_id: teacher.userId, event_name: 'step_saved' },
@@ -210,6 +244,93 @@ describe.runIf(config.DATABASE_URL !== undefined)('teacher onboarding', () => {
     expect(new Set(saved.map((event) => event.step))).toEqual(
       new Set(['personal_details', 'subjects_classes', 'qualifications', 'locations']),
     );
+  });
+
+  it('requires a home address and a known home PIN for locations', async () => {
+    const district = await db.districts.findFirst({ select: { id: true } });
+    expect(district).not.toBeNull();
+
+    const teacher = await createTeacher();
+    const token = await login(teacher.email);
+
+    const missing = await supertest(app)
+      .put('/v1/me/teacher/locations')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ district_ids: [district!.id] })
+      .expect(400);
+
+    expect(missing.body.error.code).toBe('VALIDATION_ERROR');
+    expect(missing.body.error.fields).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ field: 'home_pincode' }),
+        expect.objectContaining({ field: 'address' }),
+      ]),
+    );
+
+    const unknown = await supertest(app)
+      .put('/v1/me/teacher/locations')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ district_ids: [district!.id], home_pincode: '000000', address: '12 Test Street' })
+      .expect(400);
+
+    expect(unknown.body.error.fields).toEqual([
+      {
+        field: 'home_pincode',
+        issue: "We couldn't find PIN code 000000. Check the 6 digits and try again.",
+      },
+    ]);
+  });
+
+  it('rejects malformed and inactive home PINs for teacher locations', async () => {
+    const district = await db.districts.findFirst({ select: { id: true, state_id: true } });
+    expect(district).not.toBeNull();
+
+    const teacher = await createTeacher();
+    const token = await login(teacher.email);
+
+    const malformed = await supertest(app)
+      .put('/v1/me/teacher/locations')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ district_ids: [district!.id], home_pincode: '12345', address: '12 Test Street' })
+      .expect(400);
+    expect(malformed.body.error.code).toBe('VALIDATION_ERROR');
+    expect(malformed.body.error.fields).toEqual([
+      { field: 'home_pincode', issue: 'must be a 6-digit PIN' },
+    ]);
+
+    const inactivePincode = '560098';
+    await db.pincodes.deleteMany({ where: { pincode: inactivePincode, source: 'test' } });
+    await db.pincodes.create({
+      data: {
+        pincode: inactivePincode,
+        district_id: district!.id,
+        state_id: district!.state_id,
+        locality: 'Inactive test locality',
+        is_active: false,
+        source: 'test',
+      },
+    });
+
+    try {
+      const inactive = await supertest(app)
+        .put('/v1/me/teacher/locations')
+        .set('Authorization', `Bearer ${token}`)
+        .send({
+          district_ids: [district!.id],
+          home_pincode: inactivePincode,
+          address: '12 Test Street',
+        })
+        .expect(400);
+      expect(inactive.body.error.code).toBe('VALIDATION_ERROR');
+      expect(inactive.body.error.fields).toEqual([
+        {
+          field: 'home_pincode',
+          issue: `We couldn't find PIN code ${inactivePincode}. Check the 6 digits and try again.`,
+        },
+      ]);
+    } finally {
+      await db.pincodes.deleteMany({ where: { pincode: inactivePincode, source: 'test' } });
+    }
   });
 
   it('stores exact class-subject pairs and rejects a disallowed pair', async () => {

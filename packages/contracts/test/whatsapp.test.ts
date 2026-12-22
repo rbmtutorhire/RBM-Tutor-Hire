@@ -3,7 +3,11 @@ import { describe, expect, it } from 'vitest';
 import {
   whatsappCampaignActionSchema,
   whatsappCampaignCreateSchema,
+  whatsappCampaignDetailSchema,
   whatsappCampaignSchema,
+  whatsappContactCreateSchema,
+  whatsappConversationMessageSendSchema,
+  whatsappInboxEventSchema,
   whatsappTemplateCreateSchema,
 } from '../src/whatsapp.js';
 
@@ -149,6 +153,69 @@ describe('whatsapp template button contracts', () => {
   });
 });
 
+describe('whatsapp contact create contract', () => {
+  it('trims the name, lower-cases nothing and defaults opt-in to false', () => {
+    const result = whatsappContactCreateSchema.safeParse({
+      phone_e164: '+919812345678',
+      full_name: '  Asha Sharma  ',
+      tags: ['Lead'],
+    });
+
+    expect(result.success).toBe(true);
+
+    if (result.success) {
+      expect(result.data).toEqual({
+        phone_e164: '+919812345678',
+        full_name: 'Asha Sharma',
+        tags: ['Lead'],
+        opt_in: false,
+      });
+    }
+  });
+
+  it('requires a name and an E.164 phone number', () => {
+    expect(
+      whatsappContactCreateSchema.safeParse({ phone_e164: '+919812345678', full_name: '' }).success,
+    ).toBe(false);
+    expect(
+      whatsappContactCreateSchema.safeParse({ phone_e164: '9812345678', full_name: 'Asha' })
+        .success,
+    ).toBe(false);
+  });
+
+  it('rejects an invalid email and more than 40 tags', () => {
+    expect(
+      whatsappContactCreateSchema.safeParse({
+        phone_e164: '+919812345678',
+        full_name: 'Asha',
+        email: 'not-an-email',
+      }).success,
+    ).toBe(false);
+    expect(
+      whatsappContactCreateSchema.safeParse({
+        phone_e164: '+919812345678',
+        full_name: 'Asha',
+        tags: Array.from({ length: 41 }, (_, index) => `tag-${index}`),
+      }).success,
+    ).toBe(false);
+  });
+});
+
+describe('whatsapp template content contracts', () => {
+  it('requires body placeholders to start at {{1}}', () => {
+    expect(fieldPaths({ ...base, body: 'Hi {{0}}' })).toContain('body');
+    expect(fieldPaths({ ...base, body: 'Hi {{0}} and {{1}}' })).toContain('body');
+    expect(fieldPaths({ ...base, body: 'Hi {{1}} and {{2}}' })).toEqual([]);
+  });
+
+  it('rejects placeholders in the header and footer', () => {
+    expect(fieldPaths({ ...base, header: { type: 'text', text: 'Hi {{1}}' } })).toContain(
+      'header.text',
+    );
+    expect(fieldPaths({ ...base, footer: 'Reply {{1}}' })).toContain('footer');
+  });
+});
+
 const campaignBase = {
   name: 'December price list',
   template_id: '00000000-0000-4000-8000-000000000001',
@@ -226,6 +293,43 @@ describe('whatsapp campaign contracts', () => {
     ).toContain('button_variables.0.value');
   });
 
+  it('accepts inbox template send button values and defaults them to empty', () => {
+    const templateId = '00000000-0000-4000-8000-000000000001';
+    const withButton = whatsappConversationMessageSendSchema.safeParse({
+      kind: 'template',
+      template_id: templateId,
+      variables: ['Asha'],
+      button_variables: [{ button_index: 0, value: 'A123' }],
+    });
+    const withoutButton = whatsappConversationMessageSendSchema.safeParse({
+      kind: 'template',
+      template_id: templateId,
+      variables: [],
+    });
+
+    expect(withButton.success).toBe(true);
+    expect(withoutButton.success && withoutButton.data.button_variables).toEqual([]);
+    expect(
+      whatsappConversationMessageSendSchema.safeParse({
+        kind: 'template',
+        template_id: templateId,
+        variables: [],
+        button_variables: [{ button_index: 0, value: 'A 123' }],
+      }).success,
+    ).toBe(false);
+    expect(
+      whatsappConversationMessageSendSchema.safeParse({
+        kind: 'template',
+        template_id: templateId,
+        variables: [],
+        button_variables: [
+          { button_index: 0, value: 'A123' },
+          { button_index: 0, value: 'B456' },
+        ],
+      }).success,
+    ).toBe(false);
+  });
+
   it('requires scheduled_at for start and reschedule', () => {
     expect(whatsappCampaignActionSchema.safeParse({ action: 'start' }).success).toBe(false);
     expect(whatsappCampaignActionSchema.safeParse({ action: 'reschedule' }).success).toBe(false);
@@ -239,8 +343,9 @@ describe('whatsapp campaign contracts', () => {
   });
 
   it('parses a campaign projection with totals', () => {
-    const result = whatsappCampaignSchema.safeParse({
+    const projection = {
       campaign_id: '00000000-0000-4000-8000-000000000002',
+      audience_id: '00000000-0000-4000-8000-000000000003',
       name: 'December price list',
       status: 'running',
       template_id: '00000000-0000-4000-8000-000000000001',
@@ -270,8 +375,43 @@ describe('whatsapp campaign contracts', () => {
         ignored_excluded: 9,
         non_opt_in: 940,
       },
-    });
+    };
 
-    expect(result.success).toBe(true);
+    expect(whatsappCampaignSchema.safeParse(projection).success).toBe(true);
+    expect(
+      whatsappCampaignDetailSchema.safeParse({
+        ...projection,
+        audience: { type: 'phones', phones: ['+919812345678'] },
+        include_non_opt_in: true,
+        webhook_events_received: true,
+      }).success,
+    ).toBe(true);
+    expect(
+      whatsappCampaignDetailSchema.safeParse({
+        ...projection,
+        audience: { type: 'phones', phones: ['+919812345678'] },
+        include_non_opt_in: true,
+      }).success,
+    ).toBe(false);
+  });
+
+  it('parses inbox update events with a conversation scope', () => {
+    const event = {
+      type: 'inbox.updated',
+      account_id: '00000000-0000-4000-8000-000000000003',
+      conversation_id: '00000000-0000-4000-8000-000000000002',
+      scope: 'inbox',
+      occurred_at: '2026-12-13T04:30:02Z',
+    };
+
+    expect(whatsappInboxEventSchema.safeParse(event).success).toBe(true);
+    expect(whatsappInboxEventSchema.safeParse({ ...event, scope: 'thread' }).success).toBe(true);
+    expect(whatsappInboxEventSchema.safeParse({ ...event, scope: 'contact' }).success).toBe(false);
+    expect(whatsappInboxEventSchema.safeParse({ ...event, type: 'message.updated' }).success).toBe(
+      false,
+    );
+    expect(whatsappInboxEventSchema.safeParse({ ...event, conversation_id: 'not-a-uuid' }).success).toBe(
+      false,
+    );
   });
 });

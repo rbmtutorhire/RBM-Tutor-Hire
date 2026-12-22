@@ -1,6 +1,7 @@
 import {
   whatsappInboxMessageKindSchema,
   whatsappInboxMessageStatusSchema,
+  whatsappTemplateButtonSchema,
   type WhatsappConversation,
   type WhatsappConversationListQuery,
   type WhatsappConversationListResponse,
@@ -13,6 +14,7 @@ import {
   type WhatsappInboxMessage,
   type WhatsappInboxMedia,
   type WhatsappMediaRetryResponse,
+  type WhatsappTemplate,
 } from '@rbm/contracts';
 
 import type { Prisma } from '../../generated/prisma/client.js';
@@ -21,8 +23,8 @@ import { ApiError } from '../../lib/errors.js';
 import { presignObjectPreview, putObject } from '../../lib/storage.js';
 import {
   buildTemplateComponents,
-  hasDynamicUrlButton,
   renderTemplateBody,
+  resolveTemplateButtons,
   whatsappSenderFor,
 } from './broadcast.js';
 import {
@@ -31,10 +33,13 @@ import {
   type GraphSendResult,
   type WhatsappSender,
 } from './graph.js';
+import { getWhatsappAudienceId } from './audience-context.js';
+import { publishWhatsappInboxEvent } from './events.js';
 import {
   fetchInboundMedia,
   inboundMediaStorageKey,
 } from './media.js';
+import { getWhatsappAccountId } from './account-context.js';
 import { getResolvedWhatsappSettings } from './settings.js';
 
 type ConversationContact = {
@@ -72,6 +77,8 @@ type MessageRow = {
   sent_by: string | null;
   sent_at: Date;
   created_at: Date;
+  buttons: unknown;
+  template: { buttons: unknown } | null;
 };
 
 type NoteRow = {
@@ -143,6 +150,19 @@ function toInboxMedia(row: MessageRow, localUrl: string | null): WhatsappInboxMe
 function toInboxMessage(row: MessageRow, localUrl: string | null): WhatsappInboxMessage {
   const kind = whatsappInboxMessageKindSchema.safeParse(row.kind);
   const status = whatsappInboxMessageStatusSchema.safeParse(row.status);
+  const storedButtons = whatsappTemplateButtonSchema.array().safeParse(row.buttons);
+  const fallbackButtons =
+    row.kind === 'template' && row.template !== null
+      ? whatsappTemplateButtonSchema.array().safeParse(row.template.buttons)
+      : null;
+  const buttons =
+    row.kind === 'template'
+      ? storedButtons.success && storedButtons.data.length > 0
+        ? storedButtons.data
+        : fallbackButtons?.success
+          ? fallbackButtons.data
+          : []
+      : [];
 
   return {
     message_id: row.id,
@@ -150,6 +170,7 @@ function toInboxMessage(row: MessageRow, localUrl: string | null): WhatsappInbox
     kind: kind.success ? kind.data : 'unsupported',
     body: row.body,
     media: toInboxMedia(row, localUrl),
+    buttons,
     wamid: row.wamid,
     status: status.success ? status.data : null,
     error_code: row.error_code,
@@ -167,8 +188,25 @@ function toInboxNote(row: NoteRow): NoteRow & { note_id: string } {
   };
 }
 
+function inboxAudienceWhere(
+  query: Pick<WhatsappConversationListQuery, 'inbox_scope'>,
+): Prisma.wa_conversationsWhereInput {
+  if (query.inbox_scope === 'all') {
+    return {};
+  }
+
+  if (query.inbox_scope === 'unassigned') {
+    return { contact: { is: { audience_id: null } } };
+  }
+
+  return { contact: { is: { audience_id: getWhatsappAudienceId() } } };
+}
+
 function conversationWhere(query: WhatsappConversationListQuery, windowStart: Date) {
-  const clauses: Prisma.wa_conversationsWhereInput[] = [];
+  const clauses: Prisma.wa_conversationsWhereInput[] = [
+    { account_id: getWhatsappAccountId() },
+    inboxAudienceWhere(query),
+  ];
 
   if (query.q !== undefined) {
     clauses.push({
@@ -205,9 +243,13 @@ export async function listWhatsappConversations(
   query: WhatsappConversationListQuery,
 ): Promise<WhatsappConversationListResponse> {
   const now = new Date();
-  const settings = await getResolvedWhatsappSettings(db);
+  const settings = await getResolvedWhatsappSettings(db, getWhatsappAccountId());
   const windowStart = new Date(now.getTime() - settings.window_hours * 3_600_000);
   const where = conversationWhere(query, windowStart);
+  const scopeWhere = {
+    account_id: getWhatsappAccountId(),
+    ...inboxAudienceWhere(query),
+  };
 
   const [total, rows, unread, openWindowTotal] = await Promise.all([
     db.wa_conversations.count({ where }),
@@ -222,8 +264,16 @@ export async function listWhatsappConversations(
       skip: (query.page - 1) * query.limit,
       take: query.limit,
     }),
-    db.wa_conversations.aggregate({ _sum: { unread_count: true } }),
-    db.wa_conversations.count({ where: { last_inbound_at: { gte: windowStart } } }),
+    db.wa_conversations.aggregate({
+      where: scopeWhere,
+      _sum: { unread_count: true },
+    }),
+    db.wa_conversations.count({
+      where: {
+        ...scopeWhere,
+        last_inbound_at: { gte: windowStart },
+      },
+    }),
   ]);
 
   return {
@@ -246,9 +296,9 @@ export async function getWhatsappConversationThread(
 ): Promise<WhatsappConversationThreadResponse> {
   const now = new Date();
   const [settings, conversation] = await Promise.all([
-    getResolvedWhatsappSettings(db),
-    db.wa_conversations.findUnique({
-      where: { id: conversationId },
+    getResolvedWhatsappSettings(db, getWhatsappAccountId()),
+    db.wa_conversations.findFirst({
+      where: { id: conversationId, account_id: getWhatsappAccountId() },
       include: {
         contact: {
           select: { full_name: true, is_suppressed: true },
@@ -265,6 +315,7 @@ export async function getWhatsappConversationThread(
   const [messageRows, noteRows] = await Promise.all([
     db.wa_messages.findMany({
       where: {
+        account_id: getWhatsappAccountId(),
         conversation_id: conversationId,
         direction: { in: ['inbound', 'outbound'] },
         ...(beforeDate === null ? {} : { sent_at: { lt: beforeDate } }),
@@ -288,10 +339,16 @@ export async function getWhatsappConversationThread(
         sent_by: true,
         sent_at: true,
         created_at: true,
+        buttons: true,
+        template: { select: { buttons: true } },
       },
     }),
     db.wa_messages.findMany({
-      where: { conversation_id: conversationId, direction: 'note' },
+      where: {
+        account_id: getWhatsappAccountId(),
+        conversation_id: conversationId,
+        direction: 'note',
+      },
       orderBy: [{ sent_at: 'desc' }, { id: 'desc' }],
       take: notesPerPage,
       select: {
@@ -342,8 +399,8 @@ export async function createWhatsappConversationNote(
   conversationId: string,
   input: WhatsappConversationNoteCreate,
 ): Promise<WhatsappConversationNoteCreateResponse> {
-  const conversation = await db.wa_conversations.findUnique({
-    where: { id: conversationId },
+  const conversation = await db.wa_conversations.findFirst({
+    where: { id: conversationId, account_id: getWhatsappAccountId() },
     select: { id: true },
   });
 
@@ -353,6 +410,7 @@ export async function createWhatsappConversationNote(
 
   const note = await db.wa_messages.create({
     data: {
+      account_id: getWhatsappAccountId(),
       conversation_id: conversation.id,
       direction: 'note',
       kind: 'note',
@@ -361,6 +419,8 @@ export async function createWhatsappConversationNote(
       sent_at: new Date(),
     },
   });
+
+  publishWhatsappInboxEvent({ conversation_id: conversation.id, scope: 'thread' });
 
   return {
     note_id: note.id,
@@ -375,6 +435,7 @@ export async function deleteWhatsappConversationNote(
 ): Promise<void> {
   const deleted = await db.wa_messages.deleteMany({
     where: {
+      account_id: getWhatsappAccountId(),
       id: noteId,
       conversation_id: conversationId,
       direction: 'note',
@@ -384,6 +445,8 @@ export async function deleteWhatsappConversationNote(
   if (deleted.count === 0) {
     throw new ApiError('NOTE_NOT_FOUND', 'Note not found.');
   }
+
+  publishWhatsappInboxEvent({ conversation_id: conversationId, scope: 'thread' });
 }
 
 export async function retryWhatsappConversationMedia(
@@ -401,6 +464,7 @@ export async function retryWhatsappConversationMedia(
 ): Promise<WhatsappMediaRetryResponse> {
   const message = await db.wa_messages.findFirst({
     where: {
+      account_id: getWhatsappAccountId(),
       id: messageId,
       conversation_id: conversationId,
       direction: 'inbound',
@@ -440,6 +504,7 @@ export async function retryWhatsappConversationMedia(
           storage_key: null,
         },
       });
+      publishWhatsappInboxEvent({ conversation_id: conversationId, scope: 'thread' });
       throw new ApiError('MEDIA_EXPIRED', 'Meta no longer serves this media file.');
     }
 
@@ -451,6 +516,7 @@ export async function retryWhatsappConversationMedia(
           download_error_code: 'MEDIA_TOO_LARGE',
         },
       });
+      publishWhatsappInboxEvent({ conversation_id: conversationId, scope: 'thread' });
       throw new ApiError('MEDIA_TOO_LARGE', 'Media is larger than 16 MB.');
     }
 
@@ -458,6 +524,7 @@ export async function retryWhatsappConversationMedia(
       where: { id: message.id },
       data: { download_status: 'failed' },
     });
+    publishWhatsappInboxEvent({ conversation_id: conversationId, scope: 'thread' });
 
     return { download_status: 'failed' };
   }
@@ -475,6 +542,7 @@ export async function retryWhatsappConversationMedia(
       where: { id: message.id },
       data: { download_status: 'failed' },
     });
+    publishWhatsappInboxEvent({ conversation_id: conversationId, scope: 'thread' });
 
     return { download_status: 'failed' };
   }
@@ -487,6 +555,7 @@ export async function retryWhatsappConversationMedia(
       download_status: 'stored',
     },
   });
+  publishWhatsappInboxEvent({ conversation_id: conversationId, scope: 'thread' });
 
   return { download_status: 'stored' };
 }
@@ -496,13 +565,15 @@ export async function markWhatsappConversationRead(
   conversationId: string,
 ): Promise<void> {
   const updated = await db.wa_conversations.updateMany({
-    where: { id: conversationId },
+    where: { id: conversationId, account_id: getWhatsappAccountId() },
     data: { unread_count: 0 },
   });
 
   if (updated.count === 0) {
     throw new ApiError('CONVERSATION_NOT_FOUND', 'Conversation not found.');
   }
+
+  publishWhatsappInboxEvent({ conversation_id: conversationId, scope: 'inbox' });
 }
 
 export async function setWhatsappConversationState(
@@ -511,8 +582,8 @@ export async function setWhatsappConversationState(
   input: WhatsappConversationStateUpdate,
 ): Promise<WhatsappConversation> {
   const now = new Date();
-  const existing = await db.wa_conversations.findUnique({
-    where: { id: conversationId },
+  const existing = await db.wa_conversations.findFirst({
+    where: { id: conversationId, account_id: getWhatsappAccountId() },
     select: { id: true },
   });
 
@@ -521,7 +592,7 @@ export async function setWhatsappConversationState(
   }
 
   const [settings, conversation] = await Promise.all([
-    getResolvedWhatsappSettings(db),
+    getResolvedWhatsappSettings(db, getWhatsappAccountId()),
     db.wa_conversations.update({
       where: { id: conversationId },
       data: { is_open: input.is_open, updated_at: now },
@@ -532,6 +603,8 @@ export async function setWhatsappConversationState(
       },
     }),
   ]);
+
+  publishWhatsappInboxEvent({ conversation_id: conversationId, scope: 'inbox' });
 
   return toWhatsappConversation(conversation, settings.window_hours);
 }
@@ -574,9 +647,9 @@ export async function sendWhatsappConversationMessage(
 ): Promise<WhatsappConversationMessageSendResponse> {
   const now = options.now ?? new Date();
   const [settings, conversation] = await Promise.all([
-    getResolvedWhatsappSettings(db),
-    db.wa_conversations.findUnique({
-      where: { id: conversationId },
+    getResolvedWhatsappSettings(db, getWhatsappAccountId()),
+    db.wa_conversations.findFirst({
+      where: { id: conversationId, account_id: getWhatsappAccountId() },
       select: {
         id: true,
         phone_e164: true,
@@ -584,6 +657,7 @@ export async function sendWhatsappConversationMessage(
         contact: {
           select: {
             id: true,
+            audience_id: true,
             is_suppressed: true,
             last_marketing_sent_at: true,
             unanswered_marketing_count: true,
@@ -601,11 +675,25 @@ export async function sendWhatsappConversationMessage(
     throw new ApiError('CONTACT_SUPPRESSED', 'This contact opted out of WhatsApp messages.');
   }
 
+  if (conversation.contact.audience_id !== null) {
+    const contactAudience = await db.wa_audiences.findFirst({
+      where: { id: conversation.contact.audience_id, account_id: getWhatsappAccountId() },
+      select: { is_active: true },
+    });
+
+    if (contactAudience?.is_active === false) {
+      throw new ApiError('AUDIENCE_INACTIVE', 'This audience is inactive.');
+    }
+  }
+
   const health =
     settings.whatsapp_phone_number_id === null
       ? null
       : await db.wa_number_health.findFirst({
-          where: { phone_number_id: settings.whatsapp_phone_number_id },
+          where: {
+            account_id: getWhatsappAccountId(),
+            phone_number_id: settings.whatsapp_phone_number_id,
+          },
           orderBy: { checked_at: 'desc' },
           select: { is_send_blocked: true },
         });
@@ -617,6 +705,7 @@ export async function sendWhatsappConversationMessage(
   let kind: 'text' | 'template';
   let body: string;
   let templateId: string | null = null;
+  let buttons: WhatsappTemplate['buttons'] = [];
   let marketing = false;
   let templateSend: {
     name: string;
@@ -640,10 +729,11 @@ export async function sendWhatsappConversationMessage(
     kind = 'text';
     body = input.body;
   } else {
-    const template = await db.wa_templates.findUnique({
-      where: { id: input.template_id },
+    const template = await db.wa_templates.findFirst({
+      where: { id: input.template_id, account_id: getWhatsappAccountId() },
       select: {
         id: true,
+        audience_id: true,
         name: true,
         language: true,
         category: true,
@@ -662,6 +752,16 @@ export async function sendWhatsappConversationMessage(
       );
     }
 
+    if (
+      conversation.contact.audience_id === null ||
+      template.audience_id !== conversation.contact.audience_id
+    ) {
+      throw new ApiError(
+        'TEMPLATE_NOT_APPROVED',
+        'Choose an approved template assigned to this contact’s audience.',
+      );
+    }
+
     if (hasMediaTemplateHeader(template.header)) {
       throw new ApiError(
         'MEDIA_TEMPLATE_UNSUPPORTED',
@@ -669,10 +769,26 @@ export async function sendWhatsappConversationMessage(
       );
     }
 
-    if (hasDynamicUrlButton(template.buttons)) {
+    const parsedButtons = whatsappTemplateButtonSchema.array().safeParse(template.buttons);
+    const dynamicButtonIndices = parsedButtons.success
+      ? parsedButtons.data.flatMap((button, index) =>
+          button.type === 'URL' && button.url.trimEnd().endsWith('{{1}}') ? [index] : [],
+        )
+      : [];
+    const buttonIndices = input.button_variables.map((variable) => variable.button_index);
+    const buttonsValid =
+      parsedButtons.success &&
+      input.button_variables.length === dynamicButtonIndices.length &&
+      new Set(buttonIndices).size === buttonIndices.length &&
+      dynamicButtonIndices.every((index) => buttonIndices.includes(index)) &&
+      input.button_variables.every(
+        (variable) => variable.value.trim().length > 0 && !/\s/.test(variable.value),
+      );
+
+    if (!buttonsValid) {
       throw new ApiError(
         'TEMPLATE_VARIABLES_MISMATCH',
-        'This template needs a URL button value. Send it from a campaign instead.',
+        'Provide one value without spaces for every URL button in this template.',
       );
     }
 
@@ -703,16 +819,19 @@ export async function sendWhatsappConversationMessage(
       );
     }
 
+    const snapshotVariables = {
+      body: input.variables,
+      button: input.button_variables,
+    };
+
     kind = 'template';
     templateId = template.id;
     body = renderTemplateBody(template.body, input.variables);
+    buttons = resolveTemplateButtons(snapshotVariables, template.buttons);
     templateSend = {
       name: template.name,
       language: template.language,
-      components: buildTemplateComponents({
-        body: input.variables,
-        button: [],
-      }),
+      components: buildTemplateComponents(snapshotVariables, template.buttons),
     };
   }
 
@@ -763,10 +882,12 @@ export async function sendWhatsappConversationMessage(
 
     const created = await transaction.wa_messages.create({
       data: {
+        account_id: getWhatsappAccountId(),
         conversation_id: conversation.id,
         direction: 'outbound',
         kind,
         body,
+        buttons: buttons as unknown as Prisma.InputJsonValue,
         wamid: result.messageId,
         status: 'sent',
         template_id: templateId,
@@ -781,17 +902,13 @@ export async function sendWhatsappConversationMessage(
         last_sent_at: now,
         last_interaction_at: now,
         updated_at: now,
-        ...(marketing
-          ? {
-              last_marketing_sent_at: now,
-              unanswered_marketing_count: { increment: 1 },
-            }
-          : {}),
       },
     });
 
     return created;
   });
+
+  publishWhatsappInboxEvent({ conversation_id: conversation.id, scope: 'inbox' });
 
   const expiresAt = windowExpiry(conversation.last_inbound_at, settings.window_hours);
 

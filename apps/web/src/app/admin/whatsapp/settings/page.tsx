@@ -6,8 +6,8 @@ import type {
   WhatsappTemplateListQuery,
 } from '@rbm/contracts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, X } from 'lucide-react';
-import { useEffect, useState, type KeyboardEvent } from 'react';
+import { ExternalLink, Plus, X } from 'lucide-react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 
 import { AppShell } from '@/components/app-shell';
 import { RoleGuard } from '@/components/auth-guard';
@@ -19,7 +19,10 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useSnackbar } from '@/components/ui/snackbar';
+import { WhatsappAudienceManager } from '@/components/whatsapp/whatsapp-audience-manager';
 import { api, ApiError, fieldErrors } from '@/lib/api-client';
+import { whatsappAccountQueryKey, whatsappQueryKey } from '@/lib/whatsapp-query-keys';
+import { revealFirstError } from '@/lib/form-feedback';
 
 const numericFields = [
   { key: 'send_rate_per_second', label: 'Send rate per second', min: 1, max: 80 },
@@ -50,6 +53,16 @@ type SettingsForm = {
   whatsapp_verify_token: string;
   meta_graph_version: string;
 } & Record<NumericKey, string>;
+
+type CredentialKey = 'whatsapp_access_token' | 'whatsapp_app_secret' | 'whatsapp_verify_token';
+
+type ClearedCredentials = Record<CredentialKey, boolean>;
+
+const noCredentialsCleared: ClearedCredentials = {
+  whatsapp_access_token: false,
+  whatsapp_app_secret: false,
+  whatsapp_verify_token: false,
+};
 
 const templateQuery: WhatsappTemplateListQuery = {
   status: 'approved',
@@ -191,7 +204,7 @@ function TagListEditor({
           onKeyDown={handleKeyDown}
           onBlur={addDraft}
         />
-        <Button type="button" variant="outline" className="shrink-0" onClick={addDraft}>
+        <Button type="button" variant="outline" className="min-h-11 shrink-0" onClick={addDraft}>
           <Plus aria-hidden="true" className="size-4" />
           Add
         </Button>
@@ -203,13 +216,13 @@ function TagListEditor({
           values.map((value) => (
             <span
               key={value}
-              className="inline-flex min-h-8 items-center gap-1 rounded-full bg-subtle px-3 text-sm text-ink-secondary"
+              className="inline-flex min-h-11 items-center gap-1 rounded-full bg-subtle pl-3 text-sm text-ink-secondary"
             >
               {value}
               <button
                 type="button"
                 aria-label={`Remove ${value}`}
-                className="-mr-1 inline-flex size-6 items-center justify-center rounded-full hover:bg-line"
+                className="inline-flex size-11 items-center justify-center rounded-full hover:bg-line"
                 onClick={() => onChange(values.filter((item) => item !== value))}
               >
                 <X aria-hidden="true" className="size-3" />
@@ -233,8 +246,10 @@ function CredentialField({
   masked,
   source,
   value,
+  cleared,
   error,
   onChange,
+  onClearChange,
 }: {
   id: string;
   label: string;
@@ -242,29 +257,59 @@ function CredentialField({
   masked: string | null;
   source: string;
   value: string;
+  cleared: boolean;
   error?: string;
   onChange: (value: string) => void;
+  onClearChange: (cleared: boolean) => void;
 }) {
   return (
-    <FormField
-      id={id}
-      label={label}
-      error={error}
-      hint={
-        configured
-          ? `Configured as ${masked ?? 'a hidden value'}. Leave blank to keep it. ${source}`
-          : `Not configured. Leave blank to use env or remain unset. ${source}`
-      }
-    >
-      <Input
+    <div className="space-y-2">
+      <FormField
         id={id}
-        type="password"
-        autoComplete="new-password"
-        value={value}
-        placeholder={configured ? 'Leave blank to keep current value' : 'Not configured'}
-        onChange={(event) => onChange(event.target.value)}
-      />
-    </FormField>
+        label={label}
+        error={error}
+        hint={
+          cleared
+            ? `Will be cleared on save. The value falls back to env or remains unset. ${source}`
+            : configured
+              ? `Configured as ${masked ?? 'a hidden value'}. Leave blank to keep it. ${source}`
+              : `Not configured. Leave blank to use env or remain unset. ${source}`
+        }
+      >
+        <Input
+          id={id}
+          type="password"
+          autoComplete="new-password"
+          value={cleared ? '' : value}
+          disabled={cleared}
+          placeholder={
+            cleared
+              ? 'Stored value will be cleared'
+              : configured
+                ? 'Leave blank to keep current value'
+                : 'Not configured'
+          }
+          onChange={(event) => onChange(event.target.value)}
+        />
+      </FormField>
+      {configured ? (
+        <label className="flex min-h-11 cursor-pointer items-center gap-3 text-sm text-ink-secondary">
+          <input
+            type="checkbox"
+            className="size-5 rounded border-line-strong"
+            checked={cleared}
+            onChange={(event) => {
+              if (event.target.checked) {
+                onChange('');
+              }
+
+              onClearChange(event.target.checked);
+            }}
+          />
+          Clear stored credential
+        </label>
+      ) : null}
+    </div>
   );
 }
 
@@ -272,32 +317,62 @@ export default function WhatsAppSettingsPage() {
   const queryClient = useQueryClient();
   const { success } = useSnackbar();
   const [form, setForm] = useState<SettingsForm | null>(null);
+  const [baseline, setBaseline] = useState<SettingsForm | null>(null);
+  const [clearedCredentials, setClearedCredentials] =
+    useState<ClearedCredentials>(noCredentialsCleared);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saveError, setSaveError] = useState<string | null>(null);
+  const formRef = useRef<HTMLFormElement>(null);
 
   const settingsQuery = useQuery({
-    queryKey: ['admin', 'whatsapp', 'settings'],
+    queryKey: whatsappAccountQueryKey('settings'),
     queryFn: () => api.admin.whatsapp.settings.get(),
   });
 
   const templatesQuery = useQuery({
-    queryKey: ['admin', 'whatsapp', 'templates', templateQuery],
+    queryKey: whatsappQueryKey('templates', templateQuery),
     queryFn: () => api.admin.whatsapp.templates.list(templateQuery),
   });
 
   useEffect(() => {
-    if (settingsQuery.data !== undefined) {
-      setForm(settingsToForm(settingsQuery.data));
+    if (settingsQuery.data !== undefined && form === null) {
+      const next = settingsToForm(settingsQuery.data);
+      setForm(next);
+      setBaseline(next);
       setErrors({});
     }
-  }, [settingsQuery.data]);
+  }, [settingsQuery.data, form]);
+
+  const dirty =
+    form !== null &&
+    baseline !== null &&
+    (JSON.stringify(form) !== JSON.stringify(baseline) ||
+      Object.values(clearedCredentials).some(Boolean));
+
+  useEffect(() => {
+    if (!dirty) {
+      return;
+    }
+
+    function handleBeforeUnload(event: BeforeUnloadEvent): void {
+      event.preventDefault();
+      event.returnValue = '';
+    }
+
+    window.addEventListener('beforeunload', handleBeforeUnload);
+
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [dirty]);
 
   const saveMutation = useMutation({
     mutationFn: (body: WhatsappSettingsUpdate) => api.admin.whatsapp.settings.update(body),
     onSuccess: async (settings) => {
+      const next = settingsToForm(settings);
       setSaveError(null);
       setErrors({});
-      setForm(settingsToForm(settings));
+      setForm(next);
+      setBaseline(next);
+      setClearedCredentials(noCredentialsCleared);
       success('Settings saved');
       await queryClient.invalidateQueries({ queryKey: ['admin', 'whatsapp', 'settings'] });
     },
@@ -307,8 +382,15 @@ export default function WhatsAppSettingsPage() {
     },
   });
 
+  useEffect(() => {
+    if (saveError !== null) {
+      revealFirstError(formRef.current);
+    }
+  }, [saveError, errors]);
+
   function setField<K extends keyof SettingsForm>(key: K, value: SettingsForm[K]): void {
     setForm((current) => (current === null ? current : { ...current, [key]: value }));
+    setSaveError(null);
     setErrors((current) => {
       if (current[key] === undefined) {
         return current;
@@ -318,6 +400,11 @@ export default function WhatsAppSettingsPage() {
       delete next[key];
       return next;
     });
+  }
+
+  function setCredentialCleared(key: CredentialKey, cleared: boolean): void {
+    setClearedCredentials((current) => ({ ...current, [key]: cleared }));
+    setSaveError(null);
   }
 
   function buildUpdate(settingsForm: SettingsForm): WhatsappSettingsUpdate | null {
@@ -379,15 +466,21 @@ export default function WhatsAppSettingsPage() {
       meta_graph_version: graphVersion,
     };
 
-    if (settingsForm.whatsapp_access_token.trim() !== '') {
+    if (clearedCredentials.whatsapp_access_token) {
+      body.whatsapp_access_token = null;
+    } else if (settingsForm.whatsapp_access_token.trim() !== '') {
       body.whatsapp_access_token = settingsForm.whatsapp_access_token.trim();
     }
 
-    if (settingsForm.whatsapp_app_secret.trim() !== '') {
+    if (clearedCredentials.whatsapp_app_secret) {
+      body.whatsapp_app_secret = null;
+    } else if (settingsForm.whatsapp_app_secret.trim() !== '') {
       body.whatsapp_app_secret = settingsForm.whatsapp_app_secret.trim();
     }
 
-    if (settingsForm.whatsapp_verify_token.trim() !== '') {
+    if (clearedCredentials.whatsapp_verify_token) {
+      body.whatsapp_verify_token = null;
+    } else if (settingsForm.whatsapp_verify_token.trim() !== '') {
       body.whatsapp_verify_token = settingsForm.whatsapp_verify_token.trim();
     }
 
@@ -428,6 +521,8 @@ export default function WhatsAppSettingsPage() {
             </p>
           </header>
 
+          <WhatsappAudienceManager />
+
           {settingsQuery.isPending ? (
             <div className="space-y-4" aria-busy="true" aria-label="Loading settings">
               {Array.from({ length: 4 }, (_, index) => (
@@ -440,7 +535,7 @@ export default function WhatsAppSettingsPage() {
               <Button
                 type="button"
                 variant="outline"
-                className="mt-3"
+                className="mt-3 min-h-11"
                 onClick={() => void settingsQuery.refetch()}
               >
                 Retry
@@ -448,6 +543,7 @@ export default function WhatsAppSettingsPage() {
             </Alert>
           ) : settings === undefined || form === null ? null : (
             <form
+              ref={formRef}
               className="space-y-6 pb-24"
               onSubmit={(event) => {
                 event.preventDefault();
@@ -458,7 +554,8 @@ export default function WhatsAppSettingsPage() {
                 <CardHeader>
                   <h2 className="text-base font-semibold text-ink">Acknowledgement templates</h2>
                   <p className="text-sm text-ink-secondary">
-                    Only approved UTILITY templates can be used for STOP and START replies.
+                    Only approved UTILITY templates in the selected audience can be used for STOP
+                    and START replies.
                   </p>
                 </CardHeader>
                 <CardContent className="grid gap-4 sm:grid-cols-2">
@@ -502,7 +599,7 @@ export default function WhatsAppSettingsPage() {
                       <Button
                         type="button"
                         variant="outline"
-                        className="mt-3"
+                        className="mt-3 min-h-11"
                         onClick={() => void templatesQuery.refetch()}
                       >
                         Retry
@@ -677,8 +774,12 @@ export default function WhatsAppSettingsPage() {
                       masked={settings.whatsapp_access_token.masked}
                       source={sourceLabel(settings, 'whatsapp_access_token')}
                       value={form.whatsapp_access_token}
+                      cleared={clearedCredentials.whatsapp_access_token}
                       error={errors.whatsapp_access_token}
                       onChange={(value) => setField('whatsapp_access_token', value)}
+                      onClearChange={(cleared) =>
+                        setCredentialCleared('whatsapp_access_token', cleared)
+                      }
                     />
                     <CredentialField
                       id="settings-app-secret"
@@ -687,8 +788,12 @@ export default function WhatsAppSettingsPage() {
                       masked={settings.whatsapp_app_secret.masked}
                       source={sourceLabel(settings, 'whatsapp_app_secret')}
                       value={form.whatsapp_app_secret}
+                      cleared={clearedCredentials.whatsapp_app_secret}
                       error={errors.whatsapp_app_secret}
                       onChange={(value) => setField('whatsapp_app_secret', value)}
+                      onClearChange={(cleared) =>
+                        setCredentialCleared('whatsapp_app_secret', cleared)
+                      }
                     />
                     <CredentialField
                       id="settings-verify-token"
@@ -697,8 +802,12 @@ export default function WhatsAppSettingsPage() {
                       masked={settings.whatsapp_verify_token.masked}
                       source={sourceLabel(settings, 'whatsapp_verify_token')}
                       value={form.whatsapp_verify_token}
+                      cleared={clearedCredentials.whatsapp_verify_token}
                       error={errors.whatsapp_verify_token}
                       onChange={(value) => setField('whatsapp_verify_token', value)}
+                      onClearChange={(cleared) =>
+                        setCredentialCleared('whatsapp_verify_token', cleared)
+                      }
                     />
                     <FormField
                       id="settings-graph-version"
@@ -717,6 +826,25 @@ export default function WhatsAppSettingsPage() {
                 </CardContent>
               </Card>
 
+              <Card>
+                <CardContent className="space-y-2">
+                  <h2 className="text-base font-semibold text-ink">Permanent token</h2>
+                  <p className="text-sm text-ink-secondary">
+                    Tokens generated in Meta&apos;s API Setup expire after 24 hours. For production,
+                    create a System User token in Meta Business Settings.
+                  </p>
+                  <a
+                    href="https://developers.facebook.com/documentation/business-messaging/whatsapp/access-tokens"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex min-h-11 max-w-full items-center gap-1.5 rounded-sm text-sm font-semibold text-primary underline hover:text-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                  >
+                    <span className="min-w-0">Learn how to create a permanent token</span>
+                    <ExternalLink aria-hidden="true" className="size-4 shrink-0" />
+                  </a>
+                </CardContent>
+              </Card>
+
               {saveError !== null ? (
                 <Alert variant="error" title="Settings were not saved" className="mb-4">
                   {saveError}
@@ -724,19 +852,22 @@ export default function WhatsAppSettingsPage() {
               ) : null}
 
               <div className="sticky bottom-0 z-10 flex flex-wrap items-center justify-between gap-3 border-t border-line bg-surface/95 py-3 backdrop-blur">
-                <p className="text-xs text-ink-muted">
-                  {settings.updated_at === null
-                    ? 'Not saved in settings yet; values resolve from env and defaults.'
-                    : `Last saved ${new Intl.DateTimeFormat('en-IN', {
-                        dateStyle: 'medium',
-                        timeStyle: 'short',
-                        timeZone: 'Asia/Kolkata',
-                      }).format(new Date(settings.updated_at))} IST`}
+                <p className="text-xs text-ink-muted" aria-live="polite">
+                  {dirty
+                    ? 'Unsaved changes.'
+                    : settings.updated_at === null
+                      ? 'Not saved in settings yet; values resolve from env and defaults.'
+                      : `Last saved ${new Intl.DateTimeFormat('en-IN', {
+                          dateStyle: 'medium',
+                          timeStyle: 'short',
+                          timeZone: 'Asia/Kolkata',
+                        }).format(new Date(settings.updated_at))} IST`}
                 </p>
                 <Button
                   type="submit"
+                  className="min-h-11"
                   loading={saveMutation.isPending}
-                  disabled={saveMutation.isPending}
+                  disabled={saveMutation.isPending || !dirty}
                 >
                   Save changes
                 </Button>

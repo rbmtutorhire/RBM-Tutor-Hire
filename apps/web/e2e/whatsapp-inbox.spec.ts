@@ -48,6 +48,17 @@ test('whatsapp inbox notes and media stay usable at every breakpoint', async ({ 
   await page.getByRole('button', { name: /Open conversation with E2E WhatsApp Customer/ }).click();
   await expect(page.getByRole('heading', { name: 'E2E WhatsApp Customer' })).toBeVisible();
 
+  const chat = page.locator('.wa-chat-background');
+  await expect(chat).toBeVisible();
+  await expect(chat).toHaveCSS('background-color', 'rgb(239, 234, 226)');
+  await expect(chat.getByText('Can you share the fee details?').locator('..')).toHaveCSS(
+    'background-color',
+    'rgb(255, 255, 255)',
+  );
+  await expect(
+    chat.getByText('Yes, I am sending the current fee sheet now.').locator('..'),
+  ).toHaveCSS('background-color', 'rgb(217, 253, 211)');
+
   await page.getByRole('tab', { name: /Notes/ }).click();
   await expect(page.getByLabel('Internal note')).toBeVisible();
   await page.getByLabel('Internal note').fill(`E2E note ${project} ${Date.now()}`);

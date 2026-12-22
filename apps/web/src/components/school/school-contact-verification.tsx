@@ -3,7 +3,7 @@
 import type { SchoolSummary } from '@rbm/contracts';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2, Mail, MessageCircle } from 'lucide-react';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -11,6 +11,7 @@ import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { FormField } from '@/components/ui/form-field';
 import { Input } from '@/components/ui/input';
 import { ApiError, api } from '@/lib/api-client';
+import { revealFirstError } from '@/lib/form-feedback';
 
 function VerifiedBadge({ verified }: { verified: boolean }) {
   if (!verified) {
@@ -51,6 +52,7 @@ export function SchoolContactVerification({ school }: { school: SchoolSummary })
   const queryClient = useQueryClient();
   const [otp, setOtp] = useState('');
   const [otpError, setOtpError] = useState<string | null>(null);
+  const phoneSectionRef = useRef<HTMLElement>(null);
   const [phoneNotice, setPhoneNotice] = useState<string | null>(null);
   const [emailNotice, setEmailNotice] = useState<string | null>(null);
   const [watchingEmail, setWatchingEmail] = useState(false);
@@ -130,6 +132,15 @@ export function SchoolContactVerification({ school }: { school: SchoolSummary })
     },
   });
 
+  useEffect(() => {
+    if (otpError !== null) {
+      revealFirstError(phoneSectionRef.current);
+      window.setTimeout(() => {
+        document.getElementById('school-phone-otp')?.focus({ preventScroll: true });
+      }, 0);
+    }
+  }, [otpError]);
+
   function handleVerifyOtp(event: FormEvent<HTMLFormElement>): void {
     event.preventDefault();
 
@@ -163,7 +174,11 @@ export function SchoolContactVerification({ school }: { school: SchoolSummary })
           </Alert>
         ) : null}
 
-        <section className="space-y-4" aria-labelledby="school-phone-verification">
+        <section
+          ref={phoneSectionRef}
+          className="space-y-4"
+          aria-labelledby="school-phone-verification"
+        >
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="space-y-1">
               <h3

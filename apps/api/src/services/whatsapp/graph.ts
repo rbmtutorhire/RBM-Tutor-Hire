@@ -391,28 +391,39 @@ function numericThroughput(value: unknown): number | null {
   return null;
 }
 
+function nonEmptyString(value: unknown): string | null {
+  return typeof value === 'string' && value.length > 0 ? value : null;
+}
+
+function usesPortfolioMessagingLimit(version: string): boolean {
+  const major = Number(version.replace(/^v/i, '').split('.')[0]);
+  return Number.isFinite(major) && major >= 24;
+}
+
 export async function getPhoneNumberHealth(
   credentials: GraphCredentials,
   phoneNumberId: string,
 ): Promise<GraphPhoneNumberHealth> {
+  const portfolioLimit = usesPortfolioMessagingLimit(credentials.version);
   const response = await graphRequest<{
     quality_rating?: unknown;
     messaging_limit_tier?: unknown;
+    whatsapp_business_manager_messaging_limit?: unknown;
     throughput?: unknown;
   }>(credentials, encodeURIComponent(phoneNumberId), {
     method: 'GET',
-    query: { fields: 'quality_rating,messaging_limit_tier,throughput' },
+    query: {
+      fields: portfolioLimit
+        ? 'quality_rating,whatsapp_business_manager_messaging_limit,throughput'
+        : 'quality_rating,messaging_limit_tier,throughput',
+    },
   });
 
   return {
-    qualityRating:
-      typeof response.quality_rating === 'string' && response.quality_rating.length > 0
-        ? response.quality_rating
-        : null,
+    qualityRating: nonEmptyString(response.quality_rating),
     messagingLimitTier:
-      typeof response.messaging_limit_tier === 'string' && response.messaging_limit_tier.length > 0
-        ? response.messaging_limit_tier
-        : null,
+      nonEmptyString(response.whatsapp_business_manager_messaging_limit) ??
+      nonEmptyString(response.messaging_limit_tier),
     throughput: numericThroughput(response.throughput),
   };
 }

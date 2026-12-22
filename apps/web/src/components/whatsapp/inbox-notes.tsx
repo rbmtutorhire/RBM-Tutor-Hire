@@ -3,7 +3,7 @@
 import type { WhatsappInboxNote } from '@rbm/contracts';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { StickyNote, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -11,6 +11,7 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { ApiError, api } from '@/lib/api-client';
+import { revealFirstError } from '@/lib/form-feedback';
 
 const fullDateFormatter = new Intl.DateTimeFormat('en-IN', {
   dateStyle: 'medium',
@@ -29,6 +30,13 @@ export function InboxNotes({ conversationId, notes }: InboxNotesProps) {
   const [error, setError] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<WhatsappInboxNote | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+
+  useEffect(() => {
+    if (error !== null) {
+      revealFirstError(formRef.current);
+    }
+  }, [error]);
 
   const mutation = useMutation({
     mutationFn: (noteBody: string) =>
@@ -83,6 +91,7 @@ export function InboxNotes({ conversationId, notes }: InboxNotesProps) {
   return (
     <div className="flex min-h-full flex-col">
       <form
+        ref={formRef}
         className="sticky top-0 z-10 border-b border-line bg-surface p-2.5"
         onSubmit={(event) => {
           event.preventDefault();
@@ -101,7 +110,9 @@ export function InboxNotes({ conversationId, notes }: InboxNotesProps) {
           className="mt-1 min-h-16 text-xs"
           disabled={mutation.isPending}
           aria-invalid={error === null ? undefined : true}
-          aria-describedby={error === null ? 'inbox-note-count' : 'inbox-note-count inbox-note-error'}
+          aria-describedby={
+            error === null ? 'inbox-note-count' : 'inbox-note-count inbox-note-error'
+          }
           onChange={(event) => setBody(event.target.value)}
         />
         <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
@@ -111,7 +122,7 @@ export function InboxNotes({ conversationId, notes }: InboxNotesProps) {
           <Button
             type="submit"
             size="sm"
-            className="min-h-8 text-xs"
+            className="min-h-11 text-xs"
             loading={mutation.isPending}
             disabled={mutation.isPending}
           >
@@ -146,7 +157,7 @@ export function InboxNotes({ conversationId, notes }: InboxNotesProps) {
                 <button
                   type="button"
                   aria-label={`Delete note from ${fullDateFormatter.format(new Date(note.created_at))}`}
-                  className="-m-1 inline-flex size-7 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-danger-soft hover:text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                  className="-m-1 inline-flex size-11 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-danger-soft hover:text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
                   onClick={() => {
                     setDeleteError(null);
                     setDeleteTarget(note);

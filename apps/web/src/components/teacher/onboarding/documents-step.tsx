@@ -2,12 +2,13 @@
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'next/navigation';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 import { DocumentUpload } from '@/components/teacher/document-upload';
 import { Alert } from '@/components/ui/alert';
 import { PageLoader } from '@/components/ui/page-loader';
 import { api } from '@/lib/api-client';
+import { revealFirstError } from '@/lib/form-feedback';
 import {
   nextTeacherOnboardingStep,
   previousTeacherOnboardingStep,
@@ -36,6 +37,7 @@ export function DocumentsStep() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const [validationError, setValidationError] = useState<string | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
   const documentsQuery = useQuery({
     queryKey: ['teacher', 'documents'],
     queryFn: api.teacher.documents.list,
@@ -48,6 +50,7 @@ export function DocumentsStep() {
       setValidationError(
         'Upload a photo, a qualification certificate and a resume before saving and exiting.',
       );
+      revealFirstError(rootRef.current);
       return;
     }
 
@@ -75,7 +78,7 @@ export function DocumentsStep() {
   const ready = hasRequiredDocuments(documents);
 
   return (
-    <div className="space-y-6">
+    <div ref={rootRef} className="space-y-6">
       <Alert
         variant={ready ? 'success' : 'info'}
         title={ready ? 'All required documents uploaded' : 'Required for submission'}

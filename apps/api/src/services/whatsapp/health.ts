@@ -1,9 +1,12 @@
-import type { Logger } from 'pino';
+﻿import type { Logger } from 'pino';
 
 import { config } from '../../config.js';
 import type { Db } from '../../lib/db.js';
+import { getWhatsappAccountId } from './account-context.js';
 import { getPhoneNumberHealth, type GraphCredentials } from './graph.js';
 import { getResolvedWhatsappSettings } from './settings.js';
+
+export const healthStaleMs = 15 * 60 * 1000;
 
 export interface NumberHealthSyncResult {
   checked: boolean;
@@ -21,7 +24,8 @@ export async function syncNumberHealth(
   options: NumberHealthOptions,
 ): Promise<NumberHealthSyncResult> {
   const now = options.now ?? new Date();
-  const settings = await getResolvedWhatsappSettings(options.db);
+  const accountId = getWhatsappAccountId();
+  const settings = await getResolvedWhatsappSettings(options.db, accountId);
 
   if (config.WA_GRAPH_MODE === 'simulator') {
     return { checked: false, changed: false, paused: 0 };
@@ -46,7 +50,7 @@ export async function syncNumberHealth(
     ? `quality_rating_${qualityRating ?? 'UNKNOWN'}`
     : null;
   const latest = await options.db.wa_number_health.findFirst({
-    where: { phone_number_id: settings.whatsapp_phone_number_id },
+    where: { account_id: accountId, phone_number_id: settings.whatsapp_phone_number_id },
     orderBy: { checked_at: 'desc' },
   });
   const changed =
@@ -59,6 +63,7 @@ export async function syncNumberHealth(
   if (changed) {
     await options.db.wa_number_health.create({
       data: {
+        account_id: accountId,
         phone_number_id: settings.whatsapp_phone_number_id,
         quality_rating: qualityRating,
         messaging_limit_tier: health.messagingLimitTier,
@@ -79,7 +84,7 @@ export async function syncNumberHealth(
 
   if (blocked) {
     const result = await options.db.wa_campaigns.updateMany({
-      where: { status: 'running' },
+      where: { account_id: accountId, status: 'running' },
       data: {
         status: 'paused',
         paused_reason: 'quality_guard',

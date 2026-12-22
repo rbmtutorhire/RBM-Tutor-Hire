@@ -1,13 +1,13 @@
-# WhatsApp Broadcast Module — Schema
+﻿# WhatsApp Broadcast Module — Schema
 
 | Item | Details |
 | --- | --- |
-| Document | `docs/whatsapp/SCHEMA.md` v1.11 |
-| Status | v1.11 (2026-12-13) |
+| Document | `docs/whatsapp/SCHEMA.md` v1.19 |
+| Status | v1.19 (2026-12-21) |
 | Database | Same PostgreSQL instance as the main schema. Prisma Migrate owns the migration. |
 | Inherits | Conventions in `docs/SCHEMA.md` §0.3: UUID PKs from `gen_random_uuid()`, `TEXT` + `CHECK` instead of enums, `TIMESTAMP` without time zone |
 
-**One line:** twelve new tables, all prefixed `wa_`. No foreign key goes into or out of the marketplace tables.
+**One line:** fourteen new tables, all prefixed `wa_`. No foreign key goes into or out of the marketplace tables. Every business table is scoped by `account_id` (`W-D99`) and contacts, imports, templates and campaigns are additionally owned by an audience inside that account (`W-D100`).
 
 ## Doc set
 
@@ -20,28 +20,84 @@ Siblings in this module: `docs/whatsapp/README.md`, `docs/whatsapp/PRD.md`, `doc
 - Money stays out of the schema: conversation cost is not metered. Per-recipient message cost is out of scope.
 - Every table has `created_at TIMESTAMP NOT NULL DEFAULT now()`. `updated_at` exists only where marked and is maintained by Prisma.
 
-## 1. Table inventory (12)
+## 1. Table inventory (14)
 
 | # | Table | Purpose |
 | --- | --- | --- |
-| 1 | `wa_contacts` | Imported phone list with tags, attributes, opt-in, suppression |
-| 2 | `wa_imports` | One row per CSV import, with counts |
-| 3 | `wa_templates` | Local copy of Meta message templates and their components |
-| 4 | `wa_campaigns` | One broadcast: template, language, variable mapping, audience snapshot |
-| 5 | `wa_campaign_recipients` | Frozen per-recipient send row, with `wamid` and a one-way status |
-| 6 | `wa_conversations` | One thread per phone, with window and unread state |
-| 7 | `wa_messages` | Inbound and outbound messages, media references, notes |
-| 8 | `wa_number_health` | Quality rating and tier history, and the send-block flag |
-| 9 | `wa_webhook_events` | One row per accepted webhook event; the dedupe key for redeliveries |
-| 10 | `wa_outbound_queue` | Standalone system sends (STOP/START acknowledgements) waiting for the drip |
-| 11 | `wa_settings` | Single-row module settings: warnings, acknowledgement templates, send limits, credentials |
-| 12 | `wa_tags` | Reusable tag registry, including tags that currently have no active contacts |
+| 1 | `wa_accounts` | Brand accounts, default flag, timezone and webhook key |
+| 2 | `wa_contacts` | Imported phone list with tags, attributes, opt-in, suppression |
+| 3 | `wa_imports` | One row per CSV import, with counts |
+| 4 | `wa_templates` | Local copy of Meta message templates and their components |
+| 5 | `wa_campaigns` | One broadcast: template, language, variable mapping, audience snapshot |
+| 6 | `wa_campaign_recipients` | Frozen per-recipient send row, with `wamid` and a one-way status |
+| 7 | `wa_conversations` | One thread per account + phone, with window and unread state |
+| 8 | `wa_messages` | Inbound and outbound messages, media references, notes |
+| 9 | `wa_number_health` | Quality rating and tier history, and the send-block flag |
+| 10 | `wa_webhook_events` | One row per accepted webhook event; the dedupe key for redeliveries |
+| 11 | `wa_outbound_queue` | Standalone system sends (STOP/START acknowledgements) waiting for the drip |
+| 12 | `wa_settings` | One row per account: warnings, acknowledgement templates, send limits, credentials |
+| 13 | `wa_tags` | Reusable tag registry per account, including tags with no active contacts |
+| 14 | `wa_audiences` | Named audience inside an account, default flag and active flag (`W-D100`) |
+
+**Account scoping (`W-D99`):** every table below `wa_accounts` has `account_id UUID NOT NULL`, defaults to the seeded default account during migration, and has a `RESTRICT` FK to `wa_accounts(id)`. A plain index on `account_id` exists on each. Uniqueness that was global becomes account-scoped: contact phone, tag PK, import running lock, template name/language/version and live pending/approved rows, conversation contact, and settings (one row per account). `wamid` and `webhook_key` uniqueness stays global. The default account is seeded as `RBMTutorHire` (`00000000-0000-4000-8000-000000000001`, `Asia/Kolkata`).
+
+**Audience scoping (`W-D100`):** `wa_audiences` belongs to an account, and contacts, imports, templates and campaigns carry `audience_id UUID` with a `RESTRICT` FK to `wa_audiences(id)` and an `(account_id, audience_id)` index. Imports and campaigns require an audience; contacts and templates may be `NULL`, which means an unassigned inbound contact or an unassigned template. Conversations, messages, recipients and outbound-queue rows do not store `audience_id`: conversations follow their contact's current audience, while campaigns keep their own audience_id even if a contact is later moved. Phone, template name/version and tag uniqueness remain account-wide, not per-audience. The migration backfilled existing rows into each account's default `General` audience. Audience rows are never deleted; at least one active audience per account is enforced by the service, not by a database constraint.
+
+## 1a. `wa_accounts`
+
+| Column | Type | Null | Default | Notes |
+| --- | --- | --- | --- | --- |
+| `id` | UUID | no | `gen_random_uuid()` | PK |
+| `name` | TEXT | no | — | Trimmed, 1–80 chars, unique case-insensitively |
+| `webhook_key` | TEXT | no | — | 64 lowercase hex chars, unique, server-generated |
+| `timezone` | TEXT | no | `'Asia/Kolkata'` | IANA timezone name; drives per-account day boundaries |
+| `is_default` | BOOLEAN | no | `FALSE` | Exactly one default enforced by partial unique index |
+| `is_active` | BOOLEAN | no | `TRUE` | Inactive accounts block writes, sends and webhooks |
+| `created_at` | TIMESTAMP | no | `now()` | |
+| `updated_at` | TIMESTAMP | no | `now()` | |
+
+| Constraint | Definition |
+| --- | --- |
+| `wa_accounts_pkey` | `PRIMARY KEY (id)` |
+| `uq_wa_accounts_name` | `UNIQUE (name)` |
+| `uq_wa_accounts_webhook_key` | `UNIQUE (webhook_key)` |
+| `uq_wa_accounts_default` | `UNIQUE (is_default) WHERE is_default = TRUE` |
+| `chk_wa_accounts_name` | `name = btrim(name) AND char_length(name) BETWEEN 1 AND 80` |
+| `chk_wa_accounts_webhook_key` | `webhook_key ~ '^[a-f0-9]{64}$'` |
+| `chk_wa_accounts_timezone` | `timezone = btrim(timezone) AND char_length(timezone) BETWEEN 1 AND 64` |
+| `idx_wa_accounts_active_name` | `(is_active, name)` |
+
+Accounts are never hard-deleted. Deactivation pauses `running` campaigns with `paused_reason = 'operator'`; reactivation does not auto-resume them. Changing the default clears the previous default in the same transaction.
+
+## 1b. `wa_audiences`
+
+| Column | Type | Null | Default | Notes |
+| --- | --- | --- | --- | --- |
+| `id` | UUID | no | `gen_random_uuid()` | PK |
+| `account_id` | UUID | no | default account | FK `wa_accounts(id)` `RESTRICT` |
+| `name` | TEXT | no | - | Trimmed, 1-80 chars; unique case-insensitively per account (service check) |
+| `is_default` | BOOLEAN | no | `FALSE` | Exactly one default per account; cannot be changed through W46/W47 |
+| `is_active` | BOOLEAN | no | `TRUE` | Inactive audiences are read-only for creation/moves and block sends |
+| `created_at` | TIMESTAMP | no | `now()` | |
+| `updated_at` | TIMESTAMP | no | `now()` | |
+
+| Constraint | Definition |
+| --- | --- |
+| `wa_audiences_pkey` | `PRIMARY KEY (id)` |
+| `uq_wa_audiences_account_name` | `UNIQUE (account_id, name)` (case-insensitive duplicate guard also enforced by the service) |
+| `uq_wa_audiences_account_default` | `UNIQUE (account_id) WHERE is_default = TRUE` |
+| `idx_wa_audiences_account_active` | `(account_id, is_active)` |
+| `chk_wa_audiences_name` | `name = btrim(name) AND char_length(name) BETWEEN 1 AND 80` |
+
+Every account gets a `General` audience with `is_default = TRUE` when it is created; the migration seeds one per existing account and moves all existing contacts, imports, templates and campaigns into it. W45 lists audiences default-first then creation order. W46 creates an active non-default audience; W47 renames and/or activates/deactivates; W48 reassigns a template's `audience_id`. Deactivation is refused when it is the only active audience and otherwise pauses its `running` campaigns with `paused_reason = 'operator'` in the same transaction. Reactivation does not resume them. Audiences are never hard-deleted, and removing the last active audience is blocked by the service (`AUDIENCE_LAST_ACTIVE`).
 
 ## 2. `wa_contacts`
 
 | Column | Type | Null | Default | Notes |
 | --- | --- | --- | --- | --- |
 | `id` | UUID | no | `gen_random_uuid()` | PK |
+| `account_id` | UUID | no | default account | FK `wa_accounts(id)` `RESTRICT` |
+| `audience_id` | UUID | yes | — | FK `wa_audiences(id)` `RESTRICT`; `NULL` = unassigned inbound contact (`W-D100`) |
 | `phone_e164` | TEXT | no | — | Normalised `+<country><number>` |
 | `full_name` | TEXT | yes | — | Max 100 chars (`W-D64`) |
 | `email` | TEXT | yes | — | Lower-cased on write |
@@ -62,7 +118,9 @@ Constraints and indexes:
 
 | Name | Definition |
 | --- | --- |
-| `uq_wa_contacts_phone` | `UNIQUE (phone_e164)` |
+| `uq_wa_contacts_account_phone` | `UNIQUE (account_id, phone_e164)` |
+| `idx_wa_contacts_account` | `(account_id)` |
+| `idx_wa_contacts_account_audience` | `(account_id, audience_id)` |
 | `chk_wa_contacts_phone` | `phone_e164 ~ '^\+[1-9][0-9]{7,14}$'` |
 | `chk_wa_contacts_name_len` | `full_name IS NULL OR char_length(full_name) <= 100` |
 | `chk_wa_contacts_optin_source` | `opt_in_source IS NULL OR opt_in_source IN ('csv','manual','inbound_reply')` |
@@ -77,14 +135,14 @@ Columns added for sending guards (`W-D19`, `W-D20`, `W-D21`):
 | Column | Type | Null | Default | Notes |
 | --- | --- | --- | --- | --- |
 | `last_sent_at` | TIMESTAMP | yes | — | Any outbound message to this contact; used for the same-number gap and the marketing cap |
-| `last_marketing_sent_at` | TIMESTAMP | yes | — | Last MARKETING template send; used for the marketing cap (default 48 hours) |
-| `unanswered_marketing_count` | INTEGER | no | `0` | Marketing sends since the last inbound reply; 5 or more excludes the contact from marketing audiences |
+| `last_marketing_sent_at` | TIMESTAMP | yes | — | Last MARKETING template message delivered or read; used for the marketing cap (default 48 hours, `W-D86`) |
+| `unanswered_marketing_count` | INTEGER | no | `0` | Marketing messages delivered since the last inbound reply; 5 or more excludes the contact from marketing audiences |
 | `last_interaction_at` | TIMESTAMP | yes | — | Last inbound reply from the contact; drives pruning and the contact-list sort |
 
 Who writes the sending-guard columns:
 
-- The drip job (`W-J1`) sets `last_sent_at` on every successful send and `last_marketing_sent_at` when the template is MARKETING.
-- The webhook sets `last_interaction_at = now()` and `unanswered_marketing_count = 0` on every inbound message; `W-J1` increments `unanswered_marketing_count` on each MARKETING send.
+- The drip job (`W-J1`) sets `last_sent_at` when Meta accepts a send. `last_marketing_sent_at` and the `unanswered_marketing_count` increment are written by the webhook only when a MARKETING message first becomes `delivered` or `read` (`W-D86`), so a send that fails after acceptance does not count as exposure.
+- The webhook sets `last_interaction_at = now()` and `unanswered_marketing_count = 0` on every inbound message.
 - The webhook mirrors `last_inbound_at` onto the matching contact row.
 
 | Constraint | Definition |
@@ -98,14 +156,15 @@ The reusable tag registry. `wa_contacts.tags` remains the per-contact assignment
 
 | Column | Type | Null | Default | Notes |
 | --- | --- | --- | --- | --- |
-| `tag` | TEXT | no | — | PK; trimmed, lower-cased, 1–40 chars |
+| `account_id` | UUID | no | default account | FK `wa_accounts(id)` `RESTRICT` |
+| `tag` | TEXT | no | — | Part of composite PK; trimmed, lower-cased, 1–40 chars |
 | `color` | TEXT | yes | `NULL` | Optional chip colour: `neutral`, `primary`, `success`, `warning`, `danger`, `info` or `accent` |
 | `description` | TEXT | yes | `NULL` | Optional trimmed note, 1–120 chars |
 | `created_at` | TIMESTAMP | no | `now()` | |
 
 | Constraint | Definition |
 | --- | --- |
-| `wa_tags_pkey` | `PRIMARY KEY (tag)` |
+| `wa_tags_pkey` | `PRIMARY KEY (account_id, tag)` |
 | `wa_tags_tag_check` | `tag = lower(btrim(tag)) AND char_length(tag) BETWEEN 1 AND 40` |
 | `wa_tags_color_check` | `color IS NULL OR color IN ('neutral', 'primary', 'success', 'warning', 'danger', 'info', 'accent')` |
 | `wa_tags_description_check` | `description IS NULL OR char_length(btrim(description)) BETWEEN 1 AND 120` |
@@ -117,6 +176,8 @@ The reusable tag registry. `wa_contacts.tags` remains the per-contact assignment
 | Column | Type | Null | Default | Notes |
 | --- | --- | --- | --- | --- |
 | `id` | UUID | no | `gen_random_uuid()` | PK |
+| `account_id` | UUID | no | default account | FK `wa_accounts(id)` `RESTRICT` |
+| `audience_id` | UUID | no | — | FK `wa_audiences(id)` `RESTRICT`; import target (`W-D100`) |
 | `file_name` | TEXT | no | — | |
 | `file_size_bytes` | INTEGER | no | — | |
 | `mapping` | JSONB | no | — | Contact field → CSV header |
@@ -133,7 +194,8 @@ The reusable tag registry. `wa_contacts.tags` remains the per-contact assignment
 | Constraint | Definition |
 | --- | --- |
 | `chk_wa_imports_status` | `status IN ('running','completed','partial','failed')` |
-| `idx_wa_imports_running` | `UNIQUE (status) WHERE status = 'running'` (one import at a time) |
+| `uq_wa_imports_account_running` | `UNIQUE (account_id, status) WHERE status = 'running'` (one import at a time per account) |
+| `idx_wa_imports_account_audience` | `(account_id, audience_id)` |
 
 An import that has been `running` for more than 10 minutes with no `finished_at` is treated as crashed: the next import attempt first marks it `failed` and then proceeds. The lock never outlives 10 minutes.
 
@@ -142,6 +204,8 @@ An import that has been `running` for more than 10 minutes with no `finished_at`
 | Column | Type | Null | Default | Notes |
 | --- | --- | --- | --- | --- |
 | `id` | UUID | no | `gen_random_uuid()` | PK |
+| `account_id` | UUID | no | default account | FK `wa_accounts(id)` `RESTRICT` |
+| `audience_id` | UUID | yes | — | FK `wa_audiences(id)` `RESTRICT`; `NULL` = unassigned template (`W-D100`) |
 | `name` | TEXT | no | — | `^[a-z0-9_]{1,100}$` (`W-D64`) |
 | `language` | TEXT | no | `'en_US'` | `en`, `en_US`, `hi` |
 | `category` | TEXT | no | — | `MARKETING`, `UTILITY`, `AUTHENTICATION` |
@@ -162,16 +226,17 @@ An import that has been `running` for more than 10 minutes with no `finished_at`
 
 | Constraint | Definition |
 | --- | --- |
-| `uq_wa_templates_name_lang_version` | `UNIQUE (name, language, version)` |
+| `uq_wa_templates_account_name_lang_version` | `UNIQUE (account_id, name, language, version)` |
+| `uq_wa_templates_account_pending` | `UNIQUE (account_id, name, language) WHERE status = 'pending'` |
+| `uq_wa_templates_account_approved` | `UNIQUE (account_id, name, language) WHERE status = 'approved'` |
 | `uq_wa_templates_meta_id` | `UNIQUE (meta_template_id) WHERE meta_template_id IS NOT NULL` |
 | `chk_wa_templates_status` | `status IN ('draft','pending','approved','rejected','disabled')` |
 | `chk_wa_templates_category` | `category IN ('MARKETING','UTILITY','AUTHENTICATION')` |
 | `chk_wa_templates_rejection` | `status <> 'rejected' OR rejection_reason IS NOT NULL` |
 | `chk_wa_templates_approved_at` | `status <> 'approved' OR approved_at IS NOT NULL` |
 | `idx_wa_templates_status` | `(status, category)` |
-| `uq_wa_templates_live` | `UNIQUE (name, language) WHERE status IN ('pending','approved')` |
-
-Only one row per `(name, language)` may be live. `draft`, `rejected`, `disabled` and superseded rows are not live and may repeat. `TEMPLATE_NAME_TAKEN` therefore means a live row already exists for that name and language; a new `version` is allowed only when no live row holds the same name and language. On a successful Graph submit, the previous approved row becomes `disabled` and the new row becomes `pending` in the same transaction. If the Graph call fails, the old row stays approved; if the new row is rejected, the old row stays disabled (`W-D51`). A disabled row is kept for history and is skipped by `W-J2`.
+| `idx_wa_templates_account_audience` | `(account_id, audience_id)` |
+At most one `pending` and one `approved` row may exist for a name and language within an account. The two may coexist while a new version waits for Meta review. `draft`, `rejected`, `disabled` rows may repeat. `TEMPLATE_NAME_TAKEN` for a create without `based_on_template_id` means a `pending` or `approved` row already exists for that name and language. On `W10` success, the new row becomes `pending` and the previous approved row stays `approved`. On `APPROVED` sync, the previous approved row becomes `disabled` and the new row becomes `approved` in the same transaction. On rejection of a `pending` row, if no approved row exists, the latest lower-version `disabled` row is restored to `approved` (`W-D51`). A disabled row is kept for history and is skipped by `W-J2`.
 
 Meta `PAUSED` and `DISABLED` map to local `disabled`; `IN_APPEAL` maps to `pending`; a local `approved` row missing from Meta becomes `disabled` after one confirming sync (`W-D52`).
 
@@ -180,6 +245,8 @@ Meta `PAUSED` and `DISABLED` map to local `disabled`; `IN_APPEAL` maps to `pendi
 | Column | Type | Null | Default | Notes |
 | --- | --- | --- | --- | --- |
 | `id` | UUID | no | `gen_random_uuid()` | PK |
+| `account_id` | UUID | no | default account | FK `wa_accounts(id)` `RESTRICT` |
+| `audience_id` | UUID | no | — | FK `wa_audiences(id)` `RESTRICT`; campaign ownership, kept even if contacts move (`W-D100`) |
 | `name` | TEXT | no | — | Max 100 chars (`W-D64`) |
 | `template_id` | UUID | no | — | FK `wa_templates(id)`, `RESTRICT` |
 | `template_name` | TEXT | no | — | Snapshot at creation |
@@ -212,6 +279,7 @@ Meta `PAUSED` and `DISABLED` map to local `disabled`; `IN_APPEAL` maps to `pendi
 | `chk_wa_campaigns_non_opt_in` | `non_opt_in_included = 0 OR include_non_opt_in = TRUE` |
 | `idx_wa_campaigns_due` | `(status, scheduled_at) WHERE status IN ('scheduled','running')` |
 | `idx_wa_campaigns_usage_pause` | `(paused_at) WHERE status = 'paused' AND paused_reason = 'usage_guard'` |
+| `idx_wa_campaigns_account_audience` | `(account_id, audience_id)` |
 
 A due `scheduled` campaign remains `scheduled` while quality blocks sending or `sends_today` is at least 75% of the cap; `waiting_reason` is derived in the API, not stored (`W-D50`). A campaign ends `failed` only when it has at least one recipient and every terminal recipient is `failed`; otherwise it ends `completed` (`W-D62`).
 
@@ -220,6 +288,7 @@ A due `scheduled` campaign remains `scheduled` while quality blocks sending or `
 | Column | Type | Null | Default | Notes |
 | --- | --- | --- | --- | --- |
 | `id` | UUID | no | `gen_random_uuid()` | PK |
+| `account_id` | UUID | no | default account | FK `wa_accounts(id)` `RESTRICT` |
 | `campaign_id` | UUID | no | — | FK `wa_campaigns(id)` `CASCADE` |
 | `contact_id` | UUID | yes | — | FK `wa_contacts(id)` `SET NULL` (the snapshot keeps `phone_e164`) |
 | `phone_e164` | TEXT | no | — | Snapshot |
@@ -233,7 +302,7 @@ A due `scheduled` campaign remains `scheduled` while quality blocks sending or `
 | `error_message` | TEXT | yes | — | |
 | `attempts` | INTEGER | no | `0` | Automatic attempts; max 5 (`W-D49`) |
 | `retry_count` | INTEGER | no | `0` | Operator retries via W15; max 1 |
-| `claimed_at` | TIMESTAMP | yes | — | Set when a worker claims the row; a claim older than 10 minutes is eligible again (`W-D48`) |
+| `claimed_at` | TIMESTAMP | yes | — | Set when a worker claims the row; a claim older than 10 minutes is failed with `WA_SEND_UNKNOWN` instead of resent (`W-D84`) |
 | `next_attempt_at` | TIMESTAMP | no | `now()` | Earliest time a retry may run (`W-D49`) |
 | `queued_at` | TIMESTAMP | no | `now()` | |
 | `sent_at` | TIMESTAMP | yes | — | |
@@ -254,19 +323,20 @@ A due `scheduled` campaign remains `scheduled` while quality blocks sending or `
 | `idx_wa_recipients_claim` | `(campaign_id, claimed_at) WHERE status = 'queued'` |
 | `idx_wa_recipients_status` | `(campaign_id, status_rank)` |
 
-**One-way rule (enforced by the database):** every Meta status update is `UPDATE ... SET status=$s, status_rank=$r, status_at=now() WHERE id=$id AND status_rank < $r`. A late `delivered` after `read` matches zero rows and does nothing.
+**One-way rule (enforced by the database):** every Meta status update is `UPDATE ... SET status=$s, status_rank=$r, status_at=$event_at WHERE id=$id AND status_rank < $r`, where `$event_at` is the Meta status timestamp with receipt time as fallback and future values clamped to receipt time (`W-D93`). A late `delivered` after `read` matches zero rows and does nothing.
 
 The three sending-side outcomes rank above `read` so they always win over any Meta status. `failed` (4) is written by the sender for permanent errors and by `W-J1` when `attempts` reaches 5. `cancelled` (5) is written when a campaign is cancelled or, for `frequency_capped` (6), when the send-time cap check skips the row.
 
-A retryable failure sets `next_attempt_at` to now plus 1, 2, 4, 8 or 16 minutes for attempts 1–5; after the fifth attempt the row is `failed` (`W-D49`). A claim (set `claimed_at`) older than 10 minutes is eligible again and is not failed; two workers cannot send the same claimed row (`W-D48`).
+A retryable failure sets `next_attempt_at` to now plus 1, 2, 4, 8 or 16 minutes for attempts 1–5; after the fifth attempt the row is `failed` (`W-D49`). A claim (set `claimed_at`) older than 10 minutes is failed with `WA_SEND_UNKNOWN` (`attempts + 1`) instead of being resent, because Meta may already have accepted the message (`W-D84`); two workers cannot send the same claimed row (`W-D48`).
 
-**The only way back down** is W15 `retry_failed`: for rows whose status is `failed` or `frequency_capped` and `retry_count < 1`, it sets `status='queued', status_rank=0`, increments `retry_count`, and resets `attempts=0`, `claimed_at=NULL`, `next_attempt_at=now()`, `error_code=NULL` and `error_message=NULL`. This is a deliberate write that skips the one-way comparison; every other path uses it.
+**The only way back down** is W15 `retry_failed`: for rows whose status is `failed` or `frequency_capped` and `retry_count < 1`, it sets `status='queued', status_rank=0`, increments `retry_count`, and resets `attempts=0`, `claimed_at=NULL`, `next_attempt_at=now()`, `error_code=NULL`, `error_message=NULL`, `wamid=NULL`, `sent_at=NULL` and `status_at=now()` (`W-D85`). This is a deliberate write that skips the one-way comparison; every other path uses it. The old `wa_messages` row keeps its own `wamid` and status history, and webhook status events only match recipients with `status_rank >= 1`.
 
 ## 7. `wa_conversations`
 
 | Column | Type | Null | Default | Notes |
 | --- | --- | --- | --- | --- |
 | `id` | UUID | no | `gen_random_uuid()` | PK |
+| `account_id` | UUID | no | default account | FK `wa_accounts(id)` `RESTRICT` |
 | `contact_id` | UUID | no | — | FK `wa_contacts(id)` `RESTRICT` |
 | `phone_e164` | TEXT | no | — | Copied here for sorting |
 | `is_open` | BOOLEAN | no | `TRUE` | Operator-controlled; closing is manual |
@@ -280,7 +350,7 @@ A retryable failure sets `next_attempt_at` to now plus 1, 2, 4, 8 or 16 minutes 
 
 | Constraint | Definition |
 | --- | --- |
-| `uq_wa_conversations_contact` | `UNIQUE (contact_id)` |
+| `uq_wa_conversations_account_contact` | `UNIQUE (account_id, contact_id)` |
 | `chk_wa_conversations_unread` | `unread_count >= 0` |
 | `idx_wa_conversations_last` | `(last_message_at DESC NULLS LAST)` |
 | `idx_wa_conversations_window` | `(last_inbound_at DESC NULLS LAST)` |
@@ -294,6 +364,7 @@ The inbox filter maps to these fields: `window_open` is `last_inbound_at > now()
 | Column | Type | Null | Default | Notes |
 | --- | --- | --- | --- | --- |
 | `id` | UUID | no | `gen_random_uuid()` | PK |
+| `account_id` | UUID | no | default account | FK `wa_accounts(id)` `RESTRICT` |
 | `conversation_id` | UUID | no | — | FK `wa_conversations(id)` `CASCADE` |
 | `direction` | TEXT | no | — | `inbound`, `outbound`, `note` |
 | `kind` | TEXT | no | — | See `MESSAGES.md` §3 |
@@ -311,6 +382,7 @@ The inbox filter maps to these fields: `window_open` is `last_inbound_at > now()
 | `error_message` | TEXT | yes | — | Meta failure reason shown in the inbox |
 | `campaign_id` | UUID | yes | — | FK `wa_campaigns(id)` `SET NULL` |
 | `template_id` | UUID | yes | — | FK `wa_templates(id)` `SET NULL` |
+| `buttons` | JSONB | no | `'[]'` | Resolved template-button snapshot captured at send time; `[]` for non-template rows and legacy rows without one |
 | `sent_by` | TEXT | yes | — | Operator identity (`admin`) |
 | `sent_at` | TIMESTAMP | no | `now()` | Meta timestamp for inbound and outbound; local time for notes; thread cursor |
 | `created_at` | TIMESTAMP | no | `now()` | Row insert time |
@@ -334,6 +406,12 @@ Inbound media files are kept for 30 days (`W-D61`). After that `W-J4` deletes th
 ## 9. Relationships
 
 ```text
+wa_accounts 1 - N wa_contacts              (account_id, RESTRICT)
+wa_accounts 1 - N every other wa_ table    (account_id, RESTRICT)
+wa_audiences 1 - N wa_contacts             (audience_id, RESTRICT; nullable for unassigned)
+wa_audiences 1 - N wa_imports              (audience_id, RESTRICT)
+wa_audiences 1 - N wa_templates            (audience_id, RESTRICT; nullable for unassigned)
+wa_audiences 1 - N wa_campaigns            (audience_id, RESTRICT)
 wa_contacts 1 - N wa_campaign_recipients   (contact_id, SET NULL)
 wa_contacts 1 - 1 wa_conversations         (contact_id, RESTRICT)
 wa_templates 1 - N wa_campaigns            (template_id, RESTRICT)
@@ -352,19 +430,20 @@ No FK connects any `wa_` table to `users`, `teachers`, `schools`, `requirements`
 
 ## 10. Rules the database enforces
 
-1. A phone number exists once in `wa_contacts`.
+1. A phone number exists once per account in `wa_contacts`.
 2. A contact appears once per campaign.
 3. A `wamid` is unique across recipients and across messages.
 4. A recipient status only goes up, so a late receipt never overwrites a newer one. `failed`, `cancelled` and `frequency_capped` rank above `read`; only W15 `retry_failed` moves a row back to `queued`, and only once.
-5. Only one import may be `running` at a time; a stale lock expires after 10 minutes.
-6. Only one template may be live per name + language.
+5. Only one import may be `running` at a time per account; a stale lock expires after 10 minutes.
+6. At most one template may be `pending` and at most one may be `approved` per account + name + language; both may coexist while a new version awaits Meta review.
 7. A campaign that includes non-opted-in contacts must carry the acknowledgement.
 8. A suppressed contact always has a reason.
-9. An approved template is never changed in place. Editing a draft uses `PUT` while `status = 'draft'`; changing approved content creates a new `version`, and submitting it marks the previous approved row `disabled`. Any edited content needs fresh Meta approval.
+9. An approved template is never changed in place. Editing a draft uses `PUT` while `status = 'draft'`; changing approved content creates a new `version`, and submitting it leaves the previous approved row `approved` while the new row is `pending`. On Meta approval the new row becomes `approved` and the previous approved row becomes `disabled`; on rejection of a pending row with no approved row, the latest lower-version `disabled` row is restored. Any edited content needs fresh Meta approval (`W-D51`).
 10. A row with `is_send_blocked = TRUE` must carry a `blocked_reason`.
-11. `sends_today` is derived, not stored: count `wa_messages` with `direction = 'outbound'` and `sent_at` on or after 00:00 IST. `daily_cap` is the warm-up cap or the health tier. All outbound kinds count (`W-D44`).
-12. A claimed campaign or queue row older than 10 minutes may be claimed again; a retry is scheduled at `next_attempt_at` with 1/2/4/8/16-minute delays (`W-D48`, `W-D49`).
+11. `sends_today` is derived, not stored: count `wa_messages` for that account with `direction = 'outbound'` and `sent_at` on or after 00:00 in the account's timezone. `daily_cap` is the warm-up cap or the health tier. All outbound kinds count (`W-D44`).
+12. A claimed outbound-queue row older than 10 minutes may be claimed again; a stale claimed campaign recipient is failed as `WA_SEND_UNKNOWN` instead (`W-D84`). A retry is scheduled at `next_attempt_at` with 1/2/4/8/16-minute delays (`W-D48`, `W-D49`).
 13. Contact names, tags, notes, template names, campaign names, inbox text and CSV size respect the limits in `W-D64`. The database enforces the name, note and campaign-name limits; the API enforces the rest.
+14. Every account has exactly one default audience and at least one active audience (service-enforced). Audience names are unique case-insensitively per account. Imports and campaigns must belong to an audience; contacts and templates may be unassigned. Contacts, imports, templates and campaigns can reference only an audience in the same account (validated by the API). A contact's phone stays unique across the whole account, and template names/versions stay unique across the whole account, not per audience (`W-D100`).
 
 ## 11. `wa_number_health`
 
@@ -373,6 +452,7 @@ The number-level state the quality guard needs (`W-D18`). One row per check that
 | Column | Type | Null | Default | Notes |
 | --- | --- | --- | --- | --- |
 | `id` | UUID | no | `gen_random_uuid()` | PK |
+| `account_id` | UUID | no | default account | FK `wa_accounts(id)` `RESTRICT` |
 | `phone_number_id` | TEXT | no | — | Meta sender id |
 | `quality_rating` | TEXT | yes | — | `GREEN`, `YELLOW`, `RED` |
 | `messaging_limit_tier` | TEXT | yes | — | Meta tier name, as returned |
@@ -397,6 +477,7 @@ Gives the webhook its own dedupe key, so two concurrent redeliveries cannot both
 | Column | Type | Null | Default | Notes |
 | --- | --- | --- | --- | --- |
 | `id` | UUID | no | `gen_random_uuid()` | PK |
+| `account_id` | UUID | no | default account | FK `wa_accounts(id)` `RESTRICT` |
 | `event_key` | TEXT | no | — | Event type plus payload ids, e.g. `messages:status:wamid:status` |
 | `event_type` | TEXT | no | — | `message`, `status` |
 | `received_at` | TIMESTAMP | no | `now()` | |
@@ -415,6 +496,7 @@ Standalone system sends that are not campaign recipients (`W-D38`). The webhook 
 | Column | Type | Null | Default | Notes |
 | --- | --- | --- | --- | --- |
 | `id` | UUID | no | `gen_random_uuid()` | PK |
+| `account_id` | UUID | no | default account | FK `wa_accounts(id)` `RESTRICT` |
 | `conversation_id` | UUID | no | — | FK `wa_conversations(id)` `CASCADE` |
 | `contact_id` | UUID | no | — | FK `wa_contacts(id)` `RESTRICT` |
 | `template_id` | UUID | yes | — | FK `wa_templates(id)` `SET NULL` |
@@ -442,12 +524,13 @@ The queue is only used for acknowledgements in v1. Manual inbox sends remain syn
 
 ## 14. `wa_settings`
 
-One row holds module configuration (`W-D39`). A column that is `NULL` or an empty string falls back to the matching env var, then the documented default.
+One row per account holds module configuration (`W-D39`, `W-D99`). A column that is `NULL` or an empty string falls back to the matching env var, then the documented default. Settings and credentials are resolved for the account selected in the API request or by the account's webhook key.
 
 | Column | Type | Null | Default | Notes |
 | --- | --- | --- | --- | --- |
 | `id` | UUID | no | `gen_random_uuid()` | PK |
-| `singleton` | BOOLEAN | no | `TRUE` | Enforces one row |
+| `account_id` | UUID | no | default account | FK `wa_accounts(id)` `RESTRICT`; unique, one settings row per account |
+| `singleton` | BOOLEAN | no | `TRUE` | Retained for historical compatibility; uniqueness is now per `account_id` |
 | `promotional_words` | TEXT[] | no | `'{}'` | Warning list (`W-D24`) |
 | `short_link_domains` | TEXT[] | no | `'{}'` | Warning list (`W-D24`) |
 | `optout_words` | TEXT[] | no | `'{stop,unsubscribe}'` | Exact-message opt-out words, lower-case (`W-D59`) |
@@ -476,12 +559,12 @@ One row holds module configuration (`W-D39`). A column that is `NULL` or an empt
 
 | Constraint | Definition |
 | --- | --- |
-| `uq_wa_settings_singleton` | `UNIQUE (singleton)` |
+| `uq_wa_settings_account` | `UNIQUE (account_id)` |
 | `chk_wa_settings_rates` | `(send_rate_per_second IS NULL OR send_rate_per_second BETWEEN 1 AND 80) AND (send_burst IS NULL OR send_burst BETWEEN 1 AND 80)` |
 | `chk_wa_settings_drip` | `drip_interval_ms IS NULL OR drip_interval_ms BETWEEN 1000 AND 30000` |
 | `chk_wa_settings_caps` | `(marketing_cap_hours IS NULL OR marketing_cap_hours BETWEEN 1 AND 168) AND (window_hours IS NULL OR window_hours BETWEEN 1 AND 168)` |
 
-Credentials are stored plain text at rest by operator decision (`W-D39`). `W29` returns `configured` flags and masked suffixes only; `W30` accepts replacements.
+Credentials are encrypted at rest with AES-256-GCM (`enc:v1:` format, `W-D99`); legacy plaintext rows remain readable and are encrypted at startup or on the next save. `W29` returns `configured` flags and masked suffixes only; `W30` accepts replacements.
 
 ## 15. Migration plan
 
@@ -495,6 +578,8 @@ Credentials are stored plain text at rest by operator decision (`W-D39`). `W29` 
 | `20261213120000_wa_media_download_attempts` | Adds `wa_messages.download_attempts`, `download_error_code` and `chk_wa_messages_download_attempts` for `W-J3`. No data migration. |
 | `20261213130000_wa_message_errors` | Adds `wa_messages.error_code` and `error_message` so the inbox can show why an outbound send failed. No data migration. |
 | `20261213140000_wa_tag_metadata` | Adds `wa_tags.color` and `description` with `wa_tags_color_check` and `wa_tags_description_check` for tag metadata. No data migration. |
+| `20261220120000_wa_message_buttons` | Adds `wa_messages.buttons JSONB NOT NULL DEFAULT '[]'` for the resolved template-button snapshot. No data migration. |
+| `20261220140000_wa_accounts` | Creates `wa_accounts`, seeds the default `RBMTutorHire` account, adds `account_id` to all twelve business tables, backfills existing rows to the default account, scopes unique/lock constraints per account, and adds account indexes/FKs (`W-D99`). |
 
 Rules:
 
@@ -518,5 +603,12 @@ Rules:
 | v1.10 | 2026-12-13 | Added `wa_messages.download_attempts` and `download_error_code` for `W-J3` automatic media retries. |
 | v1.11 | 2026-12-13 | Added `wa_messages.error_code` and `error_message` so failed outbound messages surface Meta's reason in the inbox. |
 | v1.12 | 2026-12-13 | Added `wa_tags.color` and `wa_tags.description` with their checks for tag metadata and W31/W32/W33. |
+| v1.13 | 2026-12-16 | Campaign recipients: a claim older than 10 minutes is failed with `WA_SEND_UNKNOWN` instead of being resent (`W-D84`). |
+| v1.14 | 2026-12-16 | `retry_failed` also clears `wamid` and `sent_at` and resets `status_at`; status webhooks only match recipients with `status_rank >= 1` (`W-D85`). |
+| v1.15 | 2026-12-16 | Marketing exposure (`last_marketing_sent_at`, `unanswered_marketing_count`) is recorded on first `delivered`/`read`, not on send acceptance (`W-D86`). |
 | v1.5 | 2026-12-11 | Final pre-implementation pass: `claimed_at` and `next_attempt_at`, campaign `paused_at`, partial-import counts with `updated` removed, template name/status notes, 30-day health/media retention, 15-minute health staleness, 7-day queue purge, opt-out/opt-in word lists, `drip_batch_size` removed, window/cap ranges 1–168, and input limits. |
+| v1.16 | 2026-12-20 | Added `wa_messages.buttons` for the resolved template-button snapshot stored at send time. |
+| v1.17 | 2026-12-20 | Split the template live unique index into separate `pending` and `approved` partial indexes so an approved version and a pending new version can coexist (`W-D51`). |
+| v1.18 | 2026-12-20 | Added `wa_accounts` (13 tables) and `account_id` scoping on all business tables, per-account constraints/indexes, one settings row per account, encrypted credentials, and migration `20261220140000_wa_accounts` (`W-D99`). |
+| v1.19 | 2026-12-21 | Added `wa_audiences` (14 tables) and `audience_id` ownership on contacts (nullable), imports, templates (nullable) and campaigns, with indexes, FKs and `20261221120000_wa_audiences` backfill into each account's default `General` audience (`W-D100`). |
 

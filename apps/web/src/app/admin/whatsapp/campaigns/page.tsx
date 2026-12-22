@@ -19,7 +19,9 @@ import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { useSnackbar } from '@/components/ui/snackbar';
 import { CampaignNoteBadge, CampaignStatusPill } from '@/components/whatsapp/campaign-status';
+import { useWhatsappAccount } from '@/components/whatsapp/whatsapp-account-provider';
 import { api } from '@/lib/api-client';
+import { whatsappAccountQueryKey, whatsappQueryKey } from '@/lib/whatsapp-query-keys';
 
 const dateFormatter = new Intl.DateTimeFormat('en-IN', {
   dateStyle: 'medium',
@@ -33,7 +35,7 @@ const statusOptions: Array<{ value: '' | WhatsappCampaignStatus; label: string }
   { value: 'scheduled', label: 'Scheduled' },
   { value: 'running', label: 'Running' },
   { value: 'paused', label: 'Paused' },
-  { value: 'completed', label: 'Completed' },
+  { value: 'completed', label: 'Processed' },
   { value: 'cancelled', label: 'Cancelled' },
   { value: 'failed', label: 'Failed' },
 ];
@@ -161,30 +163,50 @@ export default function WhatsAppCampaignsPage() {
     setPage(1);
   }, [searchTerm, status, createdFrom, createdTo, scheduledFrom, scheduledTo]);
 
+  const createdRangeError = createdFrom !== '' && createdTo !== '' && createdFrom > createdTo;
+  const scheduledRangeError =
+    scheduledFrom !== '' && scheduledTo !== '' && scheduledFrom > scheduledTo;
+  const dateRangeError = createdRangeError
+    ? '"Created from" must be on or before "Created to".'
+    : scheduledRangeError
+      ? '"Scheduled from" must be on or before "Scheduled to".'
+      : null;
+
   const query: WhatsappCampaignListQuery = {
     page,
     limit: 20,
     ...(status === '' ? {} : { status }),
     ...(searchTerm === '' ? {} : { q: searchTerm }),
-    ...(istStart(createdFrom) === undefined ? {} : { created_from: istStart(createdFrom) }),
-    ...(istEnd(createdTo) === undefined ? {} : { created_to: istEnd(createdTo) }),
-    ...(istStart(scheduledFrom) === undefined ? {} : { scheduled_from: istStart(scheduledFrom) }),
-    ...(istEnd(scheduledTo) === undefined ? {} : { scheduled_to: istEnd(scheduledTo) }),
+    ...(createdRangeError || istStart(createdFrom) === undefined
+      ? {}
+      : { created_from: istStart(createdFrom) }),
+    ...(createdRangeError || istEnd(createdTo) === undefined
+      ? {}
+      : { created_to: istEnd(createdTo) }),
+    ...(scheduledRangeError || istStart(scheduledFrom) === undefined
+      ? {}
+      : { scheduled_from: istStart(scheduledFrom) }),
+    ...(scheduledRangeError || istEnd(scheduledTo) === undefined
+      ? {}
+      : { scheduled_to: istEnd(scheduledTo) }),
   };
 
   const campaignsQuery = useQuery({
-    queryKey: ['admin', 'whatsapp', 'campaigns', query],
+    queryKey: whatsappQueryKey('campaigns', query),
     queryFn: () => api.admin.whatsapp.campaigns.list(query),
     placeholderData: (previous) => previous,
   });
 
   const summaryQuery = useQuery({
-    queryKey: ['admin', 'whatsapp', 'summary'],
+    queryKey: whatsappAccountQueryKey('summary'),
     queryFn: api.admin.whatsapp.summary,
     refetchInterval: 60_000,
   });
 
-  const blocked = summaryQuery.data?.is_send_blocked === true;
+  const { selectedAudience } = useWhatsappAccount();
+  const summaryBlocked = summaryQuery.data?.is_send_blocked === true;
+  const inactiveAudience = selectedAudience?.is_active === false;
+  const blocked = summaryBlocked || inactiveAudience;
   const items = campaignsQuery.data?.items ?? [];
   const pagination = campaignsQuery.data?.pagination;
   const filtersActive =
@@ -267,13 +289,22 @@ export default function WhatsAppCampaignsPage() {
             )}
           </header>
 
-          {blocked ? (
+          {summaryBlocked ? (
             <Alert variant="warning" title="New broadcasts are paused">
               <p className="flex items-start gap-2">
                 <AlertTriangle aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
                 The number quality is not GREEN. Running campaigns were paused and a new broadcast
                 cannot start until quality returns. Sync number health from a campaign detail page
                 or the overview.
+              </p>
+            </Alert>
+          ) : null}
+
+          {inactiveAudience ? (
+            <Alert variant="warning" title="This audience is inactive">
+              <p>
+                Its campaigns and history stay available, but running campaigns are paused and new
+                broadcasts are blocked until it is activated again in Settings → Audiences.
               </p>
             </Alert>
           ) : null}
@@ -373,6 +404,8 @@ export default function WhatsAppCampaignsPage() {
                     className="mt-1"
                     type="date"
                     value={createdTo}
+                    aria-invalid={createdRangeError ? true : undefined}
+                    aria-describedby={createdRangeError ? 'campaign-date-range-error' : undefined}
                     onChange={(event) => setCreatedTo(event.target.value)}
                   />
                 </div>
@@ -403,9 +436,20 @@ export default function WhatsAppCampaignsPage() {
                     className="mt-1"
                     type="date"
                     value={scheduledTo}
+                    aria-invalid={scheduledRangeError ? true : undefined}
+                    aria-describedby={scheduledRangeError ? 'campaign-date-range-error' : undefined}
                     onChange={(event) => setScheduledTo(event.target.value)}
                   />
                 </div>
+                {dateRangeError === null ? null : (
+                  <p
+                    id="campaign-date-range-error"
+                    role="alert"
+                    className="text-sm font-semibold text-danger sm:col-span-2 xl:col-span-5"
+                  >
+                    {dateRangeError} The invalid range is ignored until it is fixed.
+                  </p>
+                )}
               </div>
             </CardContent>
           </Card>
@@ -548,7 +592,7 @@ export default function WhatsAppCampaignsPage() {
                               type="button"
                               variant="ghost"
                               size="sm"
-                              className="min-h-9 px-2 text-primary"
+                              className="min-h-11 px-2 text-primary"
                               onClick={() => void copyCampaignId(campaign)}
                             >
                               <Copy aria-hidden="true" className="size-4" />
@@ -558,7 +602,7 @@ export default function WhatsAppCampaignsPage() {
                               type="button"
                               variant="outline"
                               size="sm"
-                              className="min-h-9 px-2"
+                              className="min-h-11 px-2"
                               loading={exportingId === campaign.campaign_id}
                               onClick={() => void exportCampaign(campaign)}
                             >

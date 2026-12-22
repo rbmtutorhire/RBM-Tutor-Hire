@@ -3,16 +3,24 @@
 import { useQuery } from '@tanstack/react-query';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 
 import { useAuth } from '@/components/auth-provider';
 import { Button } from '@/components/ui/button';
 import { Logo } from '@/components/ui/logo';
+import { WhatsappAccountMenu } from '@/components/whatsapp/whatsapp-account-menu';
+import { WhatsappAccountSwitcher } from '@/components/whatsapp/whatsapp-account-switcher';
+import { WhatsappAudienceSwitcher } from '@/components/whatsapp/whatsapp-audience-switcher';
+import { WhatsappInboxEventsBridge } from '@/components/whatsapp/whatsapp-inbox-events';
+import { WhatsappMobileContext } from '@/components/whatsapp/whatsapp-mobile-context';
 import { api } from '@/lib/api-client';
 import { roleHome, roleLabel } from '@/lib/routes';
+import { whatsappAccountQueryKey } from '@/lib/whatsapp-query-keys';
 
 const teacherLinks = [
   { href: '/teacher', label: 'Dashboard' },
+  { href: '/teacher/requests', label: 'Requests' },
+  { href: '/teacher/responses', label: 'Responses' },
   { href: '/onboarding/teacher', label: 'Onboarding' },
 ] as const;
 
@@ -21,6 +29,7 @@ const adminLinks = [
   { href: '/admin/teachers', label: 'Teachers' },
   { href: '/admin/schools', label: 'Schools' },
   { href: '/admin/requirements', label: 'Requirements' },
+  { href: '/admin/requests', label: 'Requests' },
   { href: '/admin/masters', label: 'Masters' },
   { href: '/admin/onboarding/funnel', label: 'Funnel' },
 ] as const;
@@ -31,10 +40,18 @@ const whatsappMarketingLinks = [
   { href: '/admin/whatsapp/templates', label: 'Templates' },
   { href: '/admin/whatsapp/campaigns', label: 'Campaigns' },
   { href: '/admin/whatsapp/inbox', label: 'Inbox' },
+  { href: '/admin/whatsapp/accounts', label: 'Accounts' },
   { href: '/admin/whatsapp/settings', label: 'Settings' },
 ] as const;
 
 const marketingRoot = '/admin/whatsapp';
+
+const audienceScopedPrefixes = [
+  '/admin/whatsapp/contacts',
+  '/admin/whatsapp/templates',
+  '/admin/whatsapp/campaigns',
+  '/admin/whatsapp/inbox',
+];
 
 const schoolLinks = [
   { href: '/school', label: 'Dashboard' },
@@ -55,25 +72,94 @@ export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const [signingOut, setSigningOut] = useState(false);
   const inMarketing = pathname.startsWith(marketingRoot);
+  const audienceScoped = audienceScopedPrefixes.some((prefix) => pathname.startsWith(prefix));
   const meQuery = useQuery({
     queryKey: ['me'],
     queryFn: api.me.get,
     enabled: user?.role === 'school',
   });
   const marketingSummaryQuery = useQuery({
-    queryKey: ['admin', 'whatsapp', 'summary'],
+    queryKey: whatsappAccountQueryKey('summary'),
     queryFn: api.admin.whatsapp.summary,
     enabled: user?.role === 'admin' && inMarketing,
-    refetchInterval: 60_000,
+    refetchInterval: () =>
+      typeof document !== 'undefined' && document.visibilityState === 'visible' ? 60_000 : false,
+    refetchIntervalInBackground: false,
   });
   const schoolNeedsOnboarding =
     user?.role === 'school' &&
     meQuery.data?.school !== undefined &&
     meQuery.data.school.submitted_at === null;
+  const navRef = useRef<HTMLElement>(null);
+  const [navOverflow, setNavOverflow] = useState({ left: false, right: false });
+
+  const updateNavOverflow = useCallback(() => {
+    const nav = navRef.current;
+
+    if (nav === null) {
+      return;
+    }
+
+    const left = nav.scrollLeft > 1;
+    const right = nav.scrollLeft + nav.clientWidth < nav.scrollWidth - 1;
+
+    setNavOverflow((current) =>
+      current.left === left && current.right === right ? current : { left, right },
+    );
+  }, []);
+
+  const revealActiveNav = useCallback(() => {
+    const nav = navRef.current;
+    const active = nav?.querySelector<HTMLElement>('[aria-current="page"]');
+
+    if (nav === null || nav === undefined || active === null || active === undefined) {
+      return;
+    }
+
+    const navRect = nav.getBoundingClientRect();
+
+    if (navRect.width === 0) {
+      return;
+    }
+
+    const activeRect = active.getBoundingClientRect();
+    const maxScroll = Math.max(0, nav.scrollWidth - nav.clientWidth);
+    const target =
+      nav.scrollLeft + (activeRect.left - navRect.left) - (navRect.width - activeRect.width) / 2;
+
+    nav.scrollLeft = Math.min(Math.max(0, target), maxScroll);
+  }, []);
+
+  useEffect(() => {
+    revealActiveNav();
+    updateNavOverflow();
+
+    const nav = navRef.current;
+    const observer =
+      nav !== null && typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver(() => {
+            revealActiveNav();
+            updateNavOverflow();
+          })
+        : null;
+
+    if (nav !== null) {
+      observer?.observe(nav);
+    }
+
+    window.addEventListener('resize', updateNavOverflow);
+
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', updateNavOverflow);
+    };
+  }, [inMarketing, pathname, revealActiveNav, updateNavOverflow, user?.role]);
 
   if (user === null) {
     return null;
   }
+
+  const marketingHeader = user.role === 'admin' && inMarketing;
 
   const contentWidth =
     user.role === 'admin'
@@ -94,32 +180,66 @@ export function AppShell({ children }: { children: ReactNode }) {
   }
 
   return (
-    <div className="min-h-dvh bg-canvas">
+    <div className={`min-h-dvh bg-canvas${inMarketing ? ' whatsapp-marketing' : ''}`}>
+      {user.role === 'admin' && inMarketing ? <WhatsappInboxEventsBridge /> : null}
       <header className="border-b border-line bg-surface">
-        <div
-          className={`mx-auto flex ${contentWidth} flex-wrap items-center justify-between gap-3 px-5 py-4`}
-        >
-          <div className="flex min-w-0 items-center gap-4">
-            <Logo href={roleHome(user.role)} />
-            <span className="hidden rounded-full bg-primary-soft px-2.5 py-1 text-xs font-semibold text-primary sm:inline">
-              {roleLabel(user.role)}
-            </span>
+        {marketingHeader ? (
+          <div
+            className={`mx-auto flex ${contentWidth} flex-wrap items-center gap-3 px-5 py-4`}
+          >
+            <div className="mr-auto flex min-w-0 items-center gap-4">
+              <Logo href={marketingRoot} />
+              <span className="hidden rounded-full bg-primary-soft px-2.5 py-1 text-xs font-semibold text-primary sm:inline">
+                {roleLabel(user.role)}
+              </span>
+            </div>
+            <div className="order-3 hidden w-full min-w-0 items-center gap-3 sm:flex lg:order-2 lg:w-auto">
+              <WhatsappAccountSwitcher />
+              {audienceScoped ? <WhatsappAudienceSwitcher /> : null}
+            </div>
+            <div className="order-2 flex shrink-0 items-center lg:order-3">
+              <WhatsappAccountMenu
+                email={user.email}
+                signingOut={signingOut}
+                onSignOut={signOut}
+              />
+            </div>
+            <div className="order-3 w-full sm:hidden">
+              <WhatsappMobileContext audienceScoped={audienceScoped} />
+            </div>
           </div>
-          <div className="flex flex-wrap items-center justify-end gap-3">
-            {user.role === 'admin' ? (
-              <Link
-                className="inline-flex min-h-11 items-center rounded-full border border-line px-3 text-sm font-semibold text-ink-secondary hover:border-primary hover:text-primary"
-                href={inMarketing ? '/admin' : marketingRoot}
+        ) : (
+          <div
+            className={`mx-auto flex ${contentWidth} flex-wrap items-center justify-between gap-3 px-5 py-4`}
+          >
+            <div className="flex min-w-0 items-center gap-4">
+              <Logo href={roleHome(user.role)} />
+              <span className="hidden rounded-full bg-primary-soft px-2.5 py-1 text-xs font-semibold text-primary sm:inline">
+                {roleLabel(user.role)}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center justify-end gap-3">
+              {user.role === 'admin' ? (
+                <Link
+                  className="inline-flex min-h-11 items-center rounded-full border border-line px-3 text-sm font-semibold text-ink-secondary hover:border-primary hover:text-primary"
+                  href={marketingRoot}
+                >
+                  WhatsApp Marketing
+                </Link>
+              ) : null}
+              <span className="hidden text-sm text-ink-secondary md:inline">{user.email}</span>
+              <Button
+                variant="outline"
+                size="sm"
+                className="min-h-11"
+                loading={signingOut}
+                onClick={() => void signOut()}
               >
-                {inMarketing ? 'Back to Marketplace' : 'WhatsApp Marketing'}
-              </Link>
-            ) : null}
-            <span className="hidden text-sm text-ink-secondary md:inline">{user.email}</span>
-            <Button variant="outline" size="sm" loading={signingOut} onClick={() => void signOut()}>
-              Sign out
-            </Button>
+                Sign out
+              </Button>
+            </div>
           </div>
-        </div>
+        )}
         {(() => {
           const links =
             user.role === 'teacher'
@@ -135,62 +255,84 @@ export function AppShell({ children }: { children: ReactNode }) {
                   : schoolLinks;
 
           return (
-            <nav
-              aria-label={`${roleLabel(user.role)} navigation`}
-              className={`mx-auto flex ${contentWidth} gap-x-5 overflow-x-auto px-5 pb-3 text-sm [scrollbar-width:none] [&::-webkit-scrollbar]:hidden`}
-            >
-              {links.map((link) => {
-                const disabled = 'disabled' in link && link.disabled === true;
-                const exact = 'exact' in link && link.exact === true;
-                const badgeCount =
-                  link.href === '/admin/whatsapp/templates'
-                    ? (marketingSummaryQuery.data?.templates_pending ?? 0)
-                    : link.href === '/admin/whatsapp/inbox'
-                      ? (marketingSummaryQuery.data?.unread_total ?? 0)
-                      : 0;
-                const active = exact
-                  ? pathname === link.href
-                  : link.href === roleHome(user.role)
+            <div className={`relative mx-auto ${contentWidth}`}>
+              <nav
+                ref={navRef}
+                aria-label={`${roleLabel(user.role)} navigation`}
+                className="flex gap-x-5 overflow-x-auto px-5 pb-3 text-sm [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                onScroll={updateNavOverflow}
+              >
+                {links.map((link) => {
+                  const disabled = 'disabled' in link && link.disabled === true;
+                  const exact = 'exact' in link && link.exact === true;
+                  const badgeCount =
+                    link.href === '/admin/whatsapp/templates'
+                      ? (marketingSummaryQuery.data?.templates_pending ?? 0)
+                      : link.href === '/admin/whatsapp/inbox'
+                        ? (marketingSummaryQuery.data?.unread_total ?? 0)
+                        : 0;
+                  const active = exact
                     ? pathname === link.href
-                    : pathname.startsWith(link.href);
+                    : link.href === roleHome(user.role)
+                      ? pathname === link.href
+                      : pathname.startsWith(link.href);
 
-                if (disabled) {
+                  if (disabled) {
+                    return (
+                      <span
+                        key={link.href}
+                        aria-disabled="true"
+                        title={`${link.label} is coming later`}
+                        className="inline-flex min-h-11 min-w-11 shrink-0 cursor-not-allowed items-center justify-center gap-2 whitespace-nowrap text-ink-muted"
+                      >
+                        {link.label}
+                        <span className="rounded-full bg-subtle px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide">
+                          Coming later
+                        </span>
+                      </span>
+                    );
+                  }
+
                   return (
-                    <span
+                    <Link
                       key={link.href}
-                      aria-disabled="true"
-                      title={`${link.label} is coming later`}
-                      className="inline-flex min-h-11 shrink-0 cursor-not-allowed items-center gap-2 whitespace-nowrap text-ink-muted"
+                      aria-current={active ? 'page' : undefined}
+                      className={
+                        active
+                          ? 'relative inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center whitespace-nowrap rounded-control px-0.5 font-semibold text-primary'
+                          : 'relative inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center whitespace-nowrap rounded-control px-0.5 text-ink-secondary hover:text-primary'
+                      }
+                      href={link.href}
                     >
                       {link.label}
-                      <span className="rounded-full bg-subtle px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide">
-                        Coming later
-                      </span>
-                    </span>
+                      {badgeCount > 0 ? (
+                        <span className="ml-1.5 inline-flex min-w-5 items-center justify-center rounded-full bg-warning-soft px-1.5 py-0.5 text-[10px] font-semibold leading-none text-warning">
+                          {badgeCount}
+                        </span>
+                      ) : null}
+                      {active ? (
+                        <span
+                          aria-hidden="true"
+                          className="absolute inset-x-0 bottom-1 h-0.5 rounded-full bg-accent"
+                        />
+                      ) : null}
+                    </Link>
                   );
-                }
-
-                return (
-                  <Link
-                    key={link.href}
-                    aria-current={active ? 'page' : undefined}
-                    className={
-                      active
-                        ? 'inline-flex min-h-11 shrink-0 items-center whitespace-nowrap font-semibold text-primary'
-                        : 'inline-flex min-h-11 shrink-0 items-center whitespace-nowrap text-ink-secondary hover:text-primary'
-                    }
-                    href={link.href}
-                  >
-                    {link.label}
-                    {badgeCount > 0 ? (
-                      <span className="ml-1.5 inline-flex min-w-5 items-center justify-center rounded-full bg-warning-soft px-1.5 py-0.5 text-[10px] font-semibold leading-none text-warning">
-                        {badgeCount}
-                      </span>
-                    ) : null}
-                  </Link>
-                );
-              })}
-            </nav>
+                })}
+              </nav>
+              {navOverflow.left ? (
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-y-0 left-0 w-8 bg-linear-to-r from-surface via-surface/80 to-transparent"
+                />
+              ) : null}
+              {navOverflow.right ? (
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-y-0 right-0 w-8 bg-linear-to-l from-surface via-surface/80 to-transparent"
+                />
+              ) : null}
+            </div>
           );
         })()}
       </header>

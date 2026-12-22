@@ -8,7 +8,9 @@ import { allowedWebOrigins, config } from './config.js';
 import { ApiError, errorHandler } from './lib/errors.js';
 import { requestIdMiddleware } from './lib/request-id.js';
 import { adminMasterRouter } from './routes/admin-master.js';
+import { adminRequestsRouter } from './routes/admin-requests.js';
 import { adminRouter } from './routes/admin.js';
+import { whatsappAccountsRouter } from './routes/whatsapp/accounts.js';
 import { whatsappAdminRouter } from './routes/whatsapp/admin.js';
 import { whatsappWebhookRouter } from './routes/whatsapp/webhook.js';
 import { authRouter } from './routes/auth.js';
@@ -19,6 +21,7 @@ import { masterRouter } from './routes/master.js';
 import { meRouter } from './routes/me.js';
 import { requirementsRouter } from './routes/requirements.js';
 import { schoolDocumentsRouter } from './routes/school-documents.js';
+import { teacherRequestsRouter } from './routes/teacher-requests.js';
 
 export interface CreateAppOptions {
   logger?: Logger;
@@ -61,7 +64,10 @@ export function createApp(options: CreateAppOptions = {}): Express {
   app.use('/v1/master', masterRouter);
   app.use('/v1/requirements', requirementsRouter);
   app.use('/v1/school-documents', schoolDocumentsRouter);
+  app.use('/v1/admin/requests', adminRequestsRouter);
+  app.use('/v1/teacher/requests', teacherRequestsRouter);
   app.use('/v1/admin/master', adminMasterRouter);
+  app.use('/v1/admin/whatsapp/accounts', whatsappAccountsRouter);
   app.use('/v1/admin/whatsapp', whatsappAdminRouter);
   app.use('/v1/admin', adminRouter);
   app.use('/v1/internal', internalRouter);

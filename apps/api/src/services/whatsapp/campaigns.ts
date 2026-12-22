@@ -1,8 +1,9 @@
-import type {
+﻿import type {
   WhatsappCampaign,
   WhatsappCampaignAction,
   WhatsappCampaignAudience,
   WhatsappCampaignCreate,
+  WhatsappCampaignDetail,
   WhatsappCampaignListQuery,
   WhatsappCampaignListResponse,
   WhatsappCampaignPreview,
@@ -22,8 +23,11 @@ import type { z } from 'zod';
 import type { Prisma } from '../../generated/prisma/client.js';
 import type { Db } from '../../lib/db.js';
 import { ApiError } from '../../lib/errors.js';
+import { getWhatsappAccountId } from './account-context.js';
+import { getWhatsappAudienceId } from './audience-context.js';
+import { assertActiveWhatsappAudience } from './audiences.js';
 import { countSendsToday, dailyCap } from './broadcast.js';
-import { syncNumberHealth } from './health.js';
+import { healthStaleMs, syncNumberHealth } from './health.js';
 import { getResolvedWhatsappSettings, type ResolvedWhatsappSettings } from './settings.js';
 
 type Transaction = Prisma.TransactionClient;
@@ -70,7 +74,6 @@ type RepliedMap = Map<string, number>;
 
 const activeContactWhere = { archived_at: null };
 const knownContactFields = new Set(['full_name', 'city', 'email']);
-const healthStaleMs = 15 * 60 * 1000;
 const campaignStaleMs = 10 * 60 * 1000;
 
 function iso(value: Date | null | undefined): string | null {
@@ -202,6 +205,30 @@ function validateTemplate(template: TemplateRow): asserts template is NonNullabl
   }
 }
 
+async function validateLatestCampaignTemplate(
+  transaction: Transaction,
+  template: NonNullable<TemplateRow>,
+): Promise<void> {
+  const pending = await transaction.wa_templates.findFirst({
+    where: {
+      account_id: template.account_id,
+      name: template.name,
+      language: template.language,
+      status: 'pending',
+      version: { gt: template.version },
+    },
+    orderBy: { version: 'desc' },
+    select: { version: true },
+  });
+
+  if (pending !== null) {
+    throw new ApiError(
+      'TEMPLATE_NOT_APPROVED',
+      `Version ${pending.version} of this template is waiting for Meta review. Wait for approval before creating a campaign.`,
+    );
+  }
+}
+
 function validateMappings(
   input: WhatsappCampaignCreate,
   template: NonNullable<TemplateRow>,
@@ -268,32 +295,47 @@ async function resolveAudience(
   now: Date,
   createPhoneContacts: boolean,
 ): Promise<AudienceRow[]> {
+  const accountId = getWhatsappAccountId();
+  const campaignAudienceId = getWhatsappAudienceId();
   if (audience.type === 'phones') {
     const phones = [...new Set(audience.phones)];
     const tag = audience.tag?.trim().toLowerCase() ?? istPastedTag(now);
+    const existingContacts = await transaction.wa_contacts.findMany({
+      where: { account_id: accountId, phone_e164: { in: phones } },
+      select: { id: true, phone_e164: true, audience_id: true },
+    });
+    const existingByPhone = new Map(existingContacts.map((row) => [row.phone_e164, row]));
+    const targetPhones = phones.filter((phone) => {
+      const existing = existingByPhone.get(phone);
 
-    if (createPhoneContacts) {
+      return existing === undefined || existing.audience_id === campaignAudienceId;
+    });
+    const missingPhones = targetPhones.filter((phone) => !existingByPhone.has(phone));
+
+    if (createPhoneContacts && missingPhones.length > 0) {
       await transaction.wa_tags.createMany({
-        data: [{ tag }],
+        data: [{ account_id: accountId, tag }],
         skipDuplicates: true,
       });
-
-      for (const phone of phones) {
-        await transaction.wa_contacts.upsert({
-          where: { phone_e164: phone },
-          create: {
-            phone_e164: phone,
-            opt_in: true,
-            opt_in_source: 'manual',
-            tags: [tag],
-          },
-          update: {},
-        });
-      }
+      await transaction.wa_contacts.createMany({
+        data: missingPhones.map((phone) => ({
+          account_id: accountId,
+          audience_id: campaignAudienceId,
+          phone_e164: phone,
+          opt_in: true,
+          opt_in_source: 'manual',
+          tags: [tag],
+        })),
+        skipDuplicates: true,
+      });
     }
 
     const rows = await transaction.wa_contacts.findMany({
-      where: { phone_e164: { in: phones } },
+      where: {
+        account_id: accountId,
+        audience_id: campaignAudienceId,
+        phone_e164: { in: targetPhones },
+      },
       select: {
         id: true,
         phone_e164: true,
@@ -315,7 +357,7 @@ async function resolveAudience(
       return rows;
     }
 
-    return phones.map(
+    return targetPhones.map(
       (phone) =>
         byPhone.get(phone) ?? {
           id: null,
@@ -336,11 +378,18 @@ async function resolveAudience(
 
   const where =
     audience.type === 'all'
-      ? activeContactWhere
+      ? { ...activeContactWhere, account_id: accountId, audience_id: campaignAudienceId }
       : audience.type === 'tag'
-        ? { ...activeContactWhere, tags: { has: audience.tag.trim().toLowerCase() } }
+        ? {
+            ...activeContactWhere,
+            account_id: accountId,
+            audience_id: campaignAudienceId,
+            tags: { has: audience.tag.trim().toLowerCase() },
+          }
         : {
             ...activeContactWhere,
+            account_id: accountId,
+            audience_id: campaignAudienceId,
             ...(audience.opt_in !== undefined ? { opt_in: audience.opt_in } : {}),
             ...(audience.tags !== undefined && audience.tags.length > 0
               ? { tags: { hasSome: lowerTags(audience.tags) } }
@@ -383,10 +432,6 @@ function countAudience(
   const eligible: AudienceRow[] = [];
 
   for (const row of rows) {
-    if (!row.opt_in) {
-      nonOptIn += 1;
-    }
-
     if (row.is_suppressed) {
       suppressedExcluded += 1;
       continue;
@@ -406,8 +451,12 @@ function countAudience(
       continue;
     }
 
-    if (!row.opt_in && !includeNonOptIn) {
-      continue;
+    if (!row.opt_in) {
+      nonOptIn += 1;
+
+      if (!includeNonOptIn) {
+        continue;
+      }
     }
 
     eligible.push(row);
@@ -475,13 +524,17 @@ function storedVariableMapping(input: WhatsappCampaignCreate): Prisma.InputJsonV
 }
 
 async function sendContext(db: Db, now: Date): Promise<SendContext> {
-  const settings = await getResolvedWhatsappSettings(db);
-  const sendsToday = await countSendsToday(db, now);
+  const accountId = getWhatsappAccountId();
+  const settings = await getResolvedWhatsappSettings(db, accountId);
+  const sendsToday = await countSendsToday(db, now, settings.timezone);
   const health =
     settings.whatsapp_phone_number_id === null
       ? null
       : await db.wa_number_health.findFirst({
-          where: { phone_number_id: settings.whatsapp_phone_number_id },
+          where: {
+            account_id: accountId,
+            phone_number_id: settings.whatsapp_phone_number_id,
+          },
           orderBy: { checked_at: 'desc' },
           select: {
             quality_rating: true,
@@ -540,6 +593,7 @@ function toCampaign(
 ): WhatsappCampaign {
   return {
     campaign_id: row.id,
+    audience_id: row.audience_id,
     name: row.name,
     status: row.status as WhatsappCampaign['status'],
     template_id: row.template_id,
@@ -563,6 +617,20 @@ function toCampaign(
   };
 }
 
+function toCampaignDetail(
+  row: NonNullable<CampaignRow>,
+  totals: WhatsappCampaignTotals,
+  context: SendContext,
+  webhookEventsReceived: boolean,
+): WhatsappCampaignDetail {
+  return {
+    ...toCampaign(row, totals, context),
+    audience: row.audience as unknown as WhatsappCampaignAudience,
+    include_non_opt_in: row.include_non_opt_in,
+    webhook_events_received: webhookEventsReceived,
+  };
+}
+
 async function totalsForCampaigns(
   db: Db,
   campaignIds: string[],
@@ -577,12 +645,16 @@ async function totalsForCampaigns(
   const [statusGroups, repliedGroups] = await Promise.all([
     db.wa_campaign_recipients.groupBy({
       by: ['campaign_id', 'status'],
-      where: { campaign_id: { in: campaignIds } },
+      where: { account_id: getWhatsappAccountId(), campaign_id: { in: campaignIds } },
       _count: { _all: true },
     }),
     db.wa_campaign_recipients.groupBy({
       by: ['campaign_id'],
-      where: { campaign_id: { in: campaignIds }, replied: true },
+      where: {
+        account_id: getWhatsappAccountId(),
+        campaign_id: { in: campaignIds },
+        replied: true,
+      },
       _count: { _all: true },
     }),
   ]);
@@ -619,7 +691,9 @@ async function totalsForCampaigns(
 }
 
 async function campaignRow(db: Db, campaignId: string): Promise<NonNullable<CampaignRow>> {
-  const row = await db.wa_campaigns.findUnique({ where: { id: campaignId } });
+  const row = await db.wa_campaigns.findFirst({
+    where: { id: campaignId, account_id: getWhatsappAccountId() },
+  });
 
   if (row === null) {
     throw new ApiError('CAMPAIGN_NOT_FOUND', 'Campaign not found.');
@@ -631,26 +705,37 @@ async function campaignRow(db: Db, campaignId: string): Promise<NonNullable<Camp
 export async function createWhatsappCampaign(
   db: Db,
   input: WhatsappCampaignCreate,
-): Promise<WhatsappCampaign> {
+): Promise<WhatsappCampaignDetail> {
+  const accountId = getWhatsappAccountId();
+  const audienceId = getWhatsappAudienceId();
   const now = new Date();
   const audience = normalizeAudience(input.audience);
 
+  await assertActiveWhatsappAudience(db, accountId, audienceId);
+
   const campaignId = await db.$transaction(
     async (transaction) => {
-      const template = await transaction.wa_templates.findUnique({
-        where: { id: input.template_id },
+      const template = await transaction.wa_templates.findFirst({
+        where: { id: input.template_id, account_id: accountId, audience_id: audienceId },
       });
       validateTemplate(template);
+      await validateLatestCampaignTemplate(transaction, template);
 
       const rows = await resolveAudience(transaction, audience, now, true);
       validateMappings(input, template, rows);
 
-      const settings = await getResolvedWhatsappSettings(transaction as unknown as Db);
+      const settings = await getResolvedWhatsappSettings(
+        transaction as unknown as Db,
+        accountId,
+      );
       const health =
         settings.whatsapp_phone_number_id === null
           ? null
           : await transaction.wa_number_health.findFirst({
-              where: { phone_number_id: settings.whatsapp_phone_number_id },
+              where: {
+                account_id: accountId,
+                phone_number_id: settings.whatsapp_phone_number_id,
+              },
               orderBy: { checked_at: 'desc' },
               select: { is_send_blocked: true },
             });
@@ -679,6 +764,8 @@ export async function createWhatsappCampaign(
 
       const campaign = await transaction.wa_campaigns.create({
         data: {
+          account_id: accountId,
+          audience_id: audienceId,
           name: input.name,
           template_id: template.id,
           template_name: template.name,
@@ -700,6 +787,7 @@ export async function createWhatsappCampaign(
       if (counts.eligible.length > 0) {
         await transaction.wa_campaign_recipients.createMany({
           data: counts.eligible.map((row) => ({
+            account_id: accountId,
             campaign_id: campaign.id,
             contact_id: row.id,
             phone_e164: row.phone_e164,
@@ -723,17 +811,25 @@ export async function previewWhatsappCampaign(
   db: Db,
   input: WhatsappCampaignPreview,
 ): Promise<WhatsappCampaignPreviewResponse> {
+  const accountId = getWhatsappAccountId();
+  const audienceId = getWhatsappAudienceId();
   const now = new Date();
   const audience = normalizeAudience(input.audience);
 
+  await assertActiveWhatsappAudience(db, accountId, audienceId);
+
   return db.$transaction(async (transaction) => {
-    const template = await transaction.wa_templates.findUnique({
-      where: { id: input.template_id },
+    const template = await transaction.wa_templates.findFirst({
+      where: { id: input.template_id, account_id: accountId, audience_id: audienceId },
     });
     validateTemplate(template);
+    await validateLatestCampaignTemplate(transaction, template);
 
     const rows = await resolveAudience(transaction, audience, now, false);
-    const settings = await getResolvedWhatsappSettings(transaction as unknown as Db);
+    const settings = await getResolvedWhatsappSettings(
+      transaction as unknown as Db,
+      accountId,
+    );
     const counts = countAudience(
       rows,
       template,
@@ -754,12 +850,34 @@ export async function previewWhatsappCampaign(
   });
 }
 
-export async function getWhatsappCampaign(db: Db, campaignId: string): Promise<WhatsappCampaign> {
+export async function getWhatsappCampaign(
+  db: Db,
+  campaignId: string,
+): Promise<WhatsappCampaignDetail> {
   const context = await sendContext(db, new Date());
   const row = await campaignRow(db, campaignId);
-  const { totals } = await totalsForCampaigns(db, [campaignId]);
+  const [{ totals }, webhookConfirmed] = await Promise.all([
+    totalsForCampaigns(db, [campaignId]),
+    db.wa_campaign_recipients.findFirst({
+      where: {
+        account_id: getWhatsappAccountId(),
+        campaign_id: campaignId,
+        OR: [
+          { status_rank: { in: [2, 3] } },
+          { status_rank: 4, wamid: { not: null } },
+          { replied: true },
+        ],
+      },
+      select: { id: true },
+    }),
+  ]);
 
-  return toCampaign(row, totals.get(campaignId) ?? emptyTotals(), context);
+  return toCampaignDetail(
+    row,
+    totals.get(campaignId) ?? emptyTotals(),
+    context,
+    webhookConfirmed !== null,
+  );
 }
 
 export async function listWhatsappCampaigns(
@@ -775,6 +893,8 @@ export async function listWhatsappCampaigns(
     ...(query.scheduled_to !== undefined ? { lte: new Date(query.scheduled_to) } : {}),
   };
   const where = {
+    account_id: getWhatsappAccountId(),
+    audience_id: getWhatsappAudienceId(),
     ...(query.status !== undefined ? { status: query.status } : {}),
     ...(query.q !== undefined ? { name: { contains: query.q, mode: 'insensitive' as const } } : {}),
     ...(Object.keys(createdRange).length > 0 ? { created_at: createdRange } : {}),
@@ -849,17 +969,36 @@ export async function actOnWhatsappCampaign(
   db: Db,
   campaignId: string,
   input: WhatsappCampaignAction,
-): Promise<WhatsappCampaign> {
+): Promise<WhatsappCampaignDetail> {
+  const accountId = getWhatsappAccountId();
   const now = new Date();
   const context = await sendContext(db, now);
 
   await db.$transaction(async (transaction) => {
-    const campaign = await transaction.wa_campaigns.findUnique({
-      where: { id: campaignId },
+    const locked = await transaction.$queryRaw<Array<{ id: string }>>`
+      SELECT "id" FROM "wa_campaigns"
+      WHERE "id" = ${campaignId}::uuid AND "account_id" = ${accountId}::uuid
+      FOR UPDATE
+    `;
+
+    if (locked.length === 0) {
+      throw new ApiError('CAMPAIGN_NOT_FOUND', 'Campaign not found.');
+    }
+
+    const campaign = await transaction.wa_campaigns.findFirst({
+      where: { id: campaignId, account_id: accountId },
     });
 
     if (campaign === null) {
       throw new ApiError('CAMPAIGN_NOT_FOUND', 'Campaign not found.');
+    }
+
+    if (
+      input.action === 'start' ||
+      input.action === 'resume' ||
+      input.action === 'retry_failed'
+    ) {
+      await assertActiveWhatsappAudience(transaction, accountId, campaign.audience_id);
     }
 
     const status = campaign.status;
@@ -934,7 +1073,7 @@ export async function actOnWhatsappCampaign(
         assertTransition(status, ['scheduled', 'running', 'paused'], input.action);
 
         await transaction.wa_campaign_recipients.updateMany({
-          where: { campaign_id: campaignId, status: 'queued' },
+          where: { account_id: accountId, campaign_id: campaignId, status: 'queued' },
           data: {
             status: 'cancelled',
             status_rank: 5,
@@ -951,7 +1090,8 @@ export async function actOnWhatsappCampaign(
         return;
       }
       case 'retry_failed': {
-        assertTransition(status, ['running', 'paused'], input.action);
+        assertTransition(status, ['running', 'paused', 'completed', 'failed'], input.action);
+        const restarting = status === 'completed' || status === 'failed';
 
         if (campaign.retry_count >= 1) {
           throw new ApiError(
@@ -960,7 +1100,9 @@ export async function actOnWhatsappCampaign(
           );
         }
 
-        if (context.isSendBlocked) {
+        if (restarting) {
+          assertSendAllowed(context);
+        } else if (context.isSendBlocked) {
           throw new ApiError(
             'SEND_BLOCKED',
             'Sending is blocked because number quality is not GREEN.',
@@ -970,6 +1112,7 @@ export async function actOnWhatsappCampaign(
         const [failed, template] = await Promise.all([
           transaction.wa_campaign_recipients.findMany({
             where: {
+              account_id: accountId,
               campaign_id: campaignId,
               status: { in: ['failed', 'frequency_capped'] },
               retry_count: { lt: 1 },
@@ -979,8 +1122,8 @@ export async function actOnWhatsappCampaign(
               contact: { select: { last_marketing_sent_at: true } },
             },
           }),
-          transaction.wa_templates.findUnique({
-            where: { id: campaign.template_id },
+          transaction.wa_templates.findFirst({
+            where: { id: campaign.template_id, account_id: accountId },
             select: { category: true },
           }),
         ]);
@@ -1009,7 +1152,13 @@ export async function actOnWhatsappCampaign(
         }
 
         await transaction.wa_campaign_recipients.updateMany({
-          where: { id: { in: failed.map((row) => row.id) } },
+          where: {
+            account_id: accountId,
+            id: { in: failed.map((row) => row.id) },
+            campaign_id: campaignId,
+            status: { in: ['failed', 'frequency_capped'] },
+            retry_count: { lt: 1 },
+          },
           data: {
             status: 'queued',
             status_rank: 0,
@@ -1019,11 +1168,25 @@ export async function actOnWhatsappCampaign(
             error_message: null,
             claimed_at: null,
             next_attempt_at: now,
+            wamid: null,
+            sent_at: null,
+            status_at: now,
           },
         });
         await transaction.wa_campaigns.update({
           where: { id: campaignId },
-          data: { retry_count: { increment: 1 }, updated_at: now },
+          data: {
+            retry_count: { increment: 1 },
+            updated_at: now,
+            ...(restarting
+              ? {
+                  status: 'running',
+                  completed_at: null,
+                  paused_reason: null,
+                  paused_at: null,
+                }
+              : {}),
+          },
         });
         return;
       }
@@ -1092,6 +1255,7 @@ export async function listWhatsappCampaignRecipients(
 > {
   await campaignRow(db, campaignId);
   const where = {
+    account_id: getWhatsappAccountId(),
     campaign_id: campaignId,
     ...(query.status !== undefined ? { status: query.status } : {}),
     ...(query.replied !== undefined ? { replied: query.replied } : {}),
@@ -1145,14 +1309,31 @@ export async function getWhatsappSummary(db: Db): Promise<WhatsappSummary> {
     templatesPending,
     staleCampaign,
   ] = await Promise.all([
-    db.wa_conversations.aggregate({ _sum: { unread_count: true } }),
-    db.wa_conversations.count({ where: { last_inbound_at: { gte: windowStart } } }),
-    db.wa_campaigns.count({ where: { status: 'running' } }),
-    db.wa_contacts.count({ where: activeContactWhere }),
-    db.wa_templates.count({ where: { status: 'approved' } }),
-    db.wa_templates.count({ where: { status: 'pending' } }),
+    db.wa_conversations.aggregate({
+      where: { account_id: getWhatsappAccountId() },
+      _sum: { unread_count: true },
+    }),
+    db.wa_conversations.count({
+      where: {
+        account_id: getWhatsappAccountId(),
+        last_inbound_at: { gte: windowStart },
+      },
+    }),
+    db.wa_campaigns.count({
+      where: { account_id: getWhatsappAccountId(), status: 'running' },
+    }),
+    db.wa_contacts.count({
+      where: { ...activeContactWhere, account_id: getWhatsappAccountId() },
+    }),
+    db.wa_templates.count({
+      where: { account_id: getWhatsappAccountId(), status: 'approved' },
+    }),
+    db.wa_templates.count({
+      where: { account_id: getWhatsappAccountId(), status: 'pending' },
+    }),
     db.wa_campaigns.findFirst({
       where: {
+        account_id: getWhatsappAccountId(),
         status: 'running',
         started_at: { lt: staleThreshold },
         recipients: {
@@ -1164,6 +1345,37 @@ export async function getWhatsappSummary(db: Db): Promise<WhatsappSummary> {
       select: { id: true },
     }),
   ]);
+  const accountId = getWhatsappAccountId();
+  const audienceRows = await db.wa_audiences.findMany({
+    where: { account_id: accountId },
+    orderBy: [{ is_default: 'desc' }, { created_at: 'asc' }],
+    select: { id: true, name: true, is_active: true },
+  });
+  const audienceBreakdown = await Promise.all(
+    audienceRows.map(async (audience) => {
+      const [audienceContacts, audienceRunning, audienceUnread] = await Promise.all([
+        db.wa_contacts.count({
+          where: { ...activeContactWhere, account_id: accountId, audience_id: audience.id },
+        }),
+        db.wa_campaigns.count({
+          where: { account_id: accountId, audience_id: audience.id, status: 'running' },
+        }),
+        db.wa_conversations.aggregate({
+          where: { account_id: accountId, contact: { is: { audience_id: audience.id } } },
+          _sum: { unread_count: true },
+        }),
+      ]);
+
+      return {
+        audience_id: audience.id,
+        name: audience.name,
+        is_active: audience.is_active,
+        contacts_total: audienceContacts,
+        running_campaigns: audienceRunning,
+        unread_total: audienceUnread._sum.unread_count ?? 0,
+      };
+    }),
+  );
 
   return {
     unread_total: unread._sum.unread_count ?? 0,
@@ -1186,6 +1398,7 @@ export async function getWhatsappSummary(db: Db): Promise<WhatsappSummary> {
     health_stale:
       context.healthCheckedAt === null ||
       context.healthCheckedAt.getTime() < now.getTime() - healthStaleMs,
+    audience_breakdown: audienceBreakdown,
   };
 }
 
@@ -1204,18 +1417,19 @@ export async function getWhatsappNumberHealth(
   db: Db,
   now = new Date(),
 ): Promise<WhatsappNumberHealth> {
-  const settings = await getResolvedWhatsappSettings(db);
+  const accountId = getWhatsappAccountId();
+  const settings = await getResolvedWhatsappSettings(db, accountId);
   const phoneNumberId = settings.whatsapp_phone_number_id;
   const [latest, checks] =
     phoneNumberId === null
       ? [null, []]
       : await Promise.all([
           db.wa_number_health.findFirst({
-            where: { phone_number_id: phoneNumberId },
+            where: { account_id: accountId, phone_number_id: phoneNumberId },
             orderBy: { checked_at: 'desc' },
           }),
           db.wa_number_health.findMany({
-            where: { phone_number_id: phoneNumberId },
+            where: { account_id: accountId, phone_number_id: phoneNumberId },
             orderBy: { checked_at: 'desc' },
             take: 20,
           }),

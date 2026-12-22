@@ -6,10 +6,16 @@ import { ChevronDown, Search, X } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 
+import {
+  areaNotLaunchedMessage,
+  pincodeErrorMessage,
+  usePincodeResolution,
+} from '@/components/location/use-pincode-resolution';
 import { Alert } from '@/components/ui/alert';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { FormField } from '@/components/ui/form-field';
 import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import { PageLoader } from '@/components/ui/page-loader';
 import { api } from '@/lib/api-client';
 import {
@@ -24,25 +30,37 @@ import { useOnboardingSaveExit } from './onboarding-save-exit';
 const next = nextTeacherOnboardingStep('locations');
 const previous = previousTeacherOnboardingStep('locations');
 
+function revealMessage(id: string, focusId?: string): void {
+  window.setTimeout(() => {
+    document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    if (focusId !== undefined) {
+      document.getElementById(focusId)?.focus({ preventScroll: true });
+    }
+  }, 0);
+}
+
 export function LocationsStep() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const meQuery = useQuery({ queryKey: ['me'], queryFn: api.me.get });
   const statesQuery = useQuery({ queryKey: ['master', 'states'], queryFn: api.master.states });
   const districtsQuery = useQuery({
-    queryKey: ['master', 'districts'],
-    queryFn: () => api.master.districts(),
+    queryKey: ['master', 'districts', 'launched'],
+    queryFn: () => api.master.districts(undefined, { launchedOnly: true }),
   });
   const teacher = meQuery.data?.teacher;
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [expandedStateId, setExpandedStateId] = useState<string | null>(null);
   const [search, setSearch] = useState('');
+  const [homeAddress, setHomeAddress] = useState('');
   const [homePincode, setHomePincode] = useState('');
   const [homeDistrictName, setHomeDistrictName] = useState('');
   const [homeStateName, setHomeStateName] = useState('');
   const [pincodeHint, setPincodeHint] = useState<string | null>(null);
+  const [pincodeError, setPincodeError] = useState<string | null>(null);
   const [validationError, setValidationError] = useState<string | null>(null);
   const initializedFor = useRef<string | null>(null);
+  const pincodeLookup = usePincodeResolution(homePincode);
 
   useEffect(() => {
     if (teacher === undefined || initializedFor.current === teacher.teacher_id) {
@@ -51,19 +69,45 @@ export function LocationsStep() {
 
     initializedFor.current = teacher.teacher_id;
     setSelectedIds(teacher.districts.map((district) => district.id));
+    setHomeAddress(teacher.address ?? '');
     setHomePincode(teacher.home_pincode ?? '');
     setExpandedStateId(teacher.districts[0]?.state_id ?? null);
-
-    if (teacher.home_pincode !== null && teacher.home_pincode !== '') {
-      void api.master
-        .pincode(teacher.home_pincode)
-        .then((resolved) => {
-          setHomeStateName(resolved.state.name);
-          setHomeDistrictName(resolved.district.name);
-        })
-        .catch(() => undefined);
-    }
   }, [teacher]);
+
+  useEffect(() => {
+    const result = pincodeLookup.result;
+    if (result === undefined) {
+      return;
+    }
+
+    setHomeDistrictName(result.district.name);
+    setHomeStateName(result.state.name);
+    setPincodeError(null);
+    setPincodeHint(
+      result.is_launched
+        ? `${result.locality_name ? result.locality_name + ', ' : ''}${result.district.name}, ${result.state.name}.`
+        : areaNotLaunchedMessage(result.district.name),
+    );
+    setExpandedStateId(result.state.id);
+    setSelectedIds((current) =>
+      !result.is_launched || current.includes(result.district.id) || current.length >= 10
+        ? current
+        : [...current, result.district.id],
+    );
+  }, [pincodeLookup.result]);
+
+  useEffect(() => {
+    const error = pincodeLookup.error;
+    if (error === null || error === undefined) {
+      return;
+    }
+
+    setPincodeError(pincodeErrorMessage(error, homePincode.trim()));
+    setHomeDistrictName('');
+    setHomeStateName('');
+    setPincodeHint(null);
+    revealMessage('home-pincode-error', 'home-pincode');
+  }, [pincodeLookup.error, homePincode]);
 
   const mutation = useMutation({
     mutationFn: api.teacher.updateLocations,
@@ -74,14 +118,49 @@ export function LocationsStep() {
     },
   });
 
-  async function persist(destination: 'next' | 'dashboard') {
-    if (selectedIds.length === 0) {
-      setValidationError('Choose at least one district before continuing.');
+  function showValidationError(message: string, focusId?: string): void {
+    setValidationError(message);
+    revealMessage('locations-validation-error', focusId);
+  }
+
+  useEffect(() => {
+    if (!mutation.isError) {
       return;
     }
 
-    if (homePincode.trim() !== '' && !/^\d{6}$/.test(homePincode.trim())) {
-      setValidationError('Enter a valid 6-digit home PIN or leave it blank.');
+    revealMessage('locations-save-error');
+  }, [mutation.isError]);
+
+  async function persist(destination: 'next' | 'dashboard') {
+    if (selectedIds.length === 0) {
+      showValidationError('Choose at least one district before continuing.', 'district-search');
+      return;
+    }
+
+    const trimmedAddress = homeAddress.trim();
+    if (trimmedAddress === '') {
+      showValidationError('Enter your home address.', 'home-address');
+      return;
+    }
+
+    const trimmedPincode = homePincode.trim();
+    if (trimmedPincode === '') {
+      showValidationError('Enter the 6-digit home PIN.', 'home-pincode');
+      return;
+    }
+
+    if (!/^\d{6}$/.test(trimmedPincode)) {
+      showValidationError('Enter a valid 6-digit home PIN.', 'home-pincode');
+      return;
+    }
+
+    if (pincodeError !== null) {
+      showValidationError(pincodeError, 'home-pincode');
+      return;
+    }
+
+    if (pincodeLookup.result === undefined) {
+      showValidationError('Resolve the home PIN to lock state and district.', 'home-pincode');
       return;
     }
 
@@ -90,7 +169,8 @@ export function LocationsStep() {
     try {
       await mutation.mutateAsync({
         district_ids: selectedIds,
-        ...(homePincode.trim() === '' ? {} : { home_pincode: homePincode.trim() }),
+        home_pincode: trimmedPincode,
+        address: trimmedAddress,
       });
     } catch {
       return;
@@ -174,39 +254,57 @@ export function LocationsStep() {
       <CardContent className="space-y-6">
         <div className="space-y-4">
           <div>
-            <h3 className="text-sm font-semibold text-ink">Home PIN (optional)</h3>
+            <h3 className="text-sm font-semibold text-ink">Home location</h3>
             <p className="text-sm leading-6 text-ink-secondary">
-              Enter your 6-digit home PIN. State and district are resolved and locked from the PIN.
+              Enter your home address and 6-digit home PIN. State and district are resolved and
+              locked from the PIN.
             </p>
           </div>
           <div className="grid gap-5 sm:grid-cols-2">
-            <FormField id="home-pincode" label="Home PIN code" hint={pincodeHint ?? 'Optional. Enter a 6-digit PIN to save your home area.'}>
+            <FormField
+              id="home-address"
+              label="Address *"
+              className="sm:col-span-2"
+            >
+              <Input
+                value={homeAddress}
+                onChange={(event) => setHomeAddress(event.target.value)}
+                placeholder="House or flat, street, locality"
+              />
+            </FormField>
+            <FormField
+              id="home-pincode"
+              label="Home PIN code *"
+              error={pincodeError ?? undefined}
+              hint={pincodeHint ?? 'Required. Enter the 6-digit PIN for your home address.'}
+            >
               <Input
                 inputMode="numeric"
                 maxLength={6}
                 value={homePincode}
                 onChange={(event) => {
-                  setHomePincode(event.target.value.replace(/\D/g, '').slice(0, 6));
+                  const value = event.target.value.replace(/\D/g, '').slice(0, 6);
+                  setHomePincode(value);
+                  setPincodeError(null);
                   setHomeDistrictName('');
                   setHomeStateName('');
                   setPincodeHint(null);
                 }}
-                onBlur={async () => {
+                onBlur={() => {
                   const pin = homePincode.trim();
-                  if (!pin) { setPincodeHint(null); return; }
-                  if (!/^\d{6}$/.test(pin)) { setPincodeHint('Enter a valid 6-digit PIN.'); return; }
-                  try {
-                    const res = await api.master.pincode(pin);
-                    setHomeDistrictName(res.district.name);
-                    setHomeStateName(res.state.name);
-                    setPincodeHint(`${res.locality_name ? res.locality_name + ', ' : ''}${res.district.name}, ${res.state.name}${res.is_launched ? '' : ' (not launched yet)'}.`);
-                    setExpandedStateId(res.state.id);
-                    if (!selectedIds.includes(res.district.id) && selectedIds.length < 10) {
-                      setSelectedIds((current) => (current.includes(res.district.id) ? current : [...current, res.district.id]));
-                    }
-                  } catch (err) {
-                    setPincodeHint(err instanceof Error ? err.message : 'PIN not found.');
+                  if (pin === '') {
+                    setPincodeError('Enter the 6-digit home PIN.');
+                    setPincodeHint(null);
+                    revealMessage('home-pincode-error', 'home-pincode');
+                    return;
                   }
+                  if (!/^\d{6}$/.test(pin)) {
+                    setPincodeError('Enter a valid 6-digit PIN.');
+                    setPincodeHint(null);
+                    revealMessage('home-pincode-error', 'home-pincode');
+                    return;
+                  }
+                  void pincodeLookup.refetch();
                 }}
                 placeholder="e.g. 110001"
               />
@@ -220,15 +318,19 @@ export function LocationsStep() {
           </div>
         </div>
         {validationError !== null ? (
-          <Alert variant="error" title="Could not continue">
-            {validationError}
-          </Alert>
+          <div id="locations-validation-error">
+            <Alert variant="error" title="Could not continue">
+              {validationError}
+            </Alert>
+          </div>
         ) : null}
 
         {mutation.isError ? (
-          <Alert variant="error" title="Could not save locations">
-            {mutation.error instanceof Error ? mutation.error.message : 'Try again.'}
-          </Alert>
+          <div id="locations-save-error">
+            <Alert variant="error" title="Could not save locations">
+              {mutation.error instanceof Error ? mutation.error.message : 'Try again.'}
+            </Alert>
+          </div>
         ) : null}
 
         {selectedIds.length > 0 ? (
@@ -260,25 +362,27 @@ export function LocationsStep() {
           </div>
         ) : null}
 
-        <FormField
-          id="district-search"
-          label="Search districts or states"
-          hint="Type to filter the list."
-        >
+        <div className="space-y-1.5">
+          <Label htmlFor="district-search">Search districts or states</Label>
           <div className="relative">
             <Search
               aria-hidden="true"
               className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-ink-muted"
             />
             <Input
+              id="district-search"
               type="search"
               className="pl-9"
               value={search}
               onChange={(event) => setSearch(event.target.value)}
               placeholder="Search by district or state"
+              aria-describedby="district-search-hint"
             />
           </div>
-        </FormField>
+          <p id="district-search-hint" className="text-xs text-ink-muted">
+            Type to filter the list.
+          </p>
+        </div>
 
         {atLimit ? (
           <p className="text-sm text-ink-secondary">

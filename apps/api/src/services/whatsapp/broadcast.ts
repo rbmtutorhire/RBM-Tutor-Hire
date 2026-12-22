@@ -1,8 +1,12 @@
-﻿import type { Logger } from 'pino';
+﻿import type { WhatsappTemplate } from '@rbm/contracts';
+import { whatsappTemplateButtonSchema } from '@rbm/contracts';
+import type { Logger } from 'pino';
 
 import type { Prisma } from '../../generated/prisma/client.js';
 import type { Db } from '../../lib/db.js';
 import { config } from '../../config.js';
+import { getWhatsappAccountId } from './account-context.js';
+import { publishWhatsappInboxEvent } from './events.js';
 import {
   createGraphSender,
   createSimulatorSender,
@@ -12,10 +16,10 @@ import {
   type WhatsappSender,
   type WhatsappTemplateSender,
 } from './graph.js';
+import { healthStaleMs } from './health.js';
 import { getResolvedWhatsappSettings, type ResolvedWhatsappSettings } from './settings.js';
 
 const dayMs = 24 * 60 * 60 * 1000;
-const istOffsetMs = 5.5 * 60 * 60 * 1000;
 const retryDelaysMs = [60_000, 120_000, 240_000, 480_000, 960_000];
 const staleClaimMs = 10 * 60 * 1000;
 const minimumBackoffMs = 60_000;
@@ -103,8 +107,23 @@ class TokenBucket {
   }
 }
 
-const tokenBucket = new TokenBucket(30, 30);
-let rateLimitBackoff: RateLimitBackoff = { until: 0, durationMs: minimumBackoffMs };
+const tokenBuckets = new Map<string, TokenBucket>();
+const rateLimitBackoffs = new Map<string, RateLimitBackoff>();
+
+function tokenBucketFor(accountId: string): TokenBucket {
+  let bucket = tokenBuckets.get(accountId);
+
+  if (bucket === undefined) {
+    bucket = new TokenBucket(30, 30);
+    tokenBuckets.set(accountId, bucket);
+  }
+
+  return bucket;
+}
+
+function backoffFor(accountId: string): RateLimitBackoff {
+  return rateLimitBackoffs.get(accountId) ?? { until: 0, durationMs: minimumBackoffMs };
+}
 
 function stringValue(value: unknown): string {
   if (typeof value === 'string') {
@@ -149,8 +168,49 @@ export function parseRecipientVariables(value: unknown): SnapshotVariables {
   return { body, button };
 }
 
+function copyCodeButtonComponents(
+  templateButtons: unknown,
+): Array<{ index: number; component: Record<string, unknown> }> {
+  if (!Array.isArray(templateButtons)) {
+    return [];
+  }
+
+  const components: Array<{ index: number; component: Record<string, unknown> }> = [];
+
+  templateButtons.forEach((button, index) => {
+    if (typeof button !== 'object' || button === null) {
+      return;
+    }
+
+    const record = button as Record<string, unknown>;
+
+    if (record['type'] !== 'COPY_CODE') {
+      return;
+    }
+
+    const code = typeof record['example'] === 'string' ? record['example'].trim() : '';
+
+    if (code.length === 0) {
+      return;
+    }
+
+    components.push({
+      index,
+      component: {
+        type: 'button',
+        sub_type: 'copy_code',
+        index,
+        parameters: [{ type: 'coupon_code', coupon_code: code }],
+      },
+    });
+  });
+
+  return components;
+}
+
 export function buildTemplateComponents(
   variables: SnapshotVariables,
+  templateButtons?: unknown,
 ): Array<Record<string, unknown>> {
   const components: Array<Record<string, unknown>> = [];
 
@@ -161,16 +221,27 @@ export function buildTemplateComponents(
     });
   }
 
-  const buttons = [...variables.button].sort((left, right) => left.button_index - right.button_index);
+  const buttonComponents: Array<{ index: number; component: Record<string, unknown> }> = [
+    ...[...variables.button]
+      .sort((left, right) => left.button_index - right.button_index)
+      .map((button) => ({
+        index: button.button_index,
+        component: {
+          type: 'button',
+          sub_type: 'url',
+          index: button.button_index,
+          parameters: [{ type: 'text', text: button.value }],
+        },
+      })),
+  ];
 
-  for (const button of buttons) {
-    components.push({
-      type: 'button',
-      sub_type: 'url',
-      index: button.button_index,
-      parameters: [{ type: 'text', text: button.value }],
-    });
-  }
+  buttonComponents.push(...copyCodeButtonComponents(templateButtons));
+
+  components.push(
+    ...buttonComponents
+      .sort((left, right) => left.index - right.index)
+      .map((entry) => entry.component),
+  );
 
   return components;
 }
@@ -182,25 +253,99 @@ export function renderTemplateBody(body: string, values: string[]): string {
   });
 }
 
-function startOfIstDay(value: Date): Date {
-  const shifted = new Date(value.getTime() + istOffsetMs);
-  const midnight = Date.UTC(
-    shifted.getUTCFullYear(),
-    shifted.getUTCMonth(),
-    shifted.getUTCDate(),
-  );
+export function resolveTemplateButtons(
+  variables: SnapshotVariables,
+  templateButtons?: unknown,
+): WhatsappTemplate['buttons'] {
+  const parsed = whatsappTemplateButtonSchema.array().safeParse(templateButtons ?? []);
 
-  return new Date(midnight - istOffsetMs);
+  if (!parsed.success) {
+    return [];
+  }
+
+  const values = new Map(variables.button.map((entry) => [entry.button_index, entry.value]));
+
+  return parsed.data.map((button, index) => {
+    if (button.type !== 'URL' || !button.url.includes('{{1}}')) {
+      return button;
+    }
+
+    const value = values.get(index);
+
+    if (value === undefined || value.length === 0) {
+      return button;
+    }
+
+    return {
+      type: 'URL',
+      text: button.text,
+      url: button.url.replace(/\{\{\s*1\s*\}\}/g, value),
+    };
+  });
 }
 
-function warmupDay(startedAt: Date | null, now: Date): number {
+function zonedParts(value: Date, timeZone: string) {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(value);
+  const part = (type: Intl.DateTimeFormatPartTypes): number =>
+    Number(parts.find((entry) => entry.type === type)?.value ?? '0');
+
+  return {
+    year: part('year'),
+    month: part('month'),
+    day: part('day'),
+    hour: part('hour'),
+    minute: part('minute'),
+    second: part('second'),
+  };
+}
+
+function timeZoneOffsetMs(value: Date, timeZone: string): number {
+  const parts = zonedParts(value, timeZone);
+  const localAsUtc = Date.UTC(
+    parts.year,
+    parts.month - 1,
+    parts.day,
+    parts.hour,
+    parts.minute,
+    parts.second,
+  );
+
+  return localAsUtc - Math.floor(value.getTime() / 1000) * 1000;
+}
+
+function startOfAccountDay(value: Date, timeZone: string): Date {
+  const parts = zonedParts(value, timeZone);
+  const localMidnight = Date.UTC(parts.year, parts.month - 1, parts.day);
+  let guess = localMidnight;
+
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    guess = localMidnight - timeZoneOffsetMs(new Date(guess), timeZone);
+  }
+
+  return new Date(guess);
+}
+
+function warmupDay(startedAt: Date | null, now: Date, timeZone: string): number {
   if (startedAt === null) {
     return 0;
   }
 
   return Math.max(
     0,
-    Math.floor((startOfIstDay(now).getTime() - startOfIstDay(startedAt).getTime()) / dayMs),
+    Math.floor(
+      (startOfAccountDay(now, timeZone).getTime() -
+        startOfAccountDay(startedAt, timeZone).getTime()) /
+        dayMs,
+    ),
   );
 }
 
@@ -212,9 +357,18 @@ function tierLimit(tier: string | null): number | null | 'unlimited' {
   const normalized = tier.trim().toUpperCase().replaceAll(' ', '_');
 
   switch (normalized) {
+    case 'TIER_50':
+    case '50':
+      return 50;
+    case 'TIER_250':
+    case '250':
+      return 250;
     case 'TIER_1K':
     case '1K':
       return 1_000;
+    case 'TIER_2K':
+    case '2K':
+      return 2_000;
     case 'TIER_10K':
     case '10K':
       return 10_000;
@@ -234,7 +388,7 @@ export function dailyCap(
   messagingLimitTier: string | null,
   now: Date,
 ): number {
-  const day = warmupDay(settings.warmup_started_at, now);
+  const day = warmupDay(settings.warmup_started_at, now, settings.timezone);
 
   if (day === 0) {
     return settings.warmup_day1_cap;
@@ -261,11 +415,16 @@ function usageThreshold(cap: number): number {
   return cap * 0.75;
 }
 
-export async function countSendsToday(db: Db, now: Date): Promise<number> {
+export async function countSendsToday(
+  db: Db,
+  now: Date,
+  timeZone: string,
+): Promise<number> {
   return db.wa_messages.count({
     where: {
+      account_id: getWhatsappAccountId(),
       direction: 'outbound',
-      sent_at: { gte: startOfIstDay(now) },
+      sent_at: { gte: startOfAccountDay(now, timeZone) },
     },
   });
 }
@@ -273,15 +432,19 @@ export async function countSendsToday(db: Db, now: Date): Promise<number> {
 async function latestHealth(
   db: Db,
   phoneNumberId: string | null,
-): Promise<{ is_send_blocked: boolean; messaging_limit_tier: string | null } | null> {
+): Promise<{
+    is_send_blocked: boolean;
+    messaging_limit_tier: string | null;
+    checked_at: Date;
+  } | null> {
   if (phoneNumberId === null) {
     return null;
   }
 
   return db.wa_number_health.findFirst({
-    where: { phone_number_id: phoneNumberId },
+    where: { account_id: getWhatsappAccountId(), phone_number_id: phoneNumberId },
     orderBy: { checked_at: 'desc' },
-    select: { is_send_blocked: true, messaging_limit_tier: true },
+    select: { is_send_blocked: true, messaging_limit_tier: true, checked_at: true },
   });
 }
 
@@ -364,28 +527,31 @@ function isUndeliverable(error: unknown): boolean {
   return error instanceof GraphRequestError && Number(error.code) === 131026;
 }
 
-function applyRateLimitBackoff(now: Date): void {
-  rateLimitBackoff = {
-    until: now.getTime() + rateLimitBackoff.durationMs,
-    durationMs: Math.min(rateLimitBackoff.durationMs * 2, maximumBackoffMs),
-  };
+function applyRateLimitBackoff(accountId: string, now: Date): void {
+  const current = backoffFor(accountId);
+  rateLimitBackoffs.set(accountId, {
+    until: now.getTime() + current.durationMs,
+    durationMs: Math.min(current.durationMs * 2, maximumBackoffMs),
+  });
 }
 
-function clearRateLimitBackoff(): void {
-  rateLimitBackoff = { until: 0, durationMs: minimumBackoffMs };
+function clearRateLimitBackoff(accountId: string): void {
+  rateLimitBackoffs.set(accountId, { until: 0, durationMs: minimumBackoffMs });
 }
 
 async function ensureWarmupStarted(
   transaction: Prisma.TransactionClient,
   now: Date,
 ): Promise<void> {
+  const accountId = getWhatsappAccountId();
   const row = await transaction.wa_settings.findFirst({
+    where: { account_id: accountId },
     select: { id: true, warmup_started_at: true },
   });
 
   if (row === null) {
     await transaction.wa_settings.create({
-      data: { warmup_started_at: now, updated_at: now },
+      data: { account_id: accountId, warmup_started_at: now, updated_at: now },
     });
     return;
   }
@@ -401,25 +567,18 @@ async function ensureWarmupStarted(
 async function recordContactSend(
   transaction: Prisma.TransactionClient,
   contactId: string | null,
-  marketing: boolean,
   now: Date,
 ): Promise<void> {
   if (contactId === null) {
     return;
   }
 
-  await transaction.wa_contacts.update({
-    where: { id: contactId },
+  await transaction.wa_contacts.updateMany({
+    where: { id: contactId, account_id: getWhatsappAccountId() },
     data: {
       last_sent_at: now,
       last_interaction_at: now,
       updated_at: now,
-      ...(marketing
-        ? {
-            last_marketing_sent_at: now,
-            unanswered_marketing_count: { increment: 1 },
-          }
-        : {}),
     },
   });
 }
@@ -432,14 +591,19 @@ async function recordOutboundMessage(
     campaignId: string | null;
     templateId: string | null;
     body: string;
+    buttons: WhatsappTemplate['buttons'];
     wamid: string;
     now: Date;
   },
-): Promise<void> {
+): Promise<string> {
   const preview = input.body.slice(0, 160);
+  const accountId = getWhatsappAccountId();
   const conversation = await transaction.wa_conversations.upsert({
-    where: { contact_id: input.contactId },
+    where: {
+      account_id_contact_id: { account_id: accountId, contact_id: input.contactId },
+    },
     create: {
+      account_id: accountId,
       contact_id: input.contactId,
       phone_e164: input.phone,
       first_campaign_id: input.campaignId,
@@ -456,10 +620,12 @@ async function recordOutboundMessage(
 
   await transaction.wa_messages.create({
     data: {
+      account_id: accountId,
       conversation_id: conversation.id,
       direction: 'outbound',
       kind: 'template',
       body: input.body,
+      buttons: input.buttons as unknown as Prisma.InputJsonValue,
       wamid: input.wamid,
       status: 'sent',
       campaign_id: input.campaignId,
@@ -467,6 +633,8 @@ async function recordOutboundMessage(
       sent_at: input.now,
     },
   });
+
+  return conversation.id;
 }
 
 async function recordCampaignSuccess(
@@ -477,15 +645,22 @@ async function recordCampaignSuccess(
     phone: string;
     campaignId: string;
     templateId: string;
-    marketing: boolean;
     body: string;
+    buttons: WhatsappTemplate['buttons'];
     wamid: string;
     now: Date;
   },
-): Promise<boolean> {
+): Promise<{ recorded: boolean; conversationId: string | null }> {
   return db.$transaction(async (transaction) => {
     const updated = await transaction.wa_campaign_recipients.updateMany({
-      where: { id: input.recipientId, status: 'queued' },
+      where: {
+        account_id: getWhatsappAccountId(),
+        id: input.recipientId,
+        OR: [
+          { status: { in: ['queued', 'cancelled'] } },
+          { status: 'failed', error_code: 'WA_SEND_UNKNOWN' },
+        ],
+      },
       data: {
         status: 'sent',
         status_rank: 1,
@@ -499,24 +674,27 @@ async function recordCampaignSuccess(
     });
 
     if (updated.count === 0) {
-      return false;
+      return { recorded: false, conversationId: null };
     }
 
+    let conversationId: string | null = null;
+
     if (input.contactId !== null) {
-      await recordOutboundMessage(transaction, {
+      conversationId = await recordOutboundMessage(transaction, {
         contactId: input.contactId,
         phone: input.phone,
         campaignId: input.campaignId,
         templateId: input.templateId,
         body: input.body,
+        buttons: input.buttons,
         wamid: input.wamid,
         now: input.now,
       });
     }
 
-    await recordContactSend(transaction, input.contactId, input.marketing, input.now);
+    await recordContactSend(transaction, input.contactId, input.now);
     await ensureWarmupStarted(transaction, input.now);
-    return true;
+    return { recorded: true, conversationId };
   });
 }
 
@@ -528,15 +706,19 @@ async function recordQueueSuccess(
     contactId: string;
     phone: string;
     templateId: string;
-    marketing: boolean;
     body: string;
+    buttons: WhatsappTemplate['buttons'];
     wamid: string;
     now: Date;
   },
 ): Promise<boolean> {
   return db.$transaction(async (transaction) => {
     const updated = await transaction.wa_outbound_queue.updateMany({
-      where: { id: input.queueId, status: 'queued' },
+      where: {
+        account_id: getWhatsappAccountId(),
+        id: input.queueId,
+        status: 'queued',
+      },
       data: {
         status: 'sent',
         sent_at: input.now,
@@ -552,8 +734,8 @@ async function recordQueueSuccess(
     }
 
     const preview = input.body.slice(0, 160);
-    await transaction.wa_conversations.update({
-      where: { id: input.conversationId },
+    await transaction.wa_conversations.updateMany({
+      where: { id: input.conversationId, account_id: getWhatsappAccountId() },
       data: {
         last_message_at: input.now,
         last_message_preview: preview,
@@ -563,10 +745,12 @@ async function recordQueueSuccess(
 
     await transaction.wa_messages.create({
       data: {
+        account_id: getWhatsappAccountId(),
         conversation_id: input.conversationId,
         direction: 'outbound',
         kind: 'template',
         body: input.body,
+        buttons: input.buttons as unknown as Prisma.InputJsonValue,
         wamid: input.wamid,
         status: 'sent',
         template_id: input.templateId,
@@ -574,7 +758,7 @@ async function recordQueueSuccess(
       },
     });
 
-    await recordContactSend(transaction, input.contactId, input.marketing, input.now);
+    await recordContactSend(transaction, input.contactId, input.now);
     await ensureWarmupStarted(transaction, input.now);
     return true;
   });
@@ -586,7 +770,11 @@ async function suppressContact(db: Db, contactId: string | null): Promise<void> 
   }
 
   await db.wa_contacts.updateMany({
-    where: { id: contactId, is_suppressed: false },
+    where: {
+      account_id: getWhatsappAccountId(),
+      id: contactId,
+      is_suppressed: false,
+    },
     data: {
       is_suppressed: true,
       suppression_reason: 'undeliverable',
@@ -605,7 +793,11 @@ async function markRecipientTerminal(
   now: Date,
 ): Promise<void> {
   await db.wa_campaign_recipients.updateMany({
-    where: { id: recipientId, status: 'queued' },
+    where: {
+      account_id: getWhatsappAccountId(),
+      id: recipientId,
+      status: 'queued',
+    },
     data: {
       status,
       status_rank: status === 'failed' ? 4 : 6,
@@ -637,7 +829,11 @@ async function failCampaignRecipient(
   }
 
   await db.wa_campaign_recipients.updateMany({
-    where: { id: input.recipientId, status: 'queued' },
+    where: {
+      account_id: getWhatsappAccountId(),
+      id: input.recipientId,
+      status: 'queued',
+    },
     data: {
       status: final ? 'failed' : 'queued',
       ...(final ? { status_rank: 4, status_at: input.now } : {}),
@@ -676,7 +872,11 @@ async function failQueueRow(
   }
 
   await db.wa_outbound_queue.updateMany({
-    where: { id: input.queueId, status: 'queued' },
+    where: {
+      account_id: getWhatsappAccountId(),
+      id: input.queueId,
+      status: 'queued',
+    },
     data: {
       status: final ? 'failed' : 'queued',
       attempts,
@@ -744,7 +944,7 @@ async function pauseUsageCampaigns(
   }
 
   const result = await db.wa_campaigns.updateMany({
-    where: { status: 'running' },
+    where: { account_id: getWhatsappAccountId(), status: 'running' },
     data: {
       status: 'paused',
       paused_reason: 'usage_guard',
@@ -756,12 +956,14 @@ async function pauseUsageCampaigns(
   return result.count;
 }
 
-async function autoResumeUsageCampaigns(db: Db, now: Date): Promise<void> {
+async function autoResumeUsageCampaigns(db: Db, now: Date, timeZone: string): Promise<void> {
   await db.wa_campaigns.updateMany({
     where: {
+      account_id: getWhatsappAccountId(),
       status: 'paused',
       paused_reason: 'usage_guard',
-      paused_at: { lt: startOfIstDay(now) },
+      paused_at: { lt: startOfAccountDay(now, timeZone) },
+      target_audience: { is: { is_active: true } },
     },
     data: {
       status: 'running',
@@ -784,19 +986,25 @@ async function promoteScheduledCampaigns(
   }
 
   let promoted = 0;
+  const accountId = getWhatsappAccountId();
 
   await db.$transaction(async (transaction) => {
     const due = await transaction.$queryRaw<Array<{ id: string }>>`
       SELECT "id"
       FROM "wa_campaigns"
-      WHERE "status" = 'scheduled'
+      WHERE "account_id" = ${accountId}::uuid
+        AND "status" = 'scheduled'
         AND "scheduled_at" <= ${now}
+        AND "audience_id" IN (
+          SELECT "id" FROM "wa_audiences"
+          WHERE "account_id" = ${accountId}::uuid AND "is_active" = TRUE
+        )
       FOR UPDATE SKIP LOCKED
     `;
 
     for (const campaign of due) {
       const updated = await transaction.wa_campaigns.updateMany({
-        where: { id: campaign.id, status: 'scheduled' },
+        where: { id: campaign.id, account_id: accountId, status: 'scheduled' },
         data: {
           status: 'running',
           started_at: now,
@@ -811,6 +1019,34 @@ async function promoteScheduledCampaigns(
   });
 
   return promoted;
+}
+
+async function failStaleClaims(
+  db: Db,
+  campaignId: string,
+  now: Date,
+): Promise<number> {
+  const staleBefore = new Date(now.getTime() - staleClaimMs);
+  const result = await db.wa_campaign_recipients.updateMany({
+    where: {
+      account_id: getWhatsappAccountId(),
+      campaign_id: campaignId,
+      status: 'queued',
+      claimed_at: { lt: staleBefore },
+    },
+    data: {
+      status: 'failed',
+      status_rank: 4,
+      status_at: now,
+      attempts: { increment: 1 },
+      claimed_at: null,
+      error_code: 'WA_SEND_UNKNOWN',
+      error_message:
+        'Send outcome is unknown because the worker stopped mid-send. Check Meta message logs before retrying.',
+    },
+  });
+
+  return result.count;
 }
 
 async function claimRecipient(
@@ -830,17 +1066,18 @@ async function claimRecipient(
     last_marketing_sent_at: Date | null;
     unanswered_marketing_count: number;
     is_suppressed: boolean;
+    archived_at: Date | null;
   } | null;
 } | null> {
   return db.$transaction(async (transaction) => {
-    const staleBefore = new Date(now.getTime() - staleClaimMs);
     const candidates = await transaction.$queryRaw<Array<{ id: string }>>`
       SELECT "id"
       FROM "wa_campaign_recipients"
-      WHERE "campaign_id" = ${campaignId}::uuid
+      WHERE "account_id" = ${getWhatsappAccountId()}::uuid
+        AND "campaign_id" = ${campaignId}::uuid
         AND "status" = 'queued'
         AND "next_attempt_at" <= ${now}
-        AND ("claimed_at" IS NULL OR "claimed_at" < ${staleBefore})
+        AND "claimed_at" IS NULL
       ORDER BY "queued_at" ASC
       LIMIT 1
       FOR UPDATE SKIP LOCKED
@@ -869,6 +1106,7 @@ async function claimRecipient(
             last_marketing_sent_at: true,
             unanswered_marketing_count: true,
             is_suppressed: true,
+            archived_at: true,
           },
         },
       },
@@ -878,7 +1116,11 @@ async function claimRecipient(
 
 async function clearRecipientClaim(db: Db, recipientId: string): Promise<void> {
   await db.wa_campaign_recipients.updateMany({
-    where: { id: recipientId, status: 'queued' },
+    where: {
+      account_id: getWhatsappAccountId(),
+      id: recipientId,
+      status: 'queued',
+    },
     data: { claimed_at: null },
   });
 }
@@ -888,22 +1130,31 @@ async function completeCampaignIfDone(
   campaignId: string,
   now: Date,
 ): Promise<boolean> {
+  const accountId = getWhatsappAccountId();
   const queued = await db.wa_campaign_recipients.count({
-    where: { campaign_id: campaignId, status: 'queued' },
+    where: { account_id: accountId, campaign_id: campaignId, status: 'queued' },
   });
 
   if (queued > 0) {
     return false;
   }
 
-  const total = await db.wa_campaign_recipients.count({ where: { campaign_id: campaignId } });
+  const total = await db.wa_campaign_recipients.count({
+    where: { account_id: accountId, campaign_id: campaignId },
+  });
   const failed = await db.wa_campaign_recipients.count({
-    where: { campaign_id: campaignId, status: 'failed' },
+    where: { account_id: accountId, campaign_id: campaignId, status: 'failed' },
   });
   const status = total > 0 && failed === total ? 'failed' : 'completed';
   const updated = await db.wa_campaigns.updateMany({
-    where: { id: campaignId, status: 'running' },
-    data: { status, completed_at: now, updated_at: now },
+    where: { id: campaignId, account_id: accountId, status: { in: ['running', 'paused'] } },
+    data: {
+      status,
+      completed_at: now,
+      updated_at: now,
+      paused_reason: null,
+      paused_at: null,
+    },
   });
 
   return updated.count > 0;
@@ -913,24 +1164,49 @@ export async function drainCampaigns(
   options: DrainCampaignOptions,
 ): Promise<DrainCampaignResult> {
   const now = options.now ?? new Date();
-  const settings = await getResolvedWhatsappSettings(options.db);
+  const accountId = getWhatsappAccountId();
+  const settings = await getResolvedWhatsappSettings(options.db, accountId);
   const sender = options.sender ?? whatsappSenderFor(settings);
 
   if (sender === null) {
     return { processed: 0, sent: 0, failed: 0, deferred: 0, paused: 0 };
   }
 
-  if (rateLimitBackoff.until > now.getTime()) {
+  if (backoffFor(accountId).until > now.getTime()) {
     return { processed: 0, sent: 0, failed: 0, deferred: 0, paused: 0 };
   }
 
+  const tokenBucket = tokenBucketFor(accountId);
   tokenBucket.configure(settings.send_rate_per_second, settings.send_burst, now.getTime());
 
-  await autoResumeUsageCampaigns(options.db, now);
+  await autoResumeUsageCampaigns(options.db, now, settings.timezone);
+
+  const pausedWithoutQueue = await options.db.wa_campaigns.findMany({
+    where: {
+      account_id: accountId,
+      status: 'paused',
+      recipients: { none: { status: 'queued' } },
+    },
+    select: { id: true },
+  });
+
+  for (const campaign of pausedWithoutQueue) {
+    await completeCampaignIfDone(options.db, campaign.id, now);
+  }
 
   const health = await latestHealth(options.db, settings.whatsapp_phone_number_id);
-  const blocked = health?.is_send_blocked === true;
-  let sendsToday = await countSendsToday(options.db, now);
+  const healthStale =
+    health !== null && now.getTime() - health.checked_at.getTime() > healthStaleMs;
+  const blocked = health?.is_send_blocked === true || healthStale;
+
+  if (healthStale) {
+    options.logger?.warn(
+      { job: 'wa-drip', health_checked_at: health.checked_at },
+      'WhatsApp number health is stale; skipping campaign sends',
+    );
+  }
+
+  let sendsToday = await countSendsToday(options.db, now, settings.timezone);
   const cap = dailyCap(settings, health?.messaging_limit_tier ?? null, now);
   const threshold = usageThreshold(cap);
   let paused = await pauseUsageCampaigns(options.db, now, threshold, sendsToday);
@@ -951,13 +1227,17 @@ export async function drainCampaigns(
   let deferred = 0;
 
   const campaigns = await options.db.wa_campaigns.findMany({
-    where: { status: 'running' },
+    where: {
+      account_id: accountId,
+      status: 'running',
+      target_audience: { is: { is_active: true } },
+    },
     select: { id: true },
     orderBy: { created_at: 'asc' },
   });
 
   for (const campaign of campaigns) {
-    sendsToday = await countSendsToday(options.db, now);
+    sendsToday = await countSendsToday(options.db, now, settings.timezone);
 
     if (sendsToday >= threshold) {
       paused += await pauseUsageCampaigns(options.db, now, threshold, sendsToday);
@@ -967,6 +1247,8 @@ export async function drainCampaigns(
     if (tokenBucket.available(now.getTime()) < 1) {
       break;
     }
+
+    failed += await failStaleClaims(options.db, campaign.id, now);
 
     const recipient = await claimRecipient(options.db, campaign.id, now);
 
@@ -1004,8 +1286,22 @@ export async function drainCampaigns(
       continue;
     }
 
-    const detail = await options.db.wa_campaigns.findUnique({
-      where: { id: campaign.id },
+    if (recipient.contact?.archived_at != null) {
+      await markRecipientTerminal(
+        options.db,
+        recipient.id,
+        'failed',
+        'CONTACT_ARCHIVED',
+        'This contact is archived.',
+        now,
+      );
+      failed += 1;
+      await completeCampaignIfDone(options.db, campaign.id, now);
+      continue;
+    }
+
+    const detail = await options.db.wa_campaigns.findFirst({
+      where: { id: campaign.id, account_id: accountId },
       include: { template: true },
     });
 
@@ -1068,33 +1364,51 @@ export async function drainCampaigns(
       to: recipient.phone_e164.replace(/^\+/, ''),
       templateName: detail.template_name,
       language: detail.language,
-      components: buildTemplateComponents(variables),
+      components: buildTemplateComponents(variables, detail.template.buttons),
     };
     const body = renderTemplateBody(detail.template.body, variables.body);
+    const buttons = resolveTemplateButtons(variables, detail.template.buttons);
+    const stillQueued = await options.db.wa_campaign_recipients.findFirst({
+      where: { account_id: accountId, id: recipient.id, status: 'queued' },
+      select: { id: true },
+    });
+
+    if (stillQueued === null) {
+      await clearRecipientClaim(options.db, recipient.id);
+      continue;
+    }
 
     try {
       const result = await sender.sendTemplate(payload);
-      const recorded = await recordCampaignSuccess(options.db, {
+      const outcome = await recordCampaignSuccess(options.db, {
         recipientId: recipient.id,
         contactId: recipient.contact_id,
         phone: recipient.phone_e164,
         campaignId: detail.id,
         templateId: detail.template_id,
-        marketing,
         body,
+        buttons,
         wamid: result.messageId,
         now,
       });
 
-      if (recorded) {
+      if (outcome.recorded) {
         sent += 1;
         sendsToday += 1;
-        clearRateLimitBackoff();
+        clearRateLimitBackoff(accountId);
+
+        if (outcome.conversationId !== null) {
+          publishWhatsappInboxEvent({
+            account_id: accountId,
+            conversation_id: outcome.conversationId,
+            scope: 'inbox',
+          });
+        }
       }
     } catch (error) {
       if (isRateLimit(error)) {
         await clearRecipientClaim(options.db, recipient.id);
-        applyRateLimitBackoff(now);
+        applyRateLimitBackoff(accountId, now);
         break;
       }
 
@@ -1146,7 +1460,8 @@ async function claimQueueRow(
     const candidates = await transaction.$queryRaw<Array<{ id: string }>>`
       SELECT "id"
       FROM "wa_outbound_queue"
-      WHERE "status" = 'queued'
+      WHERE "account_id" = ${getWhatsappAccountId()}::uuid
+        AND "status" = 'queued'
         AND "next_attempt_at" <= ${now}
         AND ("claimed_at" IS NULL OR "claimed_at" < ${staleBefore})
       ORDER BY "queued_at" ASC
@@ -1190,7 +1505,7 @@ async function claimQueueRow(
 
 async function clearQueueClaim(db: Db, queueId: string): Promise<void> {
   await db.wa_outbound_queue.updateMany({
-    where: { id: queueId, status: 'queued' },
+    where: { account_id: getWhatsappAccountId(), id: queueId, status: 'queued' },
     data: { claimed_at: null },
   });
 }
@@ -1202,24 +1517,26 @@ async function markQueueTerminal(
   message: string,
 ): Promise<void> {
   await db.wa_outbound_queue.updateMany({
-    where: { id: queueId, status: 'queued' },
+    where: { account_id: getWhatsappAccountId(), id: queueId, status: 'queued' },
     data: { status: 'failed', claimed_at: null, error_code: code, error_message: message },
   });
 }
 
 export async function drainQueue(options: DrainQueueOptions): Promise<DrainQueueResult> {
   const now = options.now ?? new Date();
-  const settings = await getResolvedWhatsappSettings(options.db);
+  const accountId = getWhatsappAccountId();
+  const settings = await getResolvedWhatsappSettings(options.db, accountId);
   const sender = options.sender ?? whatsappSenderFor(settings);
 
   if (sender === null) {
     return { processed: 0, sent: 0, failed: 0, deferred: 0 };
   }
 
-  if (rateLimitBackoff.until > now.getTime()) {
+  if (backoffFor(accountId).until > now.getTime()) {
     return { processed: 0, sent: 0, failed: 0, deferred: 0 };
   }
 
+  const tokenBucket = tokenBucketFor(accountId);
   tokenBucket.configure(settings.send_rate_per_second, settings.send_burst, now.getTime());
 
   let processed = 0;
@@ -1270,9 +1587,10 @@ export async function drainQueue(options: DrainQueueOptions): Promise<DrainQueue
       to: row.contact.phone_e164.replace(/^\+/, ''),
       templateName: row.template.name,
       language: row.template.language,
-      components: buildTemplateComponents(variables),
+      components: buildTemplateComponents(variables, row.template.buttons),
     };
     const body = renderTemplateBody(row.template.body, variables.body);
+    const buttons = resolveTemplateButtons(variables, row.template.buttons);
 
     try {
       const result = await sender.sendTemplate(payload);
@@ -1282,20 +1600,25 @@ export async function drainQueue(options: DrainQueueOptions): Promise<DrainQueue
         contactId: row.contact_id,
         phone: row.contact.phone_e164,
         templateId: row.template.id,
-        marketing: row.template.category === 'MARKETING',
         body,
+        buttons,
         wamid: result.messageId,
         now,
       });
 
       if (recorded) {
         sent += 1;
-        clearRateLimitBackoff();
+        clearRateLimitBackoff(accountId);
+        publishWhatsappInboxEvent({
+          account_id: accountId,
+          conversation_id: row.conversation_id,
+          scope: 'inbox',
+        });
       }
     } catch (error) {
       if (isRateLimit(error)) {
         await clearQueueClaim(options.db, row.id);
-        applyRateLimitBackoff(now);
+        applyRateLimitBackoff(accountId, now);
         break;
       }
 

@@ -1,7 +1,7 @@
 'use client';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowRight, Contact, FileText, Inbox, Megaphone } from 'lucide-react';
+import { ChevronRight, Contact, FileText, Inbox, Megaphone } from 'lucide-react';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 
@@ -11,7 +11,13 @@ import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { NumberHealthStrip } from '@/components/whatsapp/number-health-strip';
+import { useWhatsappAccount } from '@/components/whatsapp/whatsapp-account-provider';
 import { api, ApiError } from '@/lib/api-client';
+import { whatsappAccountQueryKey } from '@/lib/whatsapp-query-keys';
+
+function errorMessage(error: unknown, fallback: string): string {
+  return error instanceof ApiError ? error.message : fallback;
+}
 
 function MetricTile({
   href,
@@ -24,21 +30,26 @@ function MetricTile({
   icon: ReactNode;
   label: string;
   value: string;
-  detail: string;
+  detail: ReactNode;
 }) {
   const content = (
     <>
-      <div className="flex items-center justify-between gap-3">
-        <span className="inline-flex size-10 items-center justify-center rounded-full bg-primary-soft text-primary">
-          {icon}
-        </span>
-        {href === undefined ? null : (
-          <ArrowRight aria-hidden="true" className="size-4 text-ink-muted" />
-        )}
+      <span className="inline-flex size-10 shrink-0 items-center justify-center rounded-full bg-primary-soft text-primary">
+        {icon}
+      </span>
+      <div className="min-w-0 flex-1">
+        <p className="text-2xl font-semibold tabular-nums text-ink sm:mt-4 sm:text-3xl">
+          {value}
+        </p>
+        <p className="text-sm font-semibold text-ink">{label}</p>
+        <p className="mt-0.5 text-xs text-ink-muted sm:mt-1">{detail}</p>
       </div>
-      <p className="mt-4 text-3xl font-semibold tabular-nums text-ink">{value}</p>
-      <p className="mt-1 text-sm font-semibold text-ink">{label}</p>
-      <p className="mt-1 text-xs text-ink-muted">{detail}</p>
+      {href === undefined ? null : (
+        <ChevronRight
+          aria-hidden="true"
+          className="size-4 shrink-0 text-ink-muted group-hover:text-primary sm:absolute sm:right-5 sm:top-5"
+        />
+      )}
     </>
   );
 
@@ -46,7 +57,7 @@ function MetricTile({
     return (
       <div
         aria-disabled="true"
-        className="rounded-card border border-line bg-subtle/60 p-5 text-ink-muted"
+        className="flex items-center gap-4 rounded-card border border-line bg-subtle/60 p-4 text-ink-muted sm:block sm:p-5"
       >
         {content}
       </div>
@@ -55,7 +66,7 @@ function MetricTile({
 
   return (
     <Link
-      className="block h-full rounded-card border border-line bg-surface p-5 shadow-card hover:border-primary"
+      className="group relative flex h-full items-center gap-4 rounded-card border border-line bg-surface p-4 shadow-card transition-colors hover:border-primary sm:block sm:p-5"
       href={href}
     >
       {content}
@@ -65,23 +76,28 @@ function MetricTile({
 
 export default function WhatsAppMarketingPage() {
   const queryClient = useQueryClient();
+  const { selectedAccount, selectedAccountId } = useWhatsappAccount();
 
   const summaryQuery = useQuery({
-    queryKey: ['admin', 'whatsapp', 'summary'],
+    queryKey: whatsappAccountQueryKey('summary'),
     queryFn: api.admin.whatsapp.summary,
-    refetchInterval: 60_000,
+    refetchInterval: () =>
+      typeof document !== 'undefined' && document.visibilityState === 'visible' ? 60_000 : false,
+    refetchIntervalInBackground: false,
   });
 
   const healthQuery = useQuery({
-    queryKey: ['admin', 'whatsapp', 'number-health'],
+    queryKey: whatsappAccountQueryKey('number-health'),
     queryFn: api.admin.whatsapp.numberHealth,
-    refetchInterval: 60_000,
+    refetchInterval: () =>
+      typeof document !== 'undefined' && document.visibilityState === 'visible' ? 60_000 : false,
+    refetchIntervalInBackground: false,
   });
 
   const syncHealth = useMutation({
     mutationFn: api.admin.whatsapp.syncNumberHealth,
     onSuccess: async (health) => {
-      queryClient.setQueryData(['admin', 'whatsapp', 'number-health'], health);
+      queryClient.setQueryData(whatsappAccountQueryKey('number-health'), health);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['admin', 'whatsapp', 'summary'] }),
         queryClient.invalidateQueries({ queryKey: ['admin', 'whatsapp', 'campaigns'] }),
@@ -94,7 +110,7 @@ export default function WhatsAppMarketingPage() {
   return (
     <RoleGuard role="admin">
       <AppShell>
-        <div className="space-y-6">
+        <div className="space-y-5 sm:space-y-6">
           <header className="space-y-1">
             <h1 className="text-2xl font-semibold text-ink">WhatsApp Marketing</h1>
             <p className="text-sm text-ink-secondary">
@@ -104,7 +120,7 @@ export default function WhatsAppMarketingPage() {
 
           {summaryQuery.isError ? (
             <Alert variant="error" title="WhatsApp overview could not be loaded">
-              <p>Check your connection and try again.</p>
+              <p>{errorMessage(summaryQuery.error, 'Check your connection and try again.')}</p>
               <Button
                 type="button"
                 variant="outline"
@@ -118,11 +134,23 @@ export default function WhatsAppMarketingPage() {
 
           {summaryQuery.isPending ? (
             <div className="space-y-4" aria-busy="true" aria-label="Loading WhatsApp overview">
-              <div className="h-32 animate-pulse rounded-card bg-subtle" />
-              <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+              <div className="h-56 animate-pulse rounded-card bg-subtle sm:h-40 lg:h-32" />
+              <div className="grid gap-3 sm:grid-cols-2 sm:gap-4 xl:grid-cols-4">
                 {Array.from({ length: 4 }, (_, index) => (
-                  <div key={index} className="h-44 animate-pulse rounded-card bg-subtle" />
+                  <div
+                    key={index}
+                    className="h-28 animate-pulse rounded-card bg-subtle sm:h-44"
+                  />
                 ))}
+              </div>
+              <div className="rounded-card border border-line bg-surface p-4 shadow-card sm:p-6">
+                <div className="h-5 w-40 animate-pulse rounded bg-subtle" />
+                <div className="mt-2 h-4 w-72 max-w-full animate-pulse rounded bg-subtle" />
+                <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                  {Array.from({ length: 3 }, (_, index) => (
+                    <div key={index} className="h-28 animate-pulse rounded-card bg-subtle" />
+                  ))}
+                </div>
               </div>
             </div>
           ) : null}
@@ -134,30 +162,27 @@ export default function WhatsAppMarketingPage() {
                 health={healthQuery.data}
                 syncing={syncHealth.isPending}
                 syncError={
-                  syncHealth.error instanceof ApiError
-                    ? syncHealth.error.message
-                    : healthQuery.error instanceof ApiError
-                      ? healthQuery.error.message
+                  syncHealth.error !== null
+                    ? errorMessage(syncHealth.error, 'Number health could not be synced.')
+                    : healthQuery.error !== null
+                      ? errorMessage(healthQuery.error, 'Number health could not be loaded.')
                       : null
                 }
+                timeZone={selectedAccount?.timezone ?? 'Asia/Kolkata'}
                 onSync={() => syncHealth.mutate()}
               />
 
-              {summary.is_send_blocked ? (
-                <Alert variant="warning" title="Sending is paused">
-                  Number quality is not GREEN. Running campaigns are paused and new broadcasts
-                  cannot start until quality returns.
-                </Alert>
-              ) : null}
-
-              <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+              <ul
+                aria-label="Account overview"
+                className="grid gap-3 sm:grid-cols-2 sm:gap-4 xl:grid-cols-4"
+              >
                 <li>
                   <MetricTile
                     href="/admin/whatsapp/contacts"
                     icon={<Contact aria-hidden="true" className="size-5" />}
                     label="Contacts"
                     value={String(summary.contacts_total)}
-                    detail="Active and archived contacts in the database."
+                    detail="Active and archived contacts across all audiences."
                   />
                 </li>
                 <li>
@@ -166,7 +191,15 @@ export default function WhatsAppMarketingPage() {
                     icon={<FileText aria-hidden="true" className="size-5" />}
                     label="Approved templates"
                     value={String(summary.templates_approved)}
-                    detail={`${summary.templates_pending} pending Meta review.`}
+                    detail={
+                      summary.templates_pending > 0 ? (
+                        <span className="font-semibold text-warning">
+                          {summary.templates_pending} pending Meta review.
+                        </span>
+                      ) : (
+                        'No templates pending Meta review.'
+                      )
+                    }
                   />
                 </li>
                 <li>
@@ -175,7 +208,7 @@ export default function WhatsAppMarketingPage() {
                     icon={<Megaphone aria-hidden="true" className="size-5" />}
                     label="Running campaigns"
                     value={String(summary.running_campaigns)}
-                    detail="Campaigns currently sending or paused mid-run."
+                    detail="Campaigns sending or paused mid-run."
                   />
                 </li>
                 <li>
@@ -184,23 +217,88 @@ export default function WhatsAppMarketingPage() {
                     icon={<Inbox aria-hidden="true" className="size-5" />}
                     label="Unread messages"
                     value={String(summary.unread_total)}
-                    detail={`${summary.window_open_total} conversations inside the service window.`}
+                    detail={`${summary.window_open_total} conversations with an open service window.`}
                   />
                 </li>
               </ul>
 
               <Card>
-                <CardContent className="space-y-2 pt-5 text-sm text-ink-secondary">
-                  <p>
-                    Contacts, Templates, Campaigns, Inbox and Settings are available from the
-                    WhatsApp workspace.
-                  </p>
-                  {healthQuery.isError ? (
-                    <p className="text-danger">
-                      Number health history could not be loaded. The overview still shows the latest
-                      summary values.
-                    </p>
-                  ) : null}
+                <CardContent className="space-y-3 p-4 sm:p-6">
+                  <section
+                    aria-labelledby="audience-breakdown-heading"
+                    className="space-y-3"
+                  >
+                    <div>
+                      <h2
+                        id="audience-breakdown-heading"
+                        className="text-base font-semibold text-ink"
+                      >
+                        Audience breakdown
+                      </h2>
+                      <p className="text-sm text-ink-secondary">
+                        Account-wide totals split by audience. Open an audience to work inside it.
+                      </p>
+                    </div>
+                    <ul className="m-0 grid list-none gap-3 p-0 sm:grid-cols-2 xl:grid-cols-3">
+                      {summary.audience_breakdown.map((audience) => (
+                        <li key={audience.audience_id}>
+                          <Link
+                            href={{
+                              pathname: '/admin/whatsapp/contacts',
+                              query: {
+                                ...(selectedAccountId === null
+                                  ? {}
+                                  : { account: selectedAccountId }),
+                                audience: audience.audience_id,
+                              },
+                            }}
+                            className="group flex h-full flex-col gap-3 rounded-card border border-line p-4 transition-colors hover:border-primary"
+                          >
+                            <span className="flex items-start justify-between gap-3">
+                              <span className="flex min-w-0 flex-wrap items-center gap-2">
+                                <span className="font-semibold text-ink">{audience.name}</span>
+                                {audience.is_active ? null : (
+                                  <span className="rounded-full bg-subtle px-2 py-0.5 text-[11px] font-semibold text-ink-secondary">
+                                    Inactive
+                                  </span>
+                                )}
+                              </span>
+                              <ChevronRight
+                                aria-hidden="true"
+                                className="size-4 shrink-0 text-ink-muted group-hover:text-primary"
+                              />
+                            </span>
+                            <span className="grid grid-cols-3 gap-2">
+                              <span className="min-w-0">
+                                <span className="block text-base font-semibold tabular-nums text-ink">
+                                  {audience.contacts_total}
+                                </span>
+                                <span className="block text-xs leading-4 text-ink-muted">
+                                  Contacts
+                                </span>
+                              </span>
+                              <span className="min-w-0">
+                                <span className="block text-base font-semibold tabular-nums text-ink">
+                                  {audience.running_campaigns}
+                                </span>
+                                <span className="block text-xs leading-4 text-ink-muted">
+                                  Running campaigns
+                                </span>
+                              </span>
+                              <span className="min-w-0">
+                                <span className="block text-base font-semibold tabular-nums text-ink">
+                                  {audience.unread_total}
+                                </span>
+                                <span className="block text-xs leading-4 text-ink-muted">
+                                  Unread
+                                </span>
+                              </span>
+                            </span>
+                          </Link>
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
                 </CardContent>
               </Card>
             </>

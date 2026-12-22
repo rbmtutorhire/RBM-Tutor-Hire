@@ -1,10 +1,10 @@
 # UI Design Specification
 
-Version: Final v1.6 (2026-12-06)
+Version: Final v1.8 (2026-12-22)
 
 | Field | Value |
 | --- | --- |
-| Status | Final v1.6. This document owns the Phase 1 visual system, design tokens, component rules, layout patterns and interaction standards. |
+| Status | Final v1.8. This document owns the Phase 1 visual system, design tokens, component rules, layout patterns and interaction standards. |
 | Scope | Light-mode English UI for the public, auth, teacher, school and admin surfaces defined in `docs/SCREENS.md`. |
 | One line | Modern edtech navy and amber, spacious for teachers, compact for admin, accessible by default, and honest about missing product surfaces. |
 | Authority | `docs/SCREENS.md` owns screen inventory and states. `docs/API.md` owns routes and data. `docs/PERMISSIONS.md` owns role projections. This document owns visual and interaction design. |
@@ -319,6 +319,8 @@ Rules:
 - Content max width 1440.
 - Dense tables use 44-pixel rows and 12-pixel cell padding.
 - Sidebar collapses to a sheet below 1024 pixels.
+- The WhatsApp Marketing header maps its wordmark to `/admin/whatsapp`, keeps account and scoped audience selectors inline from `sm` (own row through `md`, top row from `lg`) and uses a compact context sheet below `sm`. Email, `Back to Marketplace` and `Sign out` sit in the account menu at every width.
+- Horizontal navigation may scroll; it auto-reveals the active link with an amber underline and shows edge fades only in directions with hidden links. All header controls remain at least 44 by 44 pixels.
 
 ### 3.5 Page anatomy
 
@@ -368,6 +370,7 @@ Rules:
 - Required fields are marked in text, not only with color.
 - Help text sits below the label or field.
 - Errors sit below the field and are announced.
+- On a validation or save failure, scroll the first inline error message (or the error summary when no field error exists) into view with smooth scrolling; do not leave the user at the submit button while the error is off-screen.
 - Error summary appears at the top of long forms.
 - Inputs are 40 pixels high on desktop and 48 on teacher mobile.
 - Use `inputmode` and `autocomplete` correctly.
@@ -673,6 +676,7 @@ Every badge has text. Never use color alone. Pipeline badges use the same labels
 - Compact progress shows the current step and completed count; a full stepper expands on demand; never a percentage.
 - Save-and-exit is always available; it validates and saves the current step before returning to the teacher dashboard. Resume at `current_step`.
 - Subjects use per-class cards that expand inline to show only the valid subjects for that class. Every selected class needs at least one subject.
+- The locations step requires a home address and a 6-digit home PIN (validated against the PIN master); the resolved PIN locks state and district. Commute districts stay an independent 1-10 multi-select of active launched districts; the list is requested with `launched_only=true` so unlaunched districts are hidden by the server.
 - Qualifications require specialization, institute, passing year and percentage for every selected qualification.
 - Required fields are marked in text; the review step shows a full summary, an inline readiness checklist and links back to failing steps.
 - The mobile action bar holds Back and Continue, uses a full-width primary action, and must clear the on-screen keyboard and safe area.
@@ -775,6 +779,7 @@ Every badge has text. Never use color alone. Pipeline badges use the same labels
 ### 7.3 Forms
 
 - Error summary links to fields.
+- On submission failure, scroll the first inline error message into view and focus its field without scrolling the message out of view.
 - Required state is programmatic.
 - Help text is associated with the field.
 - OTP boxes have individual labels.
@@ -978,6 +983,8 @@ Rules:
 
 | Version | Date | Change |
 | --- | --- | --- |
+| v1.8 (WhatsApp admin header) | 2026-12-22 | Documented the WhatsApp Marketing header layout: wordmark to Overview, account menu for email/Back to Marketplace/Sign out, inline account and audience selectors from `sm`, compact context sheet below `sm`, auto-revealed active nav with an amber underline, and overflow-only edge fades. No route, field, permission or screen was added. |
+| v1.7 (inline error visibility) | 2026-12-18 | Validation and save failures now scroll the first inline error message (or error summary) into view and focus its field. Documented the teacher locations step requirement for a home address and 6-digit home PIN that locks state and district. |
 | v1.6 (admin master filters UI) | 2026-12-06 | Added the admin Masters filter toolbar, stable facets, 50-row pagination, URL-backed filter state and mobile filter sheet. Updated shared references to `SCREENS.md` v1.7, `API.md` 125 endpoint ids and `PERMISSIONS.md` v1.7. |
 | v1.5 (admin master data UI) | 2026-12-06 | Added the admin Masters surface: boards/school types/reference lists, create/edit, active toggle, display order, district parent, qualification category and class-subject mappings. Updated shared references to `API.md` 123 endpoint ids, `PERMISSIONS.md` v1.6 and `SCHEMA.md` v1.6. |
 | v1.4 (school verification UI) | 2026-12-06 | Added state-first location controls, school onboarding/document guidance and draft/publish verification states. Updated shared references to `SCREENS.md` v1.6, `API.md` 120 operations, `PERMISSIONS.md` v1.5, `MESSAGES.md` v1.4, `SCHEMA.md` v1.5 and `DECISIONS.md` v1.5. |

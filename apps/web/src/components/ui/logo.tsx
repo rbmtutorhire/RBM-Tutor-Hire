@@ -12,7 +12,7 @@ export function Logo({ inverse = false, href = '/auth/login', className }: LogoP
   return (
     <Link
       href={href}
-      className={cn('inline-flex items-baseline gap-1', className)}
+      className={cn('inline-flex min-h-11 items-center gap-1', className)}
       aria-label="RBMTutorHire home"
     >
       <span

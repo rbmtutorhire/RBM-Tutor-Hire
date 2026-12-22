@@ -1,5 +1,5 @@
 import type { WhatsappTemplate } from '@rbm/contracts';
-import { Copy, CornerUpLeft, ExternalLink, Phone } from 'lucide-react';
+import { Copy, CornerUpLeft, ExternalLink, Image, Phone } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
 
@@ -24,21 +24,30 @@ function buttonLabel(button: TemplateButton): string {
 
 export function TemplateMessagePreview({
   template,
+  body,
   className,
 }: {
   template: WhatsappTemplate;
+  body?: string;
   className?: string;
 }) {
   return (
     <div className={cn('rounded-card border border-line bg-subtle p-3 sm:p-4', className)}>
       <div className="ml-auto max-w-sm">
         <div className="rounded-2xl rounded-tr-sm border border-line bg-success-soft px-3 py-2.5 shadow-none">
-          {template.header === null ? null : (
+          {template.has_media_header ? (
+            <div className="mb-2 flex min-h-24 flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-line-strong bg-disabled-bg text-xs font-semibold text-disabled-text">
+              <Image aria-hidden="true" className="size-5" />
+              Media header (not previewable)
+            </div>
+          ) : template.header === null ? null : (
             <p className="mb-1.5 break-words text-sm font-semibold text-ink">
               {template.header.text}
             </p>
           )}
-          <p className="whitespace-pre-wrap break-words text-sm text-ink">{template.body}</p>
+          <p className="whitespace-pre-wrap break-words text-sm text-ink">
+            {body ?? template.body}
+          </p>
           {template.footer === null ? null : (
             <p className="mt-2 break-words text-xs text-ink-muted">{template.footer}</p>
           )}

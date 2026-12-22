@@ -9,4 +9,12 @@ export default async function globalSetup(): Promise<void> {
     cwd: process.cwd(),
     stdio: 'inherit',
   });
+  execSync('pnpm --filter @rbm/api exec tsx src/scripts/seed-e2e-teacher.ts', {
+    cwd: process.cwd(),
+    stdio: 'inherit',
+  });
+  execSync('pnpm --filter @rbm/api exec tsx src/scripts/seed-e2e-requests.ts', {
+    cwd: process.cwd(),
+    stdio: 'inherit',
+  });
 }

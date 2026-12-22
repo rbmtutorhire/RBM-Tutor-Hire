@@ -198,6 +198,7 @@ export const teacherSummarySchema = z.object({
   strike_count: z.number().int(),
   is_banned: z.boolean(),
   is_deleted: z.boolean(),
+  address: z.string().nullable(),
   home_pincode: z.string().nullable(),
   subjects: z.array(masterReferenceSchema),
   classes: z.array(masterReferenceSchema),
@@ -294,8 +295,8 @@ export const teacherLocationsRequestSchema = z.object({
   home_pincode: z
     .string()
     .trim()
-    .regex(/^\d{6}$/, 'must be a 6-digit PIN')
-    .optional(),
+    .regex(/^\d{6}$/, 'must be a 6-digit PIN'),
+  address: z.string().trim().min(1, 'is required').max(1000),
 });
 
 export type TeacherLocationsRequest = z.infer<typeof teacherLocationsRequestSchema>;

@@ -9,6 +9,8 @@ import {
   GraphRequestError,
   type GraphMediaDownload,
 } from './graph.js';
+import { getWhatsappAccountId } from './account-context.js';
+import { publishWhatsappInboxEvent } from './events.js';
 import { getResolvedWhatsappSettings } from './settings.js';
 
 export type InboundMediaFetch = (mediaId: string) => Promise<GraphMediaDownload>;
@@ -48,7 +50,7 @@ export async function fetchInboundMedia(
   db: Db,
   mediaId: string,
 ): Promise<GraphMediaDownload> {
-  const settings = await getResolvedWhatsappSettings(db);
+  const settings = await getResolvedWhatsappSettings(db, getWhatsappAccountId());
 
   if (settings.whatsapp_access_token === null) {
     throw new ApiError(
@@ -77,7 +79,7 @@ export function inboundMediaStorageKey(
   conversationId: string,
   messageId: string,
 ): string {
-  return `wa/inbound/${conversationId}/${messageId}`;
+  return `wa/inbound/${getWhatsappAccountId()}/${conversationId}/${messageId}`;
 }
 
 async function retryOrFail(
@@ -88,14 +90,14 @@ async function retryOrFail(
 
   if (attempts >= mediaMaxAttempts) {
     await db.wa_messages.update({
-      where: { id: message.id },
+      where: { id: message.id, account_id: getWhatsappAccountId() },
       data: { download_attempts: attempts, download_status: 'failed' },
     });
     return 'failed';
   }
 
   await db.wa_messages.update({
-    where: { id: message.id },
+    where: { id: message.id, account_id: getWhatsappAccountId() },
     data: { download_attempts: attempts, download_status: 'pending' },
   });
   return 'retried';
@@ -123,7 +125,7 @@ async function downloadPendingMessage(
 
     if (error instanceof GraphRequestError && error.status === 404) {
       await db.wa_messages.update({
-        where: { id: message.id },
+        where: { id: message.id, account_id: getWhatsappAccountId() },
         data: {
           download_status: 'expired',
           download_error_code: null,
@@ -135,7 +137,7 @@ async function downloadPendingMessage(
 
     if (error instanceof GraphRequestError && error.code === 'MEDIA_TOO_LARGE') {
       await db.wa_messages.update({
-        where: { id: message.id },
+        where: { id: message.id, account_id: getWhatsappAccountId() },
         data: {
           download_status: 'failed',
           download_error_code: 'MEDIA_TOO_LARGE',
@@ -158,7 +160,7 @@ async function downloadPendingMessage(
   }
 
   await db.wa_messages.update({
-    where: { id: message.id },
+    where: { id: message.id, account_id: getWhatsappAccountId() },
     data: {
       storage_key: inboundMediaStorageKey(message.conversation_id, message.id),
       mime_type: download.contentType,
@@ -178,8 +180,10 @@ export async function fetchPendingInboundMedia(
   const batchSize = options.batchSize ?? mediaBatchSize;
   const pendingBefore = new Date(now.getTime() - mediaPendingAgeMs);
 
+  const accountId = getWhatsappAccountId();
   const messages = await db.wa_messages.findMany({
     where: {
+      account_id: accountId,
       direction: 'inbound',
       download_status: 'pending',
       media_id: { not: null },
@@ -208,6 +212,14 @@ export async function fetchPendingInboundMedia(
     result.processed += 1;
     const outcome = await downloadPendingMessage(db, message, options);
     result[outcome] += 1;
+
+    if (outcome !== 'retried') {
+      publishWhatsappInboxEvent({
+        account_id: accountId,
+        conversation_id: message.conversation_id,
+        scope: 'thread',
+      });
+    }
   }
 
   return result;

@@ -1,4 +1,5 @@
 import type {
+  WhatsappAudienceAssign,
   WhatsappTemplate,
   WhatsappTemplateCreate,
   WhatsappTemplateListQuery,
@@ -11,6 +12,9 @@ import type { Logger } from 'pino';
 import { Prisma } from '../../generated/prisma/client.js';
 import { ApiError } from '../../lib/errors.js';
 import type { Db } from '../../lib/db.js';
+import { getWhatsappAccountId } from './account-context.js';
+import { getWhatsappAudienceId } from './audience-context.js';
+import { assertActiveWhatsappAudience } from './audiences.js';
 import { getResolvedWhatsappSettings } from './settings.js';
 import {
   GraphRequestError,
@@ -39,6 +43,16 @@ function header(row: TemplateRow): WhatsappTemplate['header'] {
   return { type: 'text', text: row.header.text };
 }
 
+function hasMediaHeader(row: TemplateRow): boolean {
+  const rowHeader = row.header;
+
+  if (typeof rowHeader !== 'object' || rowHeader === null || Array.isArray(rowHeader)) {
+    return rowHeader !== null;
+  }
+
+  return !('type' in rowHeader) || rowHeader.type !== 'text';
+}
+
 function buttons(row: TemplateRow): WhatsappTemplate['buttons'] {
   if (!Array.isArray(row.buttons)) {
     return [];
@@ -54,6 +68,7 @@ function buttons(row: TemplateRow): WhatsappTemplate['buttons'] {
 export function toWhatsappTemplate(row: TemplateRow): WhatsappTemplate {
   return {
     template_id: row.id,
+    audience_id: row.audience_id,
     name: row.name,
     language: row.language,
     category: row.category as WhatsappTemplate['category'],
@@ -66,14 +81,18 @@ export function toWhatsappTemplate(row: TemplateRow): WhatsappTemplate {
     body: row.body,
     footer: row.footer,
     buttons: buttons(row),
+    has_media_header: hasMediaHeader(row),
     created_at: row.created_at.toISOString(),
     submitted_at: row.submitted_at?.toISOString() ?? null,
     approved_at: row.approved_at?.toISOString() ?? null,
+    last_synced_at: row.last_synced_at?.toISOString() ?? null,
   };
 }
 
 export async function getWhatsappTemplate(db: Db, templateId: string): Promise<WhatsappTemplate> {
-  const row = await db.wa_templates.findUnique({ where: { id: templateId } });
+  const row = await db.wa_templates.findFirst({
+    where: { id: templateId, account_id: getWhatsappAccountId() },
+  });
 
   if (row === null) {
     throw new ApiError('TEMPLATE_NOT_FOUND', 'Template not found.');
@@ -87,6 +106,8 @@ export async function listWhatsappTemplates(
   query: WhatsappTemplateListQuery,
 ): Promise<WhatsappTemplateListResponse> {
   const where = {
+    account_id: getWhatsappAccountId(),
+    audience_id: query.unassigned === 'true' ? null : getWhatsappAudienceId(),
     ...(query.status !== undefined ? { status: query.status } : {}),
     ...(query.category !== undefined ? { category: query.category } : {}),
     ...(query.language !== undefined ? { language: query.language } : {}),
@@ -140,6 +161,34 @@ function nameTaken(): ApiError {
   return new ApiError(
     'TEMPLATE_NAME_TAKEN',
     'A pending or approved template with this name and language already exists.',
+  );
+}
+
+function sourceVersionConflict(): ApiError {
+  return ApiError.validation([
+    {
+      field: 'based_on_template_id',
+      issue: 'must reference the latest version; open the latest draft or version instead',
+    },
+  ]);
+}
+
+async function isAcknowledgementTemplate(db: Db, templateId: string): Promise<boolean> {
+  const acknowledgement = await db.wa_settings.findFirst({
+    where: {
+      account_id: getWhatsappAccountId(),
+      OR: [{ optout_template_id: templateId }, { optin_template_id: templateId }],
+    },
+    select: { id: true },
+  });
+
+  return acknowledgement !== null;
+}
+
+function acknowledgementInUseError(): ApiError {
+  return new ApiError(
+    'TEMPLATE_IN_USE',
+    'This template is used as an acknowledgement template. Remove it from Settings first.',
   );
 }
 
@@ -274,23 +323,34 @@ function localStatus(status: string): TemplateStatus | null {
   }
 }
 
-function campaignInUseMessage(names: string[]): string {
+function campaignInUseMessage(names: string[], action: 'submit' | 'disable'): string {
   const list = names.join(', ');
+  const campaign =
+    names.length === 1
+      ? `the campaign "${list}"`
+      : `these campaigns: ${list}`;
+  const finish = names.length === 1 ? 'it' : 'them';
+  const nextStep =
+    action === 'submit'
+      ? `finish or cancel ${finish} before submitting the new version`
+      : `finish or cancel ${finish} before disabling it`;
 
-  return names.length === 1
-    ? `This template is still used by the campaign "${list}".`
-    : `This template is still used by these campaigns: ${list}.`;
+  return `This template is still used by ${campaign}. Please ${nextStep}.`;
 }
 
 export async function createWhatsappTemplate(
   db: Db,
   input: WhatsappTemplateCreate,
 ): Promise<WhatsappTemplate> {
+  const accountId = getWhatsappAccountId();
+  const audienceId = getWhatsappAudienceId();
   let version = 1;
 
+  await assertActiveWhatsappAudience(db, accountId, audienceId);
+
   if (input.based_on_template_id != null) {
-    const source = await db.wa_templates.findUnique({
-      where: { id: input.based_on_template_id },
+    const source = await db.wa_templates.findFirst({
+      where: { id: input.based_on_template_id, account_id: accountId },
     });
 
     if (source === null) {
@@ -311,6 +371,15 @@ export async function createWhatsappTemplate(
       ]);
     }
 
+    if (source.audience_id !== audienceId) {
+      throw ApiError.validation([
+        {
+          field: 'based_on_template_id',
+          issue: 'must reference a template in the selected audience',
+        },
+      ]);
+    }
+
     if (source.name !== input.name || source.language !== input.language) {
       throw ApiError.validation([
         {
@@ -320,10 +389,25 @@ export async function createWhatsappTemplate(
       ]);
     }
 
+    const newer = await db.wa_templates.findFirst({
+      where: {
+        account_id: accountId,
+        name: source.name,
+        language: source.language,
+        version: { gt: source.version },
+      },
+      select: { id: true },
+    });
+
+    if (newer !== null) {
+      throw sourceVersionConflict();
+    }
+
     version = source.version + 1;
   } else {
     const live = await db.wa_templates.findFirst({
       where: {
+        account_id: accountId,
         name: input.name,
         language: input.language,
         status: { in: ['pending', 'approved'] },
@@ -339,6 +423,8 @@ export async function createWhatsappTemplate(
   try {
     const row = await db.wa_templates.create({
       data: {
+        account_id: accountId,
+        audience_id: audienceId,
         name: input.name,
         language: input.language,
         category: input.category,
@@ -355,6 +441,10 @@ export async function createWhatsappTemplate(
     return toWhatsappTemplate(row);
   } catch (error) {
     if (isUniqueConstraintError(error)) {
+      if (input.based_on_template_id != null) {
+        throw sourceVersionConflict();
+      }
+
       throw nameTaken();
     }
 
@@ -367,7 +457,9 @@ export async function updateWhatsappTemplate(
   templateId: string,
   input: WhatsappTemplateUpdate,
 ): Promise<WhatsappTemplate> {
-  const existing = await db.wa_templates.findUnique({ where: { id: templateId } });
+  const existing = await db.wa_templates.findFirst({
+    where: { id: templateId, account_id: getWhatsappAccountId() },
+  });
 
   if (existing === null) {
     throw new ApiError('TEMPLATE_NOT_FOUND', 'Template not found.');
@@ -399,7 +491,10 @@ export async function submitWhatsappTemplate(
   db: Db,
   templateId: string,
 ): Promise<WhatsappTemplate> {
-  const existing = await db.wa_templates.findUnique({ where: { id: templateId } });
+  const accountId = getWhatsappAccountId();
+  const existing = await db.wa_templates.findFirst({
+    where: { id: templateId, account_id: accountId },
+  });
 
   if (existing === null) {
     throw new ApiError('TEMPLATE_NOT_FOUND', 'Template not found.');
@@ -415,6 +510,7 @@ export async function submitWhatsappTemplate(
 
   const previous = await db.wa_templates.findFirst({
     where: {
+      account_id: accountId,
       name: existing.name,
       language: existing.language,
       status: 'approved',
@@ -425,6 +521,7 @@ export async function submitWhatsappTemplate(
   if (previous !== null) {
     const campaigns = await db.wa_campaigns.findMany({
       where: {
+        account_id: accountId,
         template_id: previous.id,
         status: {
           in: ['draft', 'scheduled', 'running', 'paused'] satisfies CampaignTemplateStatus[],
@@ -436,7 +533,14 @@ export async function submitWhatsappTemplate(
     });
 
     if (campaigns.length > 0) {
-      throw new ApiError('TEMPLATE_IN_USE', campaignInUseMessage(campaigns.map((row) => row.name)));
+      throw new ApiError(
+        'TEMPLATE_IN_USE',
+        campaignInUseMessage(campaigns.map((row) => row.name), 'submit'),
+      );
+    }
+
+    if (await isAcknowledgementTemplate(db, previous.id)) {
+      throw acknowledgementInUseError();
     }
   }
 
@@ -461,24 +565,15 @@ export async function submitWhatsappTemplate(
   }
 
   const now = new Date();
-  const row = await db.$transaction(async (transaction) => {
-    if (previous !== null) {
-      await transaction.wa_templates.update({
-        where: { id: previous.id },
-        data: { status: 'disabled', updated_at: now },
-      });
-    }
-
-    return transaction.wa_templates.update({
-      where: { id: existing.id },
-      data: {
-        status: 'pending',
-        meta_template_id: submitted.id,
-        submitted_at: now,
-        rejection_reason: null,
-        updated_at: now,
-      },
-    });
+  const row = await db.wa_templates.update({
+    where: { id: existing.id },
+    data: {
+      status: 'pending',
+      meta_template_id: submitted.id,
+      submitted_at: now,
+      rejection_reason: null,
+      updated_at: now,
+    },
   });
 
   return toWhatsappTemplate(row);
@@ -500,12 +595,85 @@ function matchingMetaTemplate(
   );
 }
 
+async function restorePreviousApprovedTemplate(
+  transaction: Prisma.TransactionClient,
+  current: TemplateRow,
+  now: Date,
+): Promise<void> {
+  const approved = await transaction.wa_templates.findFirst({
+    where: {
+      account_id: current.account_id,
+      name: current.name,
+      language: current.language,
+      status: 'approved',
+      id: { not: current.id },
+    },
+    select: { id: true },
+  });
+
+  if (approved !== null) {
+    return;
+  }
+
+  const previous = await transaction.wa_templates.findFirst({
+    where: {
+      account_id: current.account_id,
+      name: current.name,
+      language: current.language,
+      id: { not: current.id },
+      version: { lt: current.version },
+      status: 'disabled',
+    },
+    orderBy: { version: 'desc' },
+  });
+
+  if (previous === null) {
+    return;
+  }
+
+  await transaction.wa_templates.update({
+    where: { id: previous.id },
+    data: {
+      status: 'approved',
+      rejection_reason: null,
+      approved_at: previous.approved_at ?? now,
+      updated_at: now,
+    },
+  });
+}
+
+export async function assignWhatsappTemplateAudience(
+  db: Db,
+  templateId: string,
+  input: WhatsappAudienceAssign,
+): Promise<WhatsappTemplate> {
+  const accountId = getWhatsappAccountId();
+  const existing = await db.wa_templates.findFirst({
+    where: { id: templateId, account_id: accountId },
+  });
+
+  if (existing === null) {
+    throw new ApiError('TEMPLATE_NOT_FOUND', 'Template not found.');
+  }
+
+  const audience = await assertActiveWhatsappAudience(db, accountId, input.audience_id);
+  const row = await db.wa_templates.update({
+    where: { id: existing.id },
+    data: { audience_id: audience.id, updated_at: new Date() },
+  });
+
+  return toWhatsappTemplate(row);
+}
+
 export async function syncWhatsappTemplate(
   db: Db,
   templateId: string,
   logger?: Pick<Logger, 'warn'>,
 ): Promise<WhatsappTemplate> {
-  const existing = await db.wa_templates.findUnique({ where: { id: templateId } });
+  const accountId = getWhatsappAccountId();
+  const existing = await db.wa_templates.findFirst({
+    where: { id: templateId, account_id: accountId },
+  });
 
   if (existing === null) {
     throw new ApiError('TEMPLATE_NOT_FOUND', 'Template not found.');
@@ -543,6 +711,18 @@ export async function syncWhatsappTemplate(
       return toWhatsappTemplate(row);
     }
 
+    if (existing.status === 'pending') {
+      await db.wa_templates.update({
+        where: { id: existing.id },
+        data: { last_synced_at: now, updated_at: now },
+      });
+
+      throw new ApiError(
+        'META_TEMPLATE_NOT_VISIBLE',
+        'Meta has not listed this template yet. Wait a minute and sync again.',
+      );
+    }
+
     throw new ApiError('META_SYNC_FAILED', 'Meta did not return this template.');
   }
 
@@ -571,16 +751,97 @@ export async function syncWhatsappTemplate(
       ? match.rejected_reason?.trim() || 'Meta rejected this template without a reason.'
       : null;
 
+  const row = await db.$transaction(async (transaction) => {
+    if (status === 'approved' && existing.status !== 'approved') {
+      await transaction.wa_templates.updateMany({
+        where: {
+          account_id: accountId,
+          name: existing.name,
+          language: existing.language,
+          status: 'approved',
+          id: { not: existing.id },
+        },
+        data: { status: 'disabled', updated_at: now },
+      });
+    }
+
+    const updated = await transaction.wa_templates.update({
+      where: { id: existing.id },
+      data: {
+        status,
+        meta_template_id: match.id,
+        rejection_reason: rejectionReason,
+        approved_at: status === 'approved' ? (existing.approved_at ?? now) : existing.approved_at,
+        last_synced_at: now,
+        updated_at: now,
+      },
+    });
+
+    if (status === 'rejected' && existing.status === 'pending') {
+      await restorePreviousApprovedTemplate(transaction, existing, now);
+    }
+
+    return updated;
+  });
+
+  return toWhatsappTemplate(row);
+}
+
+export async function disableWhatsappTemplate(
+  db: Db,
+  templateId: string,
+): Promise<WhatsappTemplate> {
+  const accountId = getWhatsappAccountId();
+  const existing = await db.wa_templates.findFirst({
+    where: { id: templateId, account_id: accountId },
+  });
+
+  if (existing === null) {
+    throw new ApiError('TEMPLATE_NOT_FOUND', 'Template not found.');
+  }
+
+  if (existing.status === 'disabled') {
+    return toWhatsappTemplate(existing);
+  }
+
+  if (
+    existing.status !== 'approved' &&
+    existing.status !== 'rejected' &&
+    existing.status !== 'pending'
+  ) {
+    throw new ApiError(
+      'TEMPLATE_NOT_DISABLEABLE',
+      'Only a pending, approved or rejected template can be disabled.',
+    );
+  }
+
+  const campaigns = await db.wa_campaigns.findMany({
+    where: {
+      account_id: accountId,
+      template_id: existing.id,
+      status: {
+        in: ['draft', 'scheduled', 'running', 'paused'] satisfies CampaignTemplateStatus[],
+      },
+    },
+    select: { name: true },
+    orderBy: { created_at: 'asc' },
+    take: 10,
+  });
+
+  if (campaigns.length > 0) {
+    throw new ApiError(
+      'TEMPLATE_IN_USE',
+      campaignInUseMessage(campaigns.map((row) => row.name), 'disable'),
+    );
+  }
+
+  if (await isAcknowledgementTemplate(db, existing.id)) {
+    throw acknowledgementInUseError();
+  }
+
   const row = await db.wa_templates.update({
     where: { id: existing.id },
-    data: {
-      status,
-      meta_template_id: match.id,
-      rejection_reason: rejectionReason,
-      approved_at: status === 'approved' ? (existing.approved_at ?? now) : existing.approved_at,
-      last_synced_at: now,
-      updated_at: now,
-    },
+    data: { status: 'disabled', updated_at: new Date() },
   });
 
   return toWhatsappTemplate(row);

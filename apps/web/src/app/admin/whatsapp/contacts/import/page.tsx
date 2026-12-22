@@ -9,7 +9,7 @@ import type {
 import { useMutation } from '@tanstack/react-query';
 import { FileUp } from 'lucide-react';
 import Link from 'next/link';
-import { useRef, useState, type DragEvent } from 'react';
+import { useEffect, useRef, useState, type DragEvent } from 'react';
 
 import { AppShell } from '@/components/app-shell';
 import { RoleGuard } from '@/components/auth-guard';
@@ -20,8 +20,10 @@ import { FormField } from '@/components/ui/form-field';
 import { Select } from '@/components/ui/select';
 import { Spinner } from '@/components/ui/spinner';
 import { ImportTagsPicker } from '@/components/whatsapp/import-tags-picker';
+import { useWhatsappAccount } from '@/components/whatsapp/whatsapp-account-provider';
 import { api, ApiError } from '@/lib/api-client';
 import { CsvPreviewError, parseCsvPreview, type ParsedCsv } from '@/lib/csv-preview';
+import { revealFirstError } from '@/lib/form-feedback';
 
 const MAX_BYTES = 5 * 1024 * 1024;
 const MAX_ROWS = 10_000;
@@ -92,7 +94,10 @@ function StepBadge({ step, current, label }: { step: number; current: boolean; l
 }
 
 export default function WhatsAppContactImportPage() {
+  const { selectedAudience } = useWhatsappAccount();
+  const inactiveAudience = selectedAudience?.is_active === false;
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const pageRef = useRef<HTMLDivElement>(null);
   const [file, setFile] = useState<File | null>(null);
   const [csv, setCsv] = useState<ParsedCsv | null>(null);
   const [mapping, setMapping] = useState<Record<WhatsappContactField, string>>({
@@ -108,6 +113,13 @@ export default function WhatsAppContactImportPage() {
   const [fileError, setFileError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const [result, setResult] = useState<WhatsappImportCommitResponse | null>(null);
+
+  useEffect(() => {
+    if (fileError !== null) {
+      revealFirstError(pageRef.current);
+      window.setTimeout(() => fileInputRef.current?.focus({ preventScroll: true }), 0);
+    }
+  }, [fileError]);
 
   const previewMutation = useMutation({
     mutationFn: ({
@@ -178,6 +190,10 @@ export default function WhatsAppContactImportPage() {
   }
 
   async function acceptFile(selected: File): Promise<void> {
+    if (inactiveAudience) {
+      return;
+    }
+
     if (fileInputRef.current !== null) {
       fileInputRef.current.value = '';
     }
@@ -236,6 +252,11 @@ export default function WhatsAppContactImportPage() {
   function handleDrop(event: DragEvent<HTMLLabelElement>): void {
     event.preventDefault();
     setDragging(false);
+
+    if (inactiveAudience) {
+      return;
+    }
+
     const selected = event.dataTransfer.files[0];
 
     if (selected !== undefined) {
@@ -244,7 +265,13 @@ export default function WhatsAppContactImportPage() {
   }
 
   function goToPreview(): void {
-    if (file === null || !mappingReady || attributeLimitExceeded || tags.length === 0) {
+    if (
+      inactiveAudience ||
+      file === null ||
+      !mappingReady ||
+      attributeLimitExceeded ||
+      tags.length === 0
+    ) {
       return;
     }
 
@@ -253,7 +280,13 @@ export default function WhatsAppContactImportPage() {
   }
 
   function commitImport(): void {
-    if (file === null || !mappingReady || attributeLimitExceeded || tags.length === 0) {
+    if (
+      inactiveAudience ||
+      file === null ||
+      !mappingReady ||
+      attributeLimitExceeded ||
+      tags.length === 0
+    ) {
       return;
     }
 
@@ -265,10 +298,10 @@ export default function WhatsAppContactImportPage() {
   return (
     <RoleGuard role="admin">
       <AppShell>
-        <div className="space-y-6">
+        <div ref={pageRef} className="space-y-6">
           <header className="space-y-2">
             <Link
-              className="text-sm font-semibold text-primary underline"
+              className="inline-flex min-h-11 items-center text-sm font-semibold text-primary underline"
               href="/admin/whatsapp/contacts"
             >
               Back to contacts
@@ -278,6 +311,13 @@ export default function WhatsAppContactImportPage() {
               Upload, map columns and preview the import before saving any contacts.
             </p>
           </header>
+
+          {inactiveAudience ? (
+            <Alert variant="warning" title="This audience is inactive">
+              Imports into an inactive audience are blocked. Reactivate it in Settings or choose
+              another audience from the header.
+            </Alert>
+          ) : null}
 
           <ol className="flex flex-wrap gap-x-6 gap-y-3" aria-label="Import steps">
             <StepBadge step={1} current={step === 1} label="Upload" />
@@ -303,8 +343,13 @@ export default function WhatsAppContactImportPage() {
                   }}
                   onDragLeave={() => setDragging(false)}
                   onDrop={handleDrop}
-                  className={`flex cursor-pointer flex-col items-center justify-center gap-3 rounded-card border-2 border-dashed px-5 py-12 text-center ${
-                    dragging ? 'border-primary bg-primary-soft' : 'border-line-strong bg-subtle/40'
+                  aria-disabled={inactiveAudience}
+                  className={`flex flex-col items-center justify-center gap-3 rounded-card border-2 border-dashed px-5 py-12 text-center ${
+                    inactiveAudience
+                      ? 'cursor-not-allowed border-line bg-subtle/40 opacity-60'
+                      : dragging
+                        ? 'cursor-pointer border-primary bg-primary-soft'
+                        : 'cursor-pointer border-line-strong bg-subtle/40'
                   }`}
                 >
                   <FileUp aria-hidden="true" className="size-8 text-primary" />
@@ -320,6 +365,7 @@ export default function WhatsAppContactImportPage() {
                     type="file"
                     accept=".csv,text/csv"
                     className="sr-only"
+                    disabled={inactiveAudience}
                     onChange={(event) => {
                       const selected = event.target.files?.[0];
 
@@ -328,7 +374,7 @@ export default function WhatsAppContactImportPage() {
                       }
                     }}
                   />
-                  <span className="inline-flex min-h-10 items-center rounded-control border border-line-strong bg-surface px-4 text-sm font-semibold text-ink">
+                  <span className="inline-flex min-h-11 items-center rounded-control border border-line-strong bg-surface px-4 text-sm font-semibold text-ink">
                     Choose file
                   </span>
                 </label>
@@ -343,10 +389,20 @@ export default function WhatsAppContactImportPage() {
                       </p>
                     </div>
                     <div className="flex gap-2">
-                      <Button type="button" variant="outline" onClick={resetFileState}>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        className="min-h-11"
+                        onClick={resetFileState}
+                      >
                         Remove
                       </Button>
-                      <Button type="button" onClick={() => setStep(2)}>
+                      <Button
+                        type="button"
+                        className="min-h-11"
+                        disabled={inactiveAudience}
+                        onClick={() => setStep(2)}
+                      >
                         Continue
                       </Button>
                     </div>
@@ -506,7 +562,12 @@ export default function WhatsAppContactImportPage() {
               </Card>
 
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <Button type="button" variant="outline" onClick={() => setStep(1)}>
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="min-h-11"
+                  onClick={() => setStep(1)}
+                >
                   Back
                 </Button>
                 <div className="flex flex-col items-end gap-1">
@@ -517,7 +578,13 @@ export default function WhatsAppContactImportPage() {
                   ) : null}
                   <Button
                     type="button"
-                    disabled={!mappingReady || attributeLimitExceeded || tags.length === 0}
+                    className="min-h-11"
+                    disabled={
+                      inactiveAudience ||
+                      !mappingReady ||
+                      attributeLimitExceeded ||
+                      tags.length === 0
+                    }
                     onClick={goToPreview}
                   >
                     Preview import
@@ -563,7 +630,7 @@ export default function WhatsAppContactImportPage() {
                       <Button
                         type="button"
                         variant="outline"
-                        className="mt-3"
+                        className="mt-3 min-h-11"
                         onClick={goToPreview}
                       >
                         Retry preview
@@ -631,7 +698,9 @@ export default function WhatsAppContactImportPage() {
 
                       {preview.rejected.length > 0 ? (
                         <div className="space-y-2">
-                          <h3 className="text-sm font-semibold text-ink">Rejected rows</h3>
+                          <h3 className="text-sm font-semibold text-ink">
+                            Skipped and rejected rows
+                          </h3>
                           <div className="max-h-72 overflow-auto rounded-control border border-line">
                             <table className="w-full min-w-[520px] border-collapse text-left text-sm">
                               <thead className="sticky top-0 bg-subtle text-xs uppercase tracking-wide text-ink-muted">
@@ -679,13 +748,20 @@ export default function WhatsAppContactImportPage() {
               </Card>
 
               <div className="flex flex-wrap justify-between gap-3">
-                <Button type="button" variant="outline" onClick={() => setStep(2)}>
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="min-h-11"
+                  onClick={() => setStep(2)}
+                >
                   Back
                 </Button>
                 <Button
                   type="button"
+                  className="min-h-11"
                   loading={commitMutation.isPending}
                   disabled={
+                    inactiveAudience ||
                     preview === undefined ||
                     previewMutation.isPending ||
                     previewMutation.isError ||
@@ -720,6 +796,16 @@ export default function WhatsAppContactImportPage() {
                   ))}
                 </dl>
 
+                <div className="space-y-2 rounded-control border border-line bg-subtle/40 p-3 text-sm">
+                  <p className="text-ink-secondary">
+                    <span className="font-semibold text-ink">Skipped</span> rows are duplicates in
+                    the file or existing contacts.{' '}
+                    <span className="font-semibold text-ink">Invalid</span> rows have a missing name
+                    or an unusable phone. The table below lists both, with the reason, and none of
+                    them were imported.
+                  </p>
+                </div>
+
                 <div className="space-y-2">
                   <h3 className="text-sm font-semibold text-ink">Tags applied</h3>
                   {result.tags.length === 0 ? (
@@ -740,7 +826,7 @@ export default function WhatsAppContactImportPage() {
 
                 {result.rejected.length > 0 ? (
                   <div className="space-y-2">
-                    <h3 className="text-sm font-semibold text-ink">Rejected rows</h3>
+                    <h3 className="text-sm font-semibold text-ink">Skipped and rejected rows</h3>
                     <div className="max-h-72 overflow-auto rounded-control border border-line">
                       <table className="w-full min-w-[520px] border-collapse text-left text-sm">
                         <thead className="sticky top-0 bg-subtle text-xs uppercase tracking-wide text-ink-muted">
@@ -781,7 +867,12 @@ export default function WhatsAppContactImportPage() {
                   >
                     Go to contacts
                   </Link>
-                  <Button type="button" variant="outline" onClick={resetFileState}>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="min-h-11"
+                    onClick={resetFileState}
+                  >
                     Import another file
                   </Button>
                 </div>

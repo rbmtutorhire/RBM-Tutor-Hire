@@ -445,6 +445,16 @@ function AdminTeacherDetailContent() {
                       .join('; ') || 'None'}
                   </dd>
                 </div>
+                <div className="sm:col-span-2">
+                  <dt className="font-semibold text-ink">Home address</dt>
+                  <dd className="whitespace-pre-wrap text-ink-secondary">
+                    {teacher.address ?? 'Not recorded'}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="font-semibold text-ink">Home PIN</dt>
+                  <dd className="text-ink-secondary">{teacher.home_pincode ?? 'Not recorded'}</dd>
+                </div>
                 <div>
                   <dt className="font-semibold text-ink">English level</dt>
                   <dd className="text-ink-secondary">{teacher.english_level ?? 'Not specified'}</dd>

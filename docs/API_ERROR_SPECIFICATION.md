@@ -2,7 +2,8 @@
 
 Teacher-School Hiring Platform | RBMTutorHire
 
-Version 2.7 | Status: ERROR CONTRACT CLOSED; CUSTOM AUTH ALIGNED 2026-11-30; SIGNUP/LEGAL ALIGNED 2026-12-01; ONBOARDING ALIGNED 2026-12-05; SCHOOL VERIFICATION ALIGNED 2026-12-06; ADMIN MASTER DATA ALIGNED 2026-12-06; ADMIN MASTER FILTERS ALIGNED 2026-12-06. Routes and codes derive from `docs/API.md` v1.5, the sole API contract; `API_SPECIFICATION.txt` v2.9 was reconciled and retired on 2026-11-30. `apps/api/prisma/migrations/0001_baseline/migration.sql` v9 is the baseline, `docs/TECHNOLOGY.md` v1.0 is the approved blueprint, and `SYSTEM_ARCHITECTURE.md` v1.1 is superseded. Registry: 47 codes (43 active, 3 retired, 1 removed); school verification introduces no new error code.
+Version 2.7 | Status: ERROR CONTRACT CLOSED; CUSTOM AUTH ALIGNED 2026-11-30; SIGNUP/LEGAL ALIGNED 2026-12-01; ONBOARDING ALIGNED 2026-12-05; SCHOOL VERIFICATION ALIGNED 2026-12-06; ADMIN MASTER DATA ALIGNED 2026-12-06; ADMIN MASTER FILTERS ALIGNED 2026-12-06. Routes and codes derive from `docs/API.md` v1.5, the sole API contract; `API_SPECIFICATION.txt` v2.9 was reconciled and retired on 2026-11-30. `apps/api/prisma/migrations/0001_baseline/migration.sql` v9 is the baseline, `docs/TECHNOLOGY.md` v1.0 is the approved blueprint, and `SYSTEM_ARCHITECTURE.md` v1.1 is superseded. Registry: 48 codes (44 active, 3 retired, 1 removed);
+school verification introduces no new error code.
 
 ---
 
@@ -54,6 +55,8 @@ has no open items except one it is not permitted to close.
 - **Legacy business routes were not renumbered.** The custom-auth change adds 9 auth operations and changes endpoint 1 to `POST /v1/auth/register`; all other endpoint numbers are preserved. No business permission changed and no surviving code was renamed.
 
 ### 0.4 CHANGELOG
+
+**v2.8 - PIN location errors aligned 2026-12-18.** Added `DISTRICT_NOT_LAUNCHED` (409) for 6.1/6.4/6.5 when publishing or moving an open requirement into a district with `is_launched = false`; draft saves stay allowed. 5.11a unknown PIN is `404 NOT_FOUND`; 6.1/6.4 unknown PIN is `400 VALIDATION_ERROR` on field `pincode`. Registry: 48 codes (44 active, 3 retired, 1 removed).
 
 **v2.7 - admin master filters aligned 2026-12-06.** Re-pinned to API v1.5 (125 endpoint ids; 124 live), SCHEMA v1.6 (38 tables) and PERMISSIONS v1.7. Invalid filters return 400 `VALIDATION_ERROR` with field issues; empty and beyond-last pages return 200. No new error code. Registry unchanged: 47 codes (43 active, 3 retired, 1 removed).
 
@@ -245,7 +248,7 @@ Three hard rules:
 ## 5. CODE REGISTRY
 
 Derived from `docs/API.md` §13 for business codes and §4 for custom auth.
-**47 codes: 43 active, 3 retired, 1 removed.** No duplicates.
+**48 codes: 44 active, 3 retired, 1 removed.** No duplicates.
 
 Every active code has at least one named raiser.
 
@@ -320,6 +323,7 @@ genuinely blocks on another provider, register a code for it *then*.
 | `REQUIREMENT_CLOSED` | 409 | Requirement is not open (5.4) |
 | `SCHOOL_NOT_VERIFIED` | 409 | **6.1/6.4/6.5** requirements and **8.1/8.12** send gates, school `approval_status != 'approved'` |
 | `SCHOOL_BLOCKED` | 409 | School blocked (`is_active = false`). See below |
+| `DISTRICT_NOT_LAUNCHED` | 409 | 6.1/6.4/6.5 requirement publish gates when the resolved district has `is_launched = false`; draft saves stay allowed |
 | `CANDIDATE_NOT_FOUND` | 404 | Candidate id not in the caller's shared stage set (§5.7) |
 | `UNSUPPORTED_DOC_TYPE` | 400 | 4.2 upload: type is not png/jpg or pdf |
 
@@ -720,6 +724,6 @@ correlation · §4.2 documents · §4.5 master data ·
 
 **Document status: Complete.** All five interface gaps closed at API v2.8; the
 two defects in this file repaired at v2.1 against API v2.9; custom auth aligned at v2.2 on 2026-11-30;
-legal aligned at v2.3 on 2026-12-01; onboarding aligned at v2.4 on 2026-12-05; school verification aligned at v2.5 on 2026-12-06; admin master data aligned at v2.6 on 2026-12-06; admin master filters aligned at v2.7 on 2026-12-06. One item (§10.1,
-GST/TDS) remains open and is not a specification's to close. The registry is 47 codes: 43 active,
+legal aligned at v2.3 on 2026-12-01; onboarding aligned at v2.4 on 2026-12-05; school verification aligned at v2.5 on 2026-12-06; admin master data aligned at v2.6 on 2026-12-06; admin master filters aligned at v2.7 on 2026-12-06; PIN location errors aligned at v2.8 on 2026-12-18. One item (§10.1,
+GST/TDS) remains open and is not a specification's to close. The registry is 48 codes: 44 active,
 3 retired, 1 removed.

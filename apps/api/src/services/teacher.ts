@@ -130,6 +130,7 @@ export function serializeTeacher(teacher: TeacherSummaryRow): TeacherSummary {
       class_id: pair.class_id,
       subject_id: pair.subject_id,
     })),
+    address: teacher.address ?? null,
     home_pincode: teacher.home_pincode ?? null,
     districts: teacher.teacher_districts
       .map((row) => row.districts)
@@ -524,17 +525,21 @@ export async function updateTeacherLocations(
     throw ApiError.validation([{ field: 'district_ids', issue: 'contains unknown districts' }]);
   }
 
-  const homePincode = input.home_pincode?.trim();
-  if (homePincode) {
-    const pin = await db.pincodes.findFirst({
-      where: { pincode: homePincode, is_active: true },
-      select: { pincode: true },
-    });
-    if (!pin) {
-      throw ApiError.validation([{ field: 'home_pincode', issue: 'PIN code not found' }]);
-    }
+  const homePincode = input.home_pincode.trim();
+  const pin = await db.pincodes.findFirst({
+    where: { pincode: homePincode, is_active: true },
+    select: { pincode: true },
+  });
+  if (!pin) {
+    throw ApiError.validation([
+      {
+        field: 'home_pincode',
+        issue: `We couldn't find PIN code ${homePincode}. Check the 6 digits and try again.`,
+      },
+    ]);
   }
 
+  const address = input.address.trim();
   const now = new Date();
 
   await db.$transaction(async (tx) => {
@@ -550,7 +555,8 @@ export async function updateTeacherLocations(
       where: { id: teacher.id },
       data: {
         current_step: Math.max(teacher.current_step ?? 1, 5),
-        ...(homePincode !== undefined ? { home_pincode: homePincode || null } : {}),
+        home_pincode: homePincode,
+        address,
         updated_at: now,
       },
     });
@@ -599,6 +605,8 @@ export async function completeTeacherProfile(userId: string): Promise<TeacherCom
           experience_months: true,
           expected_salary: true,
           salary_type: true,
+          address: true,
+          home_pincode: true,
         },
       }),
       db.teacher_class_subjects.count({ where: { teacher_id: teacher.id } }),
@@ -655,6 +663,16 @@ export async function completeTeacherProfile(userId: string): Promise<TeacherCom
 
   if (profile?.salary_type === null || profile?.salary_type === undefined) {
     fields.push({ field: 'salary_type', issue: 'is required' });
+  }
+
+  const address = profile?.address ?? null;
+  if (address === null || address.trim().length === 0) {
+    fields.push({ field: 'address', issue: 'is required' });
+  }
+
+  const homePincode = profile?.home_pincode ?? null;
+  if (homePincode === null || !/^\d{6}$/.test(homePincode)) {
+    fields.push({ field: 'home_pincode', issue: 'is required' });
   }
 
   if (pairCount === 0) {

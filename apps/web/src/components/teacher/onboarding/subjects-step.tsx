@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { PageLoader } from '@/components/ui/page-loader';
 import { api } from '@/lib/api-client';
+import { revealFirstError } from '@/lib/form-feedback';
 import {
   nextTeacherOnboardingStep,
   previousTeacherOnboardingStep,
@@ -41,6 +42,7 @@ export function SubjectsStep() {
   const [expandedClassId, setExpandedClassId] = useState<string | null>(null);
   const [validationError, setValidationError] = useState<string | null>(null);
   const initializedFor = useRef<string | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (teacher === undefined || initializedFor.current === teacher.teacher_id) {
@@ -66,6 +68,12 @@ export function SubjectsStep() {
       );
     },
   });
+
+  useEffect(() => {
+    if (mutation.isError) {
+      revealFirstError(rootRef.current);
+    }
+  }, [mutation.isError]);
 
   function buildPayload(): TeacherDomainRequest | null {
     if (teacher === undefined) {
@@ -115,6 +123,7 @@ export function SubjectsStep() {
       setValidationError(
         'Select at least one subject for every selected class before saving and exiting.',
       );
+      revealFirstError(rootRef.current);
       return;
     }
 
@@ -207,7 +216,7 @@ export function SubjectsStep() {
         : undefined;
 
   return (
-    <div className="space-y-6">
+    <div ref={rootRef} className="space-y-6">
       {validationError !== null ? (
         <Alert variant="error" title="Could not save and exit">
           {validationError}

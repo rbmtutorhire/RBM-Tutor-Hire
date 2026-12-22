@@ -5,7 +5,7 @@ const statusStyles: Record<WhatsappCampaign['status'], string> = {
   scheduled: 'bg-info-soft text-info',
   running: 'bg-primary-soft text-primary',
   paused: 'bg-warning-soft text-warning',
-  completed: 'bg-success-soft text-success',
+  completed: 'bg-subtle text-ink-secondary',
   cancelled: 'bg-subtle text-ink-muted',
   failed: 'bg-danger-soft text-danger',
 };
@@ -15,7 +15,7 @@ const statusLabels: Record<WhatsappCampaign['status'], string> = {
   scheduled: 'Scheduled',
   running: 'Running',
   paused: 'Paused',
-  completed: 'Completed',
+  completed: 'Processed',
   cancelled: 'Cancelled',
   failed: 'Failed',
 };

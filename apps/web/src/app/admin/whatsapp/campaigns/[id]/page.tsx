@@ -1,6 +1,10 @@
-'use client';
+﻿'use client';
 
-import type { WhatsappCampaignAction, WhatsappRecipientStatus } from '@rbm/contracts';
+import type {
+  WhatsappCampaignAction,
+  WhatsappCampaignAudience,
+  WhatsappRecipientStatus,
+} from '@rbm/contracts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft,
@@ -15,7 +19,7 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 
 import { AppShell } from '@/components/app-shell';
 import { RoleGuard } from '@/components/auth-guard';
@@ -31,7 +35,10 @@ import { useSnackbar } from '@/components/ui/snackbar';
 import { CampaignNoteBadge, CampaignStatusPill } from '@/components/whatsapp/campaign-status';
 import { NumberHealthStrip } from '@/components/whatsapp/number-health-strip';
 import { TemplateMessagePreview } from '@/components/whatsapp/template-message-preview';
+import { useWhatsappAccount } from '@/components/whatsapp/whatsapp-account-provider';
 import { api, ApiError } from '@/lib/api-client';
+import { revealFirstError } from '@/lib/form-feedback';
+import { whatsappAccountQueryKey, whatsappQueryKey } from '@/lib/whatsapp-query-keys';
 
 const dateFormatter = new Intl.DateTimeFormat('en-IN', {
   dateStyle: 'medium',
@@ -52,6 +59,27 @@ const recipientStatuses: Array<{ value: '' | WhatsappRecipientStatus; label: str
 
 function formatDate(value: string | null): string {
   return value === null ? 'Not yet' : `${dateFormatter.format(new Date(value))} IST`;
+}
+
+function audienceDescription(audience: WhatsappCampaignAudience): string {
+  switch (audience.type) {
+    case 'all':
+      return 'All contacts';
+    case 'tag':
+      return `Tag: ${audience.tag}`;
+    case 'phones':
+      return `${audience.phones.length} pasted number${audience.phones.length === 1 ? '' : 's'}`;
+    case 'filter': {
+      const parts = [audience.opt_in === true ? 'Opt-in contacts only' : 'All contacts'];
+      const tags = audience.tags ?? [];
+
+      if (tags.length > 0) {
+        parts.push(`Tags: ${tags.join(', ')}`);
+      }
+
+      return parts.join(' · ');
+    }
+  }
 }
 
 function istDateTimeInput(date: Date): string {
@@ -152,6 +180,7 @@ export default function WhatsappCampaignDetailPage() {
   const campaignId = typeof params.id === 'string' ? params.id : '';
   const queryClient = useQueryClient();
   const { success } = useSnackbar();
+  const { audiences } = useWhatsappAccount();
 
   const [status, setStatus] = useState<'' | WhatsappRecipientStatus>('');
   const [repliedOnly, setRepliedOnly] = useState(false);
@@ -159,8 +188,16 @@ export default function WhatsappCampaignDetailPage() {
   const [scheduleAction, setScheduleAction] = useState<'start' | 'reschedule' | null>(null);
   const [scheduleAt, setScheduleAt] = useState(nextScheduleDate);
   const [scheduleError, setScheduleError] = useState<string | null>(null);
+  const scheduleFormRef = useRef<HTMLFormElement>(null);
+
+  useEffect(() => {
+    if (scheduleError !== null) {
+      revealFirstError(scheduleFormRef.current);
+    }
+  }, [scheduleError]);
   const [actionError, setActionError] = useState<{ code: string; message: string } | null>(null);
   const [cancelOpen, setCancelOpen] = useState(false);
+  const [retryOpen, setRetryOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
 
@@ -169,15 +206,21 @@ export default function WhatsappCampaignDetailPage() {
   }, [status, repliedOnly]);
 
   const campaignQuery = useQuery({
-    queryKey: ['admin', 'whatsapp', 'campaign', campaignId],
+    queryKey: whatsappQueryKey('campaign', campaignId),
     queryFn: () => api.admin.whatsapp.campaigns.get(campaignId),
     enabled: campaignId.length > 0,
     retry: false,
-    refetchInterval: (query) => (query.state.data?.status === 'running' ? 15_000 : false),
+    refetchInterval: (query) =>
+      typeof document !== 'undefined' &&
+      document.visibilityState === 'visible' &&
+      query.state.data?.status === 'running'
+        ? 15_000
+        : false,
+    refetchIntervalInBackground: false,
   });
 
   const templateQuery = useQuery({
-    queryKey: ['admin', 'whatsapp', 'template', campaignQuery.data?.template_id],
+    queryKey: whatsappQueryKey('template', campaignQuery.data?.template_id),
     queryFn: () => {
       const templateId = campaignQuery.data?.template_id;
 
@@ -192,13 +235,13 @@ export default function WhatsappCampaignDetailPage() {
   });
 
   const summaryQuery = useQuery({
-    queryKey: ['admin', 'whatsapp', 'summary'],
+    queryKey: whatsappAccountQueryKey('summary'),
     queryFn: api.admin.whatsapp.summary,
     refetchInterval: 60_000,
   });
 
   const healthQuery = useQuery({
-    queryKey: ['admin', 'whatsapp', 'number-health'],
+    queryKey: whatsappAccountQueryKey('number-health'),
     queryFn: api.admin.whatsapp.numberHealth,
     refetchInterval: 60_000,
   });
@@ -206,7 +249,7 @@ export default function WhatsappCampaignDetailPage() {
   const syncHealth = useMutation({
     mutationFn: api.admin.whatsapp.syncNumberHealth,
     onSuccess: async (health) => {
-      queryClient.setQueryData(['admin', 'whatsapp', 'number-health'], health);
+      queryClient.setQueryData(whatsappAccountQueryKey('number-health'), health);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['admin', 'whatsapp', 'summary'] }),
         queryClient.invalidateQueries({ queryKey: ['admin', 'whatsapp', 'campaign', campaignId] }),
@@ -216,16 +259,14 @@ export default function WhatsappCampaignDetailPage() {
   });
 
   const recipientsQuery = useQuery({
-    queryKey: [
-      'admin',
-      'whatsapp',
+    queryKey: whatsappQueryKey(
       'campaign',
       campaignId,
       'recipients',
       status,
       repliedOnly,
       page,
-    ],
+    ),
     queryFn: () =>
       api.admin.whatsapp.campaigns.recipients(campaignId, {
         page,
@@ -248,7 +289,7 @@ export default function WhatsappCampaignDetailPage() {
 
       await Promise.all([
         queryClient.invalidateQueries({
-          queryKey: ['admin', 'whatsapp', 'campaign', campaignId],
+          queryKey: whatsappQueryKey('campaign', campaignId),
         }),
         queryClient.invalidateQueries({
           queryKey: ['admin', 'whatsapp', 'campaign', campaignId, 'recipients'],
@@ -268,13 +309,17 @@ export default function WhatsappCampaignDetailPage() {
 
       if (code === 'CAMPAIGN_RETRY_EXHAUSTED') {
         void queryClient.invalidateQueries({
-          queryKey: ['admin', 'whatsapp', 'campaign', campaignId],
+          queryKey: whatsappQueryKey('campaign', campaignId),
         });
       }
     },
   });
 
   const campaign = campaignQuery.data;
+  const campaignAudience = audiences.find(
+    (audience) => audience.audience_id === campaign?.audience_id,
+  );
+  const audienceInactive = campaignAudience?.is_active === false;
   const notFound =
     campaignId.length === 0 ||
     (campaignQuery.error instanceof ApiError && campaignQuery.error.status === 404);
@@ -298,7 +343,10 @@ export default function WhatsappCampaignDetailPage() {
 
   const canRetry =
     campaign !== undefined &&
-    (campaign.status === 'running' || campaign.status === 'paused') &&
+    (campaign.status === 'running' ||
+      campaign.status === 'paused' ||
+      campaign.status === 'completed' ||
+      campaign.status === 'failed') &&
     campaign.totals.failed > 0 &&
     campaign.retry_count === 0;
 
@@ -349,7 +397,7 @@ export default function WhatsappCampaignDetailPage() {
   function submitSchedule(event: FormEvent<HTMLFormElement>): void {
     event.preventDefault();
 
-    if (scheduleAction === null) {
+    if (scheduleAction === null || (scheduleAction === 'start' && audienceInactive)) {
       return;
     }
 
@@ -370,6 +418,10 @@ export default function WhatsappCampaignDetailPage() {
   }
 
   function startNow(): void {
+    if (audienceInactive) {
+      return;
+    }
+
     setActionError(null);
     actionMutation.mutate({
       action: 'start',
@@ -380,6 +432,10 @@ export default function WhatsappCampaignDetailPage() {
   function runAction(
     action: Exclude<WhatsappCampaignAction['action'], 'start' | 'reschedule'>,
   ): void {
+    if (audienceInactive && (action === 'resume' || action === 'retry_failed')) {
+      return;
+    }
+
     setActionError(null);
 
     switch (action) {
@@ -396,7 +452,7 @@ export default function WhatsappCampaignDetailPage() {
         setCancelOpen(true);
         return;
       case 'retry_failed':
-        actionMutation.mutate({ action });
+        setRetryOpen(true);
         return;
     }
   }
@@ -502,7 +558,7 @@ export default function WhatsappCampaignDetailPage() {
                         type="button"
                         variant="outline"
                         className="min-h-11"
-                        disabled={busy}
+                        disabled={busy || audienceInactive}
                         onClick={() => openSchedule('start')}
                       >
                         <CalendarClock aria-hidden="true" className="size-4" />
@@ -512,7 +568,7 @@ export default function WhatsappCampaignDetailPage() {
                         type="button"
                         className="min-h-11"
                         loading={busy && action === 'start'}
-                        disabled={busy}
+                        disabled={busy || audienceInactive}
                         onClick={startNow}
                       >
                         <Send aria-hidden="true" className="size-4" />
@@ -575,7 +631,7 @@ export default function WhatsappCampaignDetailPage() {
                           variant="outline"
                           className="min-h-11"
                           loading={busy && action === 'retry_failed'}
-                          disabled={busy}
+                          disabled={busy || audienceInactive}
                           onClick={() => runAction('retry_failed')}
                         >
                           <RotateCcw aria-hidden="true" className="size-4" />
@@ -601,7 +657,7 @@ export default function WhatsappCampaignDetailPage() {
                         type="button"
                         className="min-h-11"
                         loading={busy && action === 'resume'}
-                        disabled={busy}
+                        disabled={busy || audienceInactive}
                         onClick={() => runAction('resume')}
                       >
                         <Play aria-hidden="true" className="size-4" />
@@ -613,7 +669,7 @@ export default function WhatsappCampaignDetailPage() {
                           variant="outline"
                           className="min-h-11"
                           loading={busy && action === 'retry_failed'}
-                          disabled={busy}
+                          disabled={busy || audienceInactive}
                           onClick={() => runAction('retry_failed')}
                         >
                           <RotateCcw aria-hidden="true" className="size-4" />
@@ -633,6 +689,21 @@ export default function WhatsappCampaignDetailPage() {
                     </>
                   ) : null}
 
+                  {(campaign.status === 'completed' || campaign.status === 'failed') &&
+                  canRetry ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="min-h-11"
+                      loading={busy && action === 'retry_failed'}
+                      disabled={busy || audienceInactive}
+                      onClick={() => runAction('retry_failed')}
+                    >
+                      <RotateCcw aria-hidden="true" className="size-4" />
+                      Retry failed
+                    </Button>
+                  ) : null}
+
                   <Button
                     type="button"
                     variant="ghost"
@@ -648,6 +719,7 @@ export default function WhatsappCampaignDetailPage() {
                     variant="outline"
                     className="min-h-11"
                     loading={exporting}
+                    disabled={busy}
                     onClick={() => void exportCsv()}
                   >
                     <Download aria-hidden="true" className="size-4" />
@@ -662,6 +734,13 @@ export default function WhatsappCampaignDetailPage() {
                 </Alert>
               )}
 
+              {audienceInactive ? (
+                <Alert variant="warning" title="This campaign's audience is inactive">
+                  New sends are blocked for this audience. Pause, cancel, reschedule and history
+                  remain available.
+                </Alert>
+              ) : null}
+
               {campaign.status === 'paused' && campaign.paused_reason === 'usage_guard' ? (
                 <Alert variant="warning" title="Paused at the daily usage guard">
                   This campaign resumes automatically after 00:00 IST. Start and resume are refused
@@ -669,12 +748,42 @@ export default function WhatsappCampaignDetailPage() {
                 </Alert>
               ) : null}
 
-              {(campaign.status === 'running' || campaign.status === 'paused') &&
+              {(campaign.status === 'running' ||
+                campaign.status === 'paused' ||
+                campaign.status === 'completed' ||
+                campaign.status === 'failed') &&
               campaign.totals.failed > 0 &&
               campaign.retry_count > 0 ? (
                 <Alert variant="info" title="Failed recipients already retried">
                   A campaign can be retried once. Review the recipient list for the final error
                   details.
+                </Alert>
+              ) : null}
+
+              {campaign.status === 'completed' &&
+              campaign.totals.sent > 0 &&
+              campaign.totals.delivered + campaign.totals.read === 0 &&
+              campaign.totals.failed === 0 ? (
+                <Alert variant="warning" title="Delivery not confirmed">
+                  {campaign.webhook_events_received ? (
+                    <p>
+                      Meta accepted {campaign.totals.sent} message
+                      {campaign.totals.sent === 1 ? '' : 's'}, but has not reported Delivered or
+                      Read yet. Check the recipient list and Meta&apos;s message log for the actual
+                      status.
+                    </p>
+                  ) : (
+                    <p>
+                      Meta accepted {campaign.totals.sent} message
+                      {campaign.totals.sent === 1 ? '' : 's'}, but no delivery status from Meta has
+                      been recorded for this campaign yet. Delivered, Read and replies may be
+                      missing until the webhook in{' '}
+                      <Link className="font-semibold underline" href="/admin/whatsapp/settings">
+                        Settings
+                      </Link>{' '}
+                      is connected.
+                    </p>
+                  )}
                 </Alert>
               ) : null}
 
@@ -704,7 +813,12 @@ export default function WhatsappCampaignDetailPage() {
                     </h2>
                   </CardHeader>
                   <CardContent>
-                    <form className="space-y-4" onSubmit={submitSchedule} noValidate>
+                    <form
+                      ref={scheduleFormRef}
+                      className="space-y-4"
+                      onSubmit={submitSchedule}
+                      noValidate
+                    >
                       <FormField
                         id="campaign-reschedule-at"
                         label="Send at (IST)"
@@ -718,12 +832,15 @@ export default function WhatsappCampaignDetailPage() {
                         />
                       </FormField>
                       <div className="flex flex-wrap gap-2">
-                        <Button
-                          type="submit"
-                          className="min-h-11"
-                          loading={busy && action === scheduleAction}
-                          disabled={busy}
-                        >
+                          <Button
+                            type="submit"
+                            className="min-h-11"
+                            loading={busy && action === scheduleAction}
+                            disabled={
+                              busy ||
+                              (scheduleAction === 'start' && audienceInactive)
+                            }
+                          >
                           <CalendarClock aria-hidden="true" className="size-4" />
                           {scheduleAction === 'reschedule' ? 'Reschedule' : 'Schedule'}
                         </Button>
@@ -763,7 +880,7 @@ export default function WhatsappCampaignDetailPage() {
                     <button
                       key={item.label}
                       type="button"
-                      className="rounded-card text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                      className="min-h-11 rounded-card text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
                       aria-pressed={active}
                       aria-label={`Show ${item.label.toLowerCase()} recipients`}
                       onClick={() =>
@@ -791,6 +908,59 @@ export default function WhatsappCampaignDetailPage() {
                   );
                 })}
               </div>
+
+              <Card>
+                <CardHeader>
+                  <h2 className="text-base font-semibold text-ink">Audience</h2>
+                  <p className="text-sm text-ink-secondary">
+                    Snapshot taken when the broadcast was created.
+                  </p>
+                </CardHeader>
+                <CardContent className="space-y-3 pt-5">
+                  <p className="text-sm font-semibold text-ink">
+                    {audienceDescription(campaign.audience)}
+                  </p>
+                  <dl className="grid gap-2 sm:grid-cols-2 xl:grid-cols-5">
+                    {[
+                      { label: 'Matched', value: campaign.audience_preview.total },
+                      {
+                        label: 'Suppressed',
+                        value: campaign.audience_preview.suppressed_excluded,
+                      },
+                      {
+                        label: 'Frequency capped',
+                        value: campaign.audience_preview.frequency_capped,
+                      },
+                      {
+                        label: 'Ignored prior sends',
+                        value: campaign.audience_preview.ignored_excluded,
+                      },
+                      {
+                        label: 'Without opt-in',
+                        value: campaign.audience_preview.non_opt_in,
+                      },
+                    ].map((item) => (
+                      <div key={item.label} className="rounded-card border border-line p-3">
+                        <dt className="text-xs font-semibold uppercase tracking-wide text-ink-muted">
+                          {item.label}
+                        </dt>
+                        <dd className="mt-1 text-lg font-semibold tabular-nums text-ink">
+                          {item.value}
+                        </dd>
+                      </div>
+                    ))}
+                  </dl>
+                  <p className="text-xs text-ink-muted">
+                    {campaign.include_non_opt_in
+                      ? campaign.audience_preview.non_opt_in > 0
+                        ? `Includes ${campaign.audience_preview.non_opt_in} contact${
+                            campaign.audience_preview.non_opt_in === 1 ? '' : 's'
+                          } without opt-in after acknowledgement.`
+                        : 'Includes contacts without opt-in when the acknowledgement is set; none matched this audience.'
+                      : 'Contacts without opt-in were excluded from this broadcast.'}
+                  </p>
+                </CardContent>
+              </Card>
 
               <Card>
                 <CardHeader>
@@ -1089,6 +1259,27 @@ export default function WhatsappCampaignDetailPage() {
               </Card>
             </>
           )}
+
+          <ConfirmDialog
+            open={retryOpen}
+            title="Retry failed recipients?"
+            description={
+              campaign?.status === 'completed' || campaign?.status === 'failed'
+                ? 'Failed recipients are re-queued once and the campaign returns to running. Recipients that already received the message are not sent again.'
+                : 'Failed recipients are re-queued once. Recipients that already received the message are not sent again.'
+            }
+            confirmLabel="Retry failed"
+            cancelLabel="Keep as is"
+            loading={busy && action === 'retry_failed'}
+            onConfirm={() => {
+              setRetryOpen(false);
+
+              if (!audienceInactive) {
+                actionMutation.mutate({ action: 'retry_failed' });
+              }
+            }}
+            onCancel={() => setRetryOpen(false)}
+          />
 
           <ConfirmDialog
             open={cancelOpen}

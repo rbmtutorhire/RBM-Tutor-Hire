@@ -82,12 +82,24 @@ async function validateReferences(input: {
   subject_id: string;
   class_id: string;
   pincode: string;
-}): Promise<{ subject_name: string; class_name: string; district_id: string }> {
+}): Promise<{
+  subject_name: string;
+  class_name: string;
+  district_id: string;
+  district_name: string;
+  is_launched: boolean;
+}> {
   const db = getDb();
   const [subject, teachingClass, pin] = await Promise.all([
     db.subjects.findUnique({ where: { id: input.subject_id }, select: { id: true, name: true } }),
     db.classes.findUnique({ where: { id: input.class_id }, select: { id: true, name: true } }),
-    db.pincodes.findFirst({ where: { pincode: input.pincode, is_active: true }, select: { district_id: true } }),
+    db.pincodes.findFirst({
+      where: { pincode: input.pincode, is_active: true },
+      select: {
+        district_id: true,
+        districts: { select: { name: true, is_launched: true } },
+      },
+    }),
   ]);
 
   if (subject === null) {
@@ -99,10 +111,21 @@ async function validateReferences(input: {
   }
 
   if (pin === null) {
-    throw ApiError.validation([{ field: 'pincode', issue: 'PIN code not found' }]);
+    throw ApiError.validation([
+      {
+        field: 'pincode',
+        issue: `We couldn't find PIN code ${input.pincode}. Check the 6 digits and try again.`,
+      },
+    ]);
   }
 
-  return { subject_name: subject.name, class_name: teachingClass.name, district_id: pin.district_id };
+  return {
+    subject_name: subject.name,
+    class_name: teachingClass.name,
+    district_id: pin.district_id,
+    district_name: pin.districts.name,
+    is_launched: pin.districts.is_launched,
+  };
 }
 
 async function enqueueAdminNewRequirement(
@@ -170,6 +193,14 @@ export async function createRequirement(
   }
 
   const names = await validateReferences(input);
+
+  if (status === 'open' && !names.is_launched) {
+    throw new ApiError(
+      'DISTRICT_NOT_LAUNCHED',
+      `We are not launched in ${names.district_name} yet. Save this requirement as a draft or choose a PIN in a launched district.`,
+    );
+  }
+
   const now = new Date();
 
   const requirement = await getDb().$transaction(async (tx) => {
@@ -286,10 +317,15 @@ async function requirementForCaller(
   role: 'school' | 'admin',
   userId: string,
   id: string,
-): Promise<{ id: string; status: string | null; schoolId: string | null }> {
+): Promise<{
+  id: string;
+  status: string | null;
+  schoolId: string | null;
+  districtId: string | null;
+}> {
   const row = await getDb().requirements.findUnique({
     where: { id },
-    select: { id: true, status: true, school_id: true },
+    select: { id: true, status: true, school_id: true, district_id: true },
   });
 
   if (row === null) {
@@ -306,7 +342,7 @@ async function requirementForCaller(
     throw ApiError.notFound('Requirement not found.');
   }
 
-  return { id: row.id, status: row.status, schoolId: row.school_id };
+  return { id: row.id, status: row.status, schoolId: row.school_id, districtId: row.district_id };
 }
 
 export async function getRequirement(
@@ -349,6 +385,14 @@ export async function updateRequirement(
   }
 
   const refs = await validateReferences(input);
+
+  if (row.status === 'open' && !refs.is_launched && refs.district_id !== row.districtId) {
+    throw new ApiError(
+      'DISTRICT_NOT_LAUNCHED',
+      `We are not launched in ${refs.district_name} yet. Choose a PIN in a launched district.`,
+    );
+  }
+
   const now = new Date();
 
   await getDb().requirements.update({
@@ -396,6 +440,20 @@ export async function changeRequirementStatus(
     }
   } else if (input.status === 'draft') {
     throw ApiError.forbidden('An admin cannot move a requirement back to draft.');
+  }
+
+  if (input.status === 'open' && row.districtId !== null) {
+    const district = await getDb().districts.findUnique({
+      where: { id: row.districtId },
+      select: { name: true, is_launched: true },
+    });
+
+    if (district !== null && !district.is_launched) {
+      throw new ApiError(
+        'DISTRICT_NOT_LAUNCHED',
+        `We are not launched in ${district.name} yet. Choose a PIN in a launched district before publishing.`,
+      );
+    }
   }
 
   await getDb().requirements.update({

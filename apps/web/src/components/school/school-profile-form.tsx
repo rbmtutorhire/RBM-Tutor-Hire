@@ -2,9 +2,14 @@
 
 import type { SchoolProfileUpdateRequest, SchoolSummary } from '@rbm/contracts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 
 import { useLocationNames } from '@/lib/locations';
+import {
+  areaNotLaunchedMessage,
+  pincodeErrorMessage,
+  usePincodeResolution,
+} from '@/components/location/use-pincode-resolution';
 import { useOnboardingDirty, useOnboardingSaveExit } from '@/components/onboarding/save-exit';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -69,6 +74,7 @@ export function SchoolProfileForm({
   const [resolvedDistrictName, setResolvedDistrictName] = useState('');
   const [resolvedStateName, setResolvedStateName] = useState('');
   const [pincodeHint, setPincodeHint] = useState<string | null>(null);
+  const [pincodeError, setPincodeError] = useState<string | null>(null);
   const [schoolTypeId, setSchoolTypeId] = useState(school.school_type_id ?? '');
   const [boardId, setBoardId] = useState(school.board_id ?? '');
   const [website, setWebsite] = useState(school.website ?? '');
@@ -79,6 +85,56 @@ export function SchoolProfileForm({
   const [message, setMessage] = useState<string | null>(null);
   const [generalError, setGeneralError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const formRef = useRef<HTMLFormElement | null>(null);
+  const errorRef = useRef<HTMLDivElement | null>(null);
+  const pincodeLookup = usePincodeResolution(pincode);
+
+  function revealFirstError(): void {
+    window.setTimeout(() => {
+      const root = formRef.current;
+      const errorMessage = root?.querySelector<HTMLElement>('[id$="-error"]');
+
+      if (errorMessage !== null && errorMessage !== undefined) {
+        errorMessage.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        root
+          ?.querySelector<HTMLElement>('[aria-invalid="true"]:not([disabled])')
+          ?.focus({ preventScroll: true });
+        return;
+      }
+
+      errorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 0);
+  }
+
+  useEffect(() => {
+    const result = pincodeLookup.result;
+    if (result === undefined) {
+      return;
+    }
+
+    setDistrictId(result.district.id);
+    setResolvedDistrictName(result.district.name);
+    setResolvedStateName(result.state.name);
+    setPincodeError(null);
+    setPincodeHint(
+      result.is_launched
+        ? `${result.locality_name ? result.locality_name + ', ' : ''}${result.district.name}, ${result.state.name}.`
+        : areaNotLaunchedMessage(result.district.name),
+    );
+  }, [pincodeLookup.result]);
+
+  useEffect(() => {
+    const error = pincodeLookup.error;
+    if (error === null || error === undefined) {
+      return;
+    }
+
+    setPincodeError(pincodeErrorMessage(error, pincode.trim()));
+    setDistrictId('');
+    setResolvedDistrictName('');
+    setResolvedStateName('');
+    setPincodeHint(null);
+  }, [pincodeLookup.error, pincode]);
 
   function snapshot(): string {
     return JSON.stringify({
@@ -168,6 +224,8 @@ export function SchoolProfileForm({
       next.pincode = 'Enter the 6-digit school PIN.';
     } else if (validateStep && showLocation && !/^\d{6}$/.test(pincode.trim())) {
       next.pincode = 'Enter a valid 6-digit PIN code.';
+    } else if (validateStep && showLocation && pincodeError !== null) {
+      next.pincode = pincodeError;
     } else if (validateStep && showLocation && districtId === '') {
       next.pincode = 'Resolve the PIN to lock state and district.';
     }
@@ -195,6 +253,7 @@ export function SchoolProfileForm({
     setErrors(next);
 
     if (Object.keys(next).length > 0) {
+      revealFirstError();
       return null;
     }
 
@@ -243,6 +302,7 @@ export function SchoolProfileForm({
         setGeneralError('The profile could not be saved. Try again.');
       }
 
+      revealFirstError();
       return false;
     } finally {
       setSaving(false);
@@ -276,9 +336,11 @@ export function SchoolProfileForm({
       ) : null}
 
       {generalError !== null ? (
-        <Alert variant="error" title="Could not save the profile">
-          {generalError}
-        </Alert>
+        <div ref={errorRef}>
+          <Alert variant="error" title="Could not save the profile">
+            {generalError}
+          </Alert>
+        </div>
       ) : null}
 
       <Card>
@@ -294,7 +356,12 @@ export function SchoolProfileForm({
           </CardHeader>
         )}
         <CardContent>
-          <form className="space-y-6" noValidate onSubmit={(event) => void handleSave(event)}>
+          <form
+            ref={formRef}
+            className="space-y-6"
+            noValidate
+            onSubmit={(event) => void handleSave(event)}
+          >
             <div className="grid gap-5 md:grid-cols-2">
               {showIdentity ? (
                 <>
@@ -374,7 +441,7 @@ export function SchoolProfileForm({
                   <FormField
                     id="school-pincode"
                     label="PIN code *"
-                    error={errors.pincode}
+                    error={errors.pincode ?? pincodeError ?? undefined}
                     hint={pincodeHint ?? 'Enter the 6-digit school PIN. State and district lock from it.'}
                   >
                     <Input
@@ -382,25 +449,35 @@ export function SchoolProfileForm({
                       maxLength={6}
                       value={pincode}
                       onChange={(event) => {
-                        setPincode(event.target.value.replace(/\D/g, '').slice(0, 6));
+                        const value = event.target.value.replace(/\D/g, '').slice(0, 6);
+                        setPincode(value);
+                        setPincodeError(null);
                         setDistrictId('');
                         setResolvedDistrictName('');
                         setResolvedStateName('');
                         setPincodeHint(null);
+                        setErrors((current) => {
+                          if (!('pincode' in current)) {
+                            return current;
+                          }
+                          const nextErrors = { ...current };
+                          delete nextErrors.pincode;
+                          return nextErrors;
+                        });
                       }}
-                      onBlur={async () => {
+                      onBlur={() => {
                         const pin = pincode.trim();
-                        if (!pin) { setPincodeHint(null); return; }
-                        if (!/^\d{6}$/.test(pin)) { setPincodeHint('Enter a valid 6-digit PIN.'); return; }
-                        try {
-                          const res = await api.master.pincode(pin);
-                          setDistrictId(res.district.id);
-                          setResolvedDistrictName(res.district.name);
-                          setResolvedStateName(res.state.name);
-                          setPincodeHint(`${res.locality_name ? res.locality_name + ', ' : ''}${res.district.name}, ${res.state.name}${res.is_launched ? '' : ' (not launched yet)'}.`);
-                        } catch (err) {
-                          setPincodeHint(err instanceof Error ? err.message : 'PIN not found.');
+                        if (pin === '') {
+                          setPincodeError(null);
+                          setPincodeHint(null);
+                          return;
                         }
+                        if (!/^\d{6}$/.test(pin)) {
+                          setPincodeError('Enter a valid 6-digit PIN.');
+                          setPincodeHint(null);
+                          return;
+                        }
+                        void pincodeLookup.refetch();
                       }}
                       placeholder="e.g. 110001"
                     />

@@ -38,6 +38,7 @@ import { Select } from '@/components/ui/select';
 import { Spinner } from '@/components/ui/spinner';
 import { useSnackbar } from '@/components/ui/snackbar';
 import { ApiError, api, fieldErrors } from '@/lib/api-client';
+import { revealFirstError } from '@/lib/form-feedback';
 import { cn } from '@/lib/utils';
 
 type MasterTab = AdminMasterType | 'class_subjects';
@@ -167,16 +168,32 @@ function StatusBadge({ active }: { active: boolean }) {
   );
 }
 
+function LaunchedBadge({ launched }: { launched: boolean }) {
+  return (
+    <span
+      className={cn(
+        'inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold',
+        launched ? 'bg-success-soft text-success-text' : 'bg-warning-soft text-warning',
+      )}
+    >
+      {launched ? <Check aria-hidden="true" className="size-3.5" /> : null}
+      {launched ? 'Launched' : 'Not launched'}
+    </span>
+  );
+}
+
 function RowActions({
   item,
   busy,
   onEdit,
   onToggle,
+  onToggleLaunched,
 }: {
   item: AdminMasterItem;
   busy: boolean;
   onEdit: (item: AdminMasterItem) => void;
   onToggle: (item: AdminMasterItem) => void;
+  onToggleLaunched?: (item: AdminMasterItem) => void;
 }) {
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -262,6 +279,27 @@ function RowActions({
           >
             {busy ? 'Saving...' : item.is_active ? 'Deactivate' : 'Activate'}
           </button>
+          {onToggleLaunched === undefined ? null : (
+            <>
+              <div role="separator" className="my-1 h-px bg-line" />
+              <button
+                type="button"
+                role="menuitem"
+                disabled={busy}
+                className="flex min-h-11 w-full items-center rounded-control px-3 text-left text-sm font-semibold text-ink hover:bg-subtle disabled:cursor-not-allowed disabled:text-disabled-text"
+                onClick={() => {
+                  setOpen(false);
+                  onToggleLaunched(item);
+                }}
+              >
+                {busy
+                  ? 'Saving...'
+                  : item.is_launched === true
+                    ? 'Mark not launched'
+                    : 'Mark launched'}
+              </button>
+            </>
+          )}
         </div>
       ) : null}
     </div>
@@ -488,6 +526,7 @@ function MasterList({
   onAdd,
   onEdit,
   onToggle,
+  onToggleLaunched,
 }: {
   activeType: AdminMasterType;
   items: AdminMasterItem[];
@@ -502,6 +541,7 @@ function MasterList({
   onAdd: () => void;
   onEdit: (item: AdminMasterItem) => void;
   onToggle: (item: AdminMasterItem) => void;
+  onToggleLaunched?: (item: AdminMasterItem) => void;
 }) {
   const hasContext = activeType === 'district' || activeType === 'qualification';
 
@@ -586,17 +626,14 @@ function MasterList({
                   </td>
                   {hasContext ? (
                     <td className="px-4 py-3 text-ink-secondary">
-                      {activeType === 'district'
-                        ? (
-                          <div className="space-y-1">
-                            <div>{stateNames.get(item.state_id ?? '') ?? 'Unknown state'}</div>
-                            <span className={item.is_launched ? 'inline-flex items-center gap-1.5 text-xs font-medium text-success' : 'inline-flex items-center gap-1.5 text-xs font-medium text-ink-muted'}>
-                              {item.is_launched ? <Check aria-hidden="true" className="size-3.5" /> : null}
-                              {item.is_launched ? 'Launched' : 'Not launched'}
-                            </span>
-                          </div>
-                        )
-                        : (item.category ?? 'No category')}
+                      {activeType === 'district' ? (
+                        <div className="space-y-1.5">
+                          <div>{stateNames.get(item.state_id ?? '') ?? 'Unknown state'}</div>
+                          <LaunchedBadge launched={item.is_launched === true} />
+                        </div>
+                      ) : (
+                        (item.category ?? 'No category')
+                      )}
                     </td>
                   ) : null}
                   <td className="px-4 py-3 text-ink-secondary tabular-nums">
@@ -606,7 +643,13 @@ function MasterList({
                     <StatusBadge active={item.is_active} />
                   </td>
                   <td className="px-4 py-3">
-                    <RowActions item={item} busy={busy} onEdit={onEdit} onToggle={onToggle} />
+                    <RowActions
+                      item={item}
+                      busy={busy}
+                      onEdit={onEdit}
+                      onToggle={onToggle}
+                      onToggleLaunched={activeType === 'district' ? onToggleLaunched : undefined}
+                    />
                   </td>
                 </tr>
               );
@@ -618,10 +661,7 @@ function MasterList({
       <div className="space-y-2 lg:hidden">
         {items.map((item) => {
           const busy = busyItemId === item.id;
-          const context =
-            activeType === 'district'
-              ? ((stateNames.get(item.state_id ?? '') ?? 'Unknown state') + (item.is_launched ? ' · Launched' : ' · Not launched'))
-              : (item.category ?? 'No category');
+          const context = item.category ?? 'No category';
 
           return (
             <div
@@ -643,13 +683,27 @@ function MasterList({
                   </p>
                   <p className="mt-0.5 text-xs leading-5 text-ink-secondary">
                     Order {item.display_order}
-                    {hasContext ? ` · ${context}` : ''}
+                    {hasContext && activeType !== 'district' ? ` · ${context}` : ''}
                   </p>
+                  {activeType === 'district' ? (
+                    <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                      <span className="text-xs text-ink-secondary">
+                        {stateNames.get(item.state_id ?? '') ?? 'Unknown state'}
+                      </span>
+                      <LaunchedBadge launched={item.is_launched === true} />
+                    </div>
+                  ) : null}
                 </div>
                 <StatusBadge active={item.is_active} />
               </div>
               <div className="border-t border-line pt-2">
-                <RowActions item={item} busy={busy} onEdit={onEdit} onToggle={onToggle} />
+                <RowActions
+                  item={item}
+                  busy={busy}
+                  onEdit={onEdit}
+                  onToggle={onToggle}
+                  onToggleLaunched={activeType === 'district' ? onToggleLaunched : undefined}
+                />
               </div>
             </div>
           );
@@ -680,6 +734,14 @@ function AddMappingCard({
   onSubjectChange: (value: string) => void;
   onAdd: (event: FormEvent<HTMLFormElement>) => void;
 }) {
+  const formRef = useRef<HTMLFormElement>(null);
+
+  useEffect(() => {
+    if (Object.keys(errors).length > 0) {
+      revealFirstError(formRef.current);
+    }
+  }, [errors]);
+
   return (
     <Card>
       <CardHeader>
@@ -689,7 +751,7 @@ function AddMappingCard({
         </p>
       </CardHeader>
       <CardContent>
-        <form className="space-y-5" noValidate onSubmit={onAdd}>
+        <form ref={formRef} className="space-y-5" noValidate onSubmit={onAdd}>
           <div className="grid gap-4 md:grid-cols-2">
             <FormField id="mapping-class" label="Class" error={errors.class_id}>
               <SearchableSelect
@@ -976,6 +1038,7 @@ function AdminMastersContent() {
   const [draftClassId, setDraftClassId] = useState(classId);
   const [draftSubjectId, setDraftSubjectId] = useState(subjectId);
   const nameInputRef = useRef<HTMLInputElement>(null);
+  const masterFormRef = useRef<HTMLFormElement>(null);
   const addButtonRef = useRef<HTMLButtonElement>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [formOpen, setFormOpen] = useState(false);
@@ -1299,6 +1362,24 @@ function AdminMastersContent() {
     },
   });
 
+  const launchMutation = useMutation({
+    mutationFn: async (item: AdminMasterItem) =>
+      api.admin.master.update('district', item.id, { is_launched: item.is_launched !== true }),
+    onSuccess: async (_data, item) => {
+      showSuccess(
+        `${item.name} ${item.is_launched === true ? 'marked not launched' : 'marked launched'}`,
+        'District launch status updated.',
+      );
+      await refresh();
+    },
+    onError: (error) => {
+      showError(
+        'Could not update launch status',
+        error instanceof ApiError ? error.message : 'The change could not be saved.',
+      );
+    },
+  });
+
   const mappingMutation = useMutation({
     mutationFn: async (input: { classId: string; subjectId: string; remove: boolean }) =>
       input.remove
@@ -1507,6 +1588,7 @@ function AdminMastersContent() {
     setFormErrors(next);
 
     if (Object.keys(next).length > 0) {
+      revealFirstError(masterFormRef.current);
       return;
     }
 
@@ -1531,6 +1613,7 @@ function AdminMastersContent() {
     } catch (error) {
       if (error instanceof ApiError) {
         setFormErrors(fieldErrors(error));
+        revealFirstError(masterFormRef.current);
         showError('Could not save the master data item', error.message);
       } else {
         showError('Could not save the master data item', 'Refresh the page and try again.');
@@ -1659,6 +1742,14 @@ function AdminMastersContent() {
     toggleMutation.mutate({ type: activeType, item });
   }
 
+  function requestToggleLaunched(item: AdminMasterItem): void {
+    if (launchMutation.isPending) {
+      return;
+    }
+
+    launchMutation.mutate(item);
+  }
+
   const currentTotal =
     activeTab === 'class_subjects' ? mappingQuery.data?.total : listQuery.data?.total;
   const currentIsFetching =
@@ -1682,12 +1773,16 @@ function AdminMastersContent() {
     activeTab === 'class_subjects'
       ? (mappingQuery.data?.has_next ?? false)
       : (listQuery.data?.has_next ?? false);
-  const busyItemId = toggleMutation.isPending ? (toggleMutation.variables?.item.id ?? null) : null;
+  const busyItemId = toggleMutation.isPending
+    ? (toggleMutation.variables?.item.id ?? null)
+    : launchMutation.isPending
+      ? (launchMutation.variables?.id ?? null)
+      : null;
   const removingKey =
     mappingMutation.isPending && mappingMutation.variables?.remove === true
       ? `${mappingMutation.variables.classId}:${mappingMutation.variables.subjectId}`
       : null;
-  const saving = saveMutation.isPending || toggleMutation.isPending;
+  const saving = saveMutation.isPending || toggleMutation.isPending || launchMutation.isPending;
 
   const filterFields = (idPrefix: string, draft: boolean, layout: 'grid' | 'toolbar' = 'grid') => (
     <MasterFilterFields
@@ -1980,6 +2075,7 @@ function AdminMastersContent() {
                 </CardHeader>
                 <CardContent>
                   <form
+                    ref={masterFormRef}
                     className="space-y-5"
                     noValidate
                     onKeyDown={(event) => {
@@ -2130,6 +2226,7 @@ function AdminMastersContent() {
                 onAdd={startAdd}
                 onEdit={startEdit}
                 onToggle={requestToggle}
+                onToggleLaunched={requestToggleLaunched}
               />
             ) : null}
           </>

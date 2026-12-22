@@ -19,6 +19,51 @@ import { cn } from '@/lib/utils';
 export interface SearchableSelectOption {
   value: string;
   label: string;
+  disabled?: boolean;
+}
+
+function filterOptions(options: SearchableSelectOption[], query: string): SearchableSelectOption[] {
+  const search = query.trim().toLocaleLowerCase();
+
+  return search === ''
+    ? options
+    : options.filter((option) => option.label.toLocaleLowerCase().includes(search));
+}
+
+function firstEnabledIndex(options: SearchableSelectOption[]): number {
+  return options.findIndex((option) => !option.disabled);
+}
+
+function lastEnabledIndex(options: SearchableSelectOption[]): number {
+  for (let index = options.length - 1; index >= 0; index -= 1) {
+    if (!options[index]?.disabled) {
+      return index;
+    }
+  }
+
+  return -1;
+}
+
+function nextEnabledIndex(
+  options: SearchableSelectOption[],
+  from: number,
+  direction: 1 | -1,
+): number {
+  if (options.length === 0) {
+    return -1;
+  }
+
+  let index = from;
+
+  for (let step = 0; step < options.length; step += 1) {
+    index = (index + direction + options.length) % options.length;
+
+    if (!options[index]?.disabled) {
+      return index;
+    }
+  }
+
+  return -1;
 }
 
 interface SearchableSelectProps {
@@ -73,13 +118,7 @@ export function SearchableSelect({
     [options, value],
   );
 
-  const filtered = useMemo(() => {
-    const search = query.trim().toLocaleLowerCase();
-
-    return search === ''
-      ? options
-      : options.filter((option) => option.label.toLocaleLowerCase().includes(search));
-  }, [options, query]);
+  const filtered = useMemo(() => filterOptions(options, query), [options, query]);
 
   const closeSelect = useCallback(() => {
     setOpen(false);
@@ -92,11 +131,11 @@ export function SearchableSelect({
       return;
     }
 
-    const selectedIndex = options.findIndex((option) => option.value === value);
+    const selectedIndex = options.findIndex((option) => option.value === value && !option.disabled);
 
     setQuery('');
     setOpen(true);
-    setHighlighted(selectedIndex >= 0 ? selectedIndex : 0);
+    setHighlighted(selectedIndex >= 0 ? selectedIndex : firstEnabledIndex(options));
   }, [disabled, options, value]);
 
   const selectOption = useCallback(
@@ -196,20 +235,26 @@ export function SearchableSelect({
   }, [highlighted, open]);
 
   useEffect(() => {
-    if (open && filtered.length === 0) {
+    if (!open) {
+      return;
+    }
+
+    if (filtered.length === 0) {
       setHighlighted(-1);
       return;
     }
 
-    if (highlighted >= filtered.length) {
-      setHighlighted(filtered.length - 1);
+    if (highlighted < 0 || filtered[highlighted]?.disabled === true) {
+      setHighlighted(firstEnabledIndex(filtered));
     }
-  }, [filtered.length, highlighted, open]);
+  }, [filtered, highlighted, open]);
 
   function handleInputChange(event: ChangeEvent<HTMLInputElement>): void {
-    setQuery(event.target.value);
+    const nextQuery = event.target.value;
+
+    setQuery(nextQuery);
     setOpen(true);
-    setHighlighted(0);
+    setHighlighted(firstEnabledIndex(filterOptions(options, nextQuery)));
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLInputElement>): void {
@@ -230,7 +275,7 @@ export function SearchableSelect({
         return;
       }
 
-      setHighlighted((current) => (filtered.length === 0 ? -1 : (current + 1) % filtered.length));
+      setHighlighted((current) => nextEnabledIndex(filtered, current, 1));
       return;
     }
 
@@ -241,20 +286,20 @@ export function SearchableSelect({
 
       event.preventDefault();
       setHighlighted((current) =>
-        filtered.length === 0 ? -1 : current <= 0 ? filtered.length - 1 : current - 1,
+        current < 0 ? lastEnabledIndex(filtered) : nextEnabledIndex(filtered, current, -1),
       );
       return;
     }
 
     if (event.key === 'Home' && open) {
       event.preventDefault();
-      setHighlighted(filtered.length === 0 ? -1 : 0);
+      setHighlighted(firstEnabledIndex(filtered));
       return;
     }
 
     if (event.key === 'End' && open) {
       event.preventDefault();
-      setHighlighted(filtered.length === 0 ? -1 : filtered.length - 1);
+      setHighlighted(lastEnabledIndex(filtered));
       return;
     }
 
@@ -267,7 +312,7 @@ export function SearchableSelect({
 
       const highlightedOption = filtered[highlighted];
 
-      if (highlightedOption !== undefined) {
+      if (highlightedOption !== undefined && highlightedOption.disabled !== true) {
         event.preventDefault();
         selectOption(highlightedOption.value);
       }
@@ -371,14 +416,27 @@ export function SearchableSelect({
                       id={`${optionIdPrefix}-${index}`}
                       role="option"
                       aria-selected={isSelected}
+                      aria-disabled={option.disabled === true ? true : undefined}
                       className={cn(
-                        'flex min-h-11 cursor-pointer items-center justify-between gap-3 rounded-control px-3 text-sm text-ink',
-                        isHighlighted && 'bg-subtle',
+                        'flex min-h-11 items-center justify-between gap-3 rounded-control px-3 text-sm text-ink',
+                        option.disabled === true
+                          ? 'cursor-not-allowed text-ink-muted'
+                          : 'cursor-pointer',
+                        isHighlighted && option.disabled !== true && 'bg-subtle',
                         isSelected && 'font-semibold text-primary',
+                        isSelected && option.disabled === true && 'text-ink-muted',
                       )}
-                      onClick={() => selectOption(option.value)}
+                      onClick={() => {
+                        if (option.disabled !== true) {
+                          selectOption(option.value);
+                        }
+                      }}
                       onMouseDown={(event) => event.preventDefault()}
-                      onMouseEnter={() => setHighlighted(index)}
+                      onMouseEnter={() => {
+                        if (option.disabled !== true) {
+                          setHighlighted(index);
+                        }
+                      }}
                     >
                       <span className="truncate">{option.label}</span>
                       {isSelected ? <Check aria-hidden="true" className="size-4 shrink-0" /> : null}

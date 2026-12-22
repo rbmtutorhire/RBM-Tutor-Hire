@@ -44,6 +44,7 @@ masterRouter.get('/states', async (_request, response) => {
 
 const districtsQuerySchema = z.object({
   state_id: z.string().uuid().optional(),
+  launched_only: z.enum(['true', 'false']).optional(),
 });
 
 masterRouter.get('/districts', async (request, response) => {
@@ -62,6 +63,7 @@ masterRouter.get('/districts', async (request, response) => {
     where: {
       is_active: true,
       ...(query.data.state_id === undefined ? {} : { state_id: query.data.state_id }),
+      ...(query.data.launched_only === 'true' ? { is_launched: true } : {}),
     },
     select: { id: true, state_id: true, name: true, is_launched: true },
     orderBy: masterOrder,
@@ -132,7 +134,10 @@ masterRouter.get('/pincodes/:pincode', async (request, response) => {
   });
 
   if (!row) {
-    throw new ApiError('NOT_FOUND', 'PIN code not found.');
+    throw new ApiError(
+      'NOT_FOUND',
+      `We couldn't find PIN code ${params.data.pincode}. Check the 6 digits and try again.`,
+    );
   }
 
   response.status(200).json({

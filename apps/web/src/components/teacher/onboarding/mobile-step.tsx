@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { ApiError, api } from '@/lib/api-client';
+import { revealFirstError } from '@/lib/form-feedback';
 import { maskMobile } from '@/lib/routes';
 import { nextTeacherOnboardingStep, teacherOnboardingPath } from '@/lib/teacher-onboarding';
 
@@ -116,6 +117,7 @@ export function MobileStep() {
   const mobile = user?.mobile ?? '';
   const verified = user?.whatsapp_verified === true;
   const autoSent = useRef(false);
+  const rootRef = useRef<HTMLDivElement>(null);
   const [otp, setOtp] = useState(devBypass ? '123456' : '');
   const [newMobile, setNewMobile] = useState('');
   const [pendingMobile, setPendingMobile] = useState<string | null>(null);
@@ -124,6 +126,12 @@ export function MobileStep() {
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [showChange, setShowChange] = useState(false);
+
+  useEffect(() => {
+    if (error !== null) {
+      revealFirstError(rootRef.current);
+    }
+  }, [error]);
 
   useOnboardingSaveExit(async () => {
     if (!verified) {
@@ -256,7 +264,7 @@ export function MobileStep() {
 
   if (!verified) {
     return (
-      <div className="space-y-6">
+      <div ref={rootRef} className="space-y-6">
         {devBypass ? (
           <Alert variant="info" title="Development mode">
             Use <span className="font-semibold">123456</span> to verify the mobile number.
@@ -327,7 +335,7 @@ export function MobileStep() {
   }
 
   return (
-    <div className="space-y-6">
+    <div ref={rootRef} className="space-y-6">
       <Alert variant="success" title="Mobile verified">
         Your WhatsApp number is confirmed.
       </Alert>

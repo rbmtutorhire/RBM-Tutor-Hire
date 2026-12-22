@@ -75,7 +75,10 @@ export function buildErrorBody(error: ApiError, requestId: string): ErrorBody {
     body.fields = error.fields;
   }
 
-  if (error.code === 'INVOICE_EXISTS' && error.details !== undefined) {
+  if (
+    (error.code === 'INVOICE_EXISTS' || error.code === 'CONTACT_EXISTS') &&
+    error.details !== undefined
+  ) {
     body.details = error.details;
   }
 

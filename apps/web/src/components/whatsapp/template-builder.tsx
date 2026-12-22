@@ -9,33 +9,19 @@ import type {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft,
-  BatteryFull,
-  Camera,
   Check,
   ChevronDown,
-  Copy,
   CreditCard,
-  ExternalLink,
   Eye,
   FileText,
   GalleryHorizontal,
   Image as ImageIcon,
   KeyRound,
-  List,
   Megaphone,
-  Mic,
-  MoreVertical,
   MousePointerClick,
-  Paperclip,
-  Phone,
   Plus,
-  Signal,
-  SlidersHorizontal,
-  Smile,
-  Sparkles,
   Trash2,
   Video,
-  Wifi,
   Wrench,
   X,
 } from 'lucide-react';
@@ -47,11 +33,23 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { FormField } from '@/components/ui/form-field';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { SearchableSelect } from '@/components/ui/searchable-select';
+import { SearchableSelect, type SearchableSelectOption } from '@/components/ui/searchable-select';
 import { Select } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { useSnackbar } from '@/components/ui/snackbar';
+import { useWhatsappAccount } from '@/components/whatsapp/whatsapp-account-provider';
 import { api, ApiError, fieldErrors } from '@/lib/api-client';
+import { whatsappAccountQueryKey } from '@/lib/whatsapp-query-keys';
+
+import {
+  PreviewPlatformTabs,
+  ScaledTemplatePreview,
+  TemplatePreviewScreen,
+  previewSectionLabels,
+  type PreviewPlatform,
+  type PreviewSection,
+  type TemplatePreviewContent,
+} from './template-device-preview';
 
 export type TemplateBuilderMode = 'create' | 'edit' | 'version';
 type TemplateType = 'buttons' | 'simple';
@@ -59,7 +57,22 @@ type BuilderStep = 'type' | 'content';
 
 type TemplateFormButtonType = 'QUICK_REPLY' | 'URL' | 'PHONE_NUMBER' | 'COPY_CODE';
 type UrlMode = 'static' | 'dynamic';
-type PreviewPlatform = 'android' | 'ios';
+
+const phoneCountries = [
+  { code: 'IN', label: 'India (+91)', dial: '+91' },
+  { code: 'US', label: 'United States / Canada (+1)', dial: '+1' },
+  { code: 'GB', label: 'United Kingdom (+44)', dial: '+44' },
+  { code: 'AE', label: 'United Arab Emirates (+971)', dial: '+971' },
+] as const;
+
+type PhoneCountry = (typeof phoneCountries)[number]['code'];
+
+const defaultPhoneCountry: PhoneCountry = 'IN';
+
+const phoneCountryOptions: SearchableSelectOption[] = phoneCountries.map((country) => ({
+  value: country.code,
+  label: country.label,
+}));
 
 interface TemplateFormButton {
   type: TemplateFormButtonType;
@@ -67,6 +80,7 @@ interface TemplateFormButton {
   url: string;
   urlMode: UrlMode;
   example: string;
+  phoneCountry: PhoneCountry;
   phoneNumber: string;
 }
 
@@ -77,8 +91,45 @@ function newButton(type: TemplateFormButtonType, text = ''): TemplateFormButton 
     url: '',
     urlMode: 'static',
     example: '',
+    phoneCountry: defaultPhoneCountry,
     phoneNumber: '',
   };
+}
+
+function dialCodeFor(country: string): string {
+  return phoneCountries.find((item) => item.code === country)?.dial ?? '+91';
+}
+
+function phoneCountryFor(phoneNumber: string): PhoneCountry {
+  const match = [...phoneCountries]
+    .sort((left, right) => right.dial.length - left.dial.length)
+    .find((country) => phoneNumber.startsWith(country.dial));
+
+  return match?.code ?? defaultPhoneCountry;
+}
+
+function phoneLocalDigits(
+  button: Pick<TemplateFormButton, 'phoneCountry' | 'phoneNumber'>,
+): string {
+  const dial = dialCodeFor(button.phoneCountry);
+  const local = button.phoneNumber.startsWith(dial)
+    ? button.phoneNumber.slice(dial.length)
+    : button.phoneNumber;
+
+  return local.replace(/\D/g, '');
+}
+
+function phonePlaceholder(country: string): string {
+  switch (country) {
+    case 'US':
+      return '4155552671';
+    case 'GB':
+      return '7400123456';
+    case 'AE':
+      return '501234567';
+    default:
+      return '9813969119';
+  }
 }
 
 function orderButtons(buttons: TemplateFormButton[]): TemplateFormButton[] {
@@ -122,8 +173,6 @@ const languageOptions = [
   { value: 'hi', label: 'Hindi (hi)' },
 ];
 
-const sampleValues = ['Asha Sharma', '12345', 'Noida', '18 Dec'];
-
 function initialForm(template: WhatsappTemplate | undefined): TemplateForm {
   return {
     name: template?.name ?? '',
@@ -141,6 +190,10 @@ function initialForm(template: WhatsappTemplate | undefined): TemplateForm {
         url: button.type === 'URL' ? button.url : '',
         urlMode: button.type === 'URL' && button.url.includes('{{1}}') ? 'dynamic' : 'static',
         example: 'example' in button ? (button.example ?? '') : '',
+        phoneCountry:
+          button.type === 'PHONE_NUMBER'
+            ? phoneCountryFor(button.phone_number)
+            : defaultPhoneCountry,
         phoneNumber: button.type === 'PHONE_NUMBER' ? button.phone_number : '',
       })) ?? [],
     ),
@@ -149,6 +202,12 @@ function initialForm(template: WhatsappTemplate | undefined): TemplateForm {
 
 function hasTemplateToken(value: string): boolean {
   return /\{\{|\}\}/.test(value);
+}
+
+function isRenderedFieldError(field: string): boolean {
+  return /^(?:name|body|footer|header\.text|buttons(?:\.[0-9]+\.(?:text|url|example|phone_number))?)$/.test(
+    field,
+  );
 }
 
 function variablePositions(body: string): number[] {
@@ -202,6 +261,8 @@ function validateForm(form: TemplateForm): Record<string, string> {
 
   if (form.footer.trim().length > 60) {
     errors.footer = 'Keep the footer at 60 characters or fewer.';
+  } else if (hasTemplateToken(form.footer)) {
+    errors.footer = 'Footer text cannot contain placeholders.';
   }
 
   if (form.templateType === 'buttons') {
@@ -258,10 +319,17 @@ function validateForm(form: TemplateForm): Record<string, string> {
       }
 
       if (button.type === 'PHONE_NUMBER') {
-        if (button.phoneNumber.trim().length === 0) {
+        const localDigits = phoneLocalDigits(button).length;
+        const totalDigits =
+          `${dialCodeFor(button.phoneCountry)}${phoneLocalDigits(button)}`.replace(
+            /\D/g,
+            '',
+          ).length;
+
+        if (localDigits === 0) {
           errors[`buttons.${index}.phone_number`] = 'Add the phone number to call.';
-        } else if (!/^\+?[0-9]{8,20}$/.test(button.phoneNumber.trim())) {
-          errors[`buttons.${index}.phone_number`] = 'Use 8-20 digits, with an optional leading +.';
+        } else if (totalDigits < 8 || totalDigits > 20) {
+          errors[`buttons.${index}.phone_number`] = 'Use 8-20 digits including the country code.';
         }
 
         return;
@@ -330,7 +398,7 @@ function contentFrom(form: TemplateForm): WhatsappTemplateUpdate {
               return {
                 type: 'PHONE_NUMBER' as const,
                 text: button.text.trim(),
-                phone_number: button.phoneNumber.trim(),
+                phone_number: `${dialCodeFor(button.phoneCountry)}${phoneLocalDigits(button)}`,
               };
             }
 
@@ -349,13 +417,14 @@ function contentFrom(form: TemplateForm): WhatsappTemplateUpdate {
   };
 }
 
-function replaceVariables(body: string, samples: Record<number, string>): string {
-  return body.replace(/\{\{([0-9]+)\}\}/g, (token, rawPosition: string) => {
-    const position = Number(rawPosition);
-    const sample = samples[position]?.trim();
-
-    return sample === undefined || sample.length === 0 ? token : sample;
-  });
+function formPreviewContent(form: TemplateForm): TemplatePreviewContent {
+  return {
+    headerText: form.headerEnabled ? form.headerText : '',
+    body: form.body,
+    footer: form.footer,
+    hasMediaHeader: false,
+    buttons: form.buttons.map((button) => ({ type: button.type, text: button.text })),
+  };
 }
 
 function apiMessage(error: unknown): string {
@@ -396,321 +465,6 @@ function warningList(settings: WhatsappSettings | undefined, form: TemplateForm)
   }
 
   return warnings;
-}
-
-function previewButtonLabel(button: TemplateFormButton, index: number): string {
-  if (button.type === 'COPY_CODE') {
-    return 'Copy code';
-  }
-
-  return button.text.trim().length === 0 ? `Button ${index + 1}` : button.text.trim();
-}
-
-function previewButtonIcon(button: TemplateFormButton) {
-  if (button.type === 'COPY_CODE') {
-    return Copy;
-  }
-
-  if (button.type === 'PHONE_NUMBER') {
-    return Phone;
-  }
-
-  return ExternalLink;
-}
-
-function PreviewPlatformTabs({
-  value,
-  onChange,
-}: {
-  value: PreviewPlatform;
-  onChange: (platform: PreviewPlatform) => void;
-}) {
-  return (
-    <div
-      role="group"
-      aria-label="Preview device"
-      className="inline-flex rounded-full border border-line bg-subtle p-1"
-    >
-      {(['android', 'ios'] as const).map((platform) => (
-        <button
-          key={platform}
-          type="button"
-          aria-pressed={value === platform}
-          className={[
-            'min-h-9 rounded-full px-3 text-xs font-semibold capitalize transition',
-            value === platform
-              ? 'bg-surface text-ink shadow-sm'
-              : 'text-ink-muted hover:text-ink',
-            'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
-          ].join(' ')}
-          onClick={() => onChange(platform)}
-        >
-          {platform === 'ios' ? 'iOS' : 'Android'}
-        </button>
-      ))}
-    </div>
-  );
-}
-
-const PREVIEW_DEVICES: Record<
-  PreviewPlatform,
-  { width: number; height: number; bezel: number; radius: number }
-> = {
-  android: { width: 360, height: 800, bezel: 6, radius: 28 },
-  ios: { width: 390, height: 844, bezel: 9, radius: 48 },
-};
-
-function previewOuterSize(platform: PreviewPlatform): { width: number; height: number } {
-  const device = PREVIEW_DEVICES[platform];
-
-  return {
-    width: device.width + device.bezel * 2,
-    height: device.height + device.bezel * 2,
-  };
-}
-
-function TemplatePreviewScreen({
-  form,
-  samples,
-  platform,
-  className,
-}: {
-  form: TemplateForm;
-  samples: Record<number, string>;
-  platform: PreviewPlatform;
-  className?: string;
-}) {
-  const body = replaceVariables(form.body, samples);
-  const actionButtons = form.buttons.filter((button) => button.type !== 'QUICK_REPLY');
-  const hasQuickReplies = form.buttons.some((button) => button.type === 'QUICK_REPLY');
-  const isAndroid = platform === 'android';
-
-  return (
-    <div
-      className={[
-        'flex h-full w-full flex-col overflow-hidden bg-[#efeae2]',
-        className,
-      ].join(' ')}
-    >
-      <div className="shrink-0 bg-[#f7f5f3]">
-        {isAndroid ? (
-          <div className="flex h-7 items-center justify-between px-4 pt-1 text-[10px] font-semibold text-ink">
-            <span>9:41</span>
-            <div className="flex items-center gap-1">
-              <Signal aria-hidden="true" className="size-3" />
-              <Wifi aria-hidden="true" className="size-3" />
-              <BatteryFull aria-hidden="true" className="size-3.5" />
-            </div>
-          </div>
-        ) : (
-          <div className="relative flex h-7 items-center justify-between px-5 pt-1 text-[10px] font-semibold text-ink">
-            <span className="relative z-10">9:41</span>
-            <span
-              aria-hidden="true"
-              className="absolute left-1/2 top-1 h-4 w-16 -translate-x-1/2 rounded-full bg-ink"
-            />
-            <div className="relative z-10 flex items-center gap-1">
-              <Signal aria-hidden="true" className="size-3" />
-              <Wifi aria-hidden="true" className="size-3" />
-              <BatteryFull aria-hidden="true" className="size-3.5" />
-            </div>
-          </div>
-        )}
-
-        <div className="flex min-h-[60px] items-center gap-2.5 border-b border-black/5 px-3 py-2">
-          <ArrowLeft aria-hidden="true" className="size-[18px] shrink-0 text-ink" />
-          <div className="flex size-[34px] shrink-0 items-center justify-center rounded-full bg-primary text-xs font-semibold text-white">
-            R
-          </div>
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-[15px] font-semibold leading-5 text-ink">RBMTutorHire</p>
-            <p className="text-[10px] text-ink-muted">online</p>
-          </div>
-          <Phone aria-hidden="true" className="size-[18px] shrink-0 text-ink" />
-          <Video aria-hidden="true" className="size-[18px] shrink-0 text-ink" />
-          <MoreVertical aria-hidden="true" className="size-[18px] shrink-0 text-ink" />
-        </div>
-      </div>
-
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        <div className="flex min-h-full flex-col justify-start px-3 py-3">
-          <div className="mb-2 flex justify-center">
-            <span className="rounded-full bg-white/80 px-2 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-ink-muted">
-              Today
-            </span>
-          </div>
-
-          <div className="mr-auto w-fit max-w-[88%] rounded-xl rounded-tl-sm border border-black/5 bg-white p-3 shadow-sm">
-            {form.headerEnabled && form.headerText.trim().length > 0 ? (
-              <p className="mb-1.5 text-[14px] font-semibold leading-5 text-ink">
-                {form.headerText}
-              </p>
-            ) : null}
-            <p className="whitespace-pre-wrap break-words text-[14px] leading-5 text-ink">
-              {body.length === 0 ? 'Your message preview appears here.' : body}
-            </p>
-            {form.footer.trim().length > 0 ? (
-              <p className="mt-2 text-[11px] leading-4 text-ink-muted">{form.footer}</p>
-            ) : null}
-            {form.templateType === 'buttons' && form.buttons.length > 0 ? (
-              <div className="mt-2.5 overflow-hidden rounded-lg border border-black/10 bg-[#f7f9fa]">
-                {actionButtons.map((button, index) => {
-                  const Icon = previewButtonIcon(button);
-
-                  return (
-                    <div
-                      key={`${button.type}-${index}`}
-                      className="flex min-h-11 items-center justify-center gap-2 border-b border-black/10 px-3 py-2 text-[14px] font-semibold text-[#027eb5] last:border-b-0"
-                    >
-                      <Icon aria-hidden="true" className="size-[18px] shrink-0" />
-                      <span className="min-w-0 break-words">
-                        {previewButtonLabel(button, index)}
-                      </span>
-                    </div>
-                  );
-                })}
-                {hasQuickReplies ? (
-                  <div className="flex min-h-11 items-center justify-center gap-2 px-3 py-2 text-[14px] font-semibold text-[#027eb5]">
-                    <List aria-hidden="true" className="size-[18px] shrink-0" />
-                    <span>See all options</span>
-                  </div>
-                ) : null}
-              </div>
-            ) : null}
-            <p className="mt-1 text-right text-[10px] text-ink-muted">12:30</p>
-          </div>
-        </div>
-      </div>
-
-      <div className="flex shrink-0 items-center gap-2 px-2.5 pb-2 pt-1.5">
-        <div className="flex min-h-9 flex-1 items-center gap-2 rounded-full bg-white px-2.5 py-1.5 text-[11px] text-ink-muted">
-          <Smile aria-hidden="true" className="size-[18px] shrink-0" />
-          <span className="min-w-0 flex-1 truncate">Message</span>
-          <Paperclip aria-hidden="true" className="size-[18px] shrink-0" />
-          <Camera aria-hidden="true" className="size-[18px] shrink-0" />
-        </div>
-        <div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-[#008069] text-white">
-          <Mic aria-hidden="true" className="size-[18px]" />
-        </div>
-      </div>
-      {isAndroid ? null : (
-        <div aria-hidden="true" className="mx-auto mb-1.5 h-1 w-28 rounded-full bg-ink/30" />
-      )}
-    </div>
-  );
-}
-
-function TemplatePreviewFrame({
-  form,
-  samples,
-  platform,
-}: {
-  form: TemplateForm;
-  samples: Record<number, string>;
-  platform: PreviewPlatform;
-}) {
-  const device = PREVIEW_DEVICES[platform];
-  const outer = previewOuterSize(platform);
-
-  return (
-    <div
-      data-testid="template-preview"
-      className="overflow-hidden border-solid border-ink/85 bg-ink shadow-raised"
-      style={{
-        width: outer.width,
-        height: outer.height,
-        borderWidth: device.bezel,
-        borderRadius: device.radius,
-        boxSizing: 'border-box',
-      }}
-    >
-      <div
-        className="h-full w-full overflow-hidden"
-        style={{ borderRadius: Math.max(0, device.radius - device.bezel) }}
-      >
-        <TemplatePreviewScreen form={form} samples={samples} platform={platform} />
-      </div>
-    </div>
-  );
-}
-
-function usePreviewScale(targetWidth: number, targetHeight: number) {
-  const containerRef = useRef<HTMLDivElement>(null);
-  const [scale, setScale] = useState(1);
-
-  useEffect(() => {
-    const node = containerRef.current;
-
-    if (node === null) {
-      return;
-    }
-
-    const element: HTMLDivElement = node;
-
-    function updateScale(): void {
-      const rect = element.getBoundingClientRect();
-
-      if (rect.width === 0 || rect.height === 0) {
-        return;
-      }
-
-      const next = Math.min(1, rect.width / targetWidth, rect.height / targetHeight);
-      setScale((current) => (Math.abs(current - next) < 0.001 ? current : next));
-    }
-
-    updateScale();
-    const observer = new ResizeObserver(updateScale);
-    observer.observe(element);
-
-    return () => observer.disconnect();
-  }, [targetHeight, targetWidth]);
-
-  return { containerRef, scale };
-}
-
-function ScaledTemplatePreview({
-  form,
-  samples,
-  platform,
-  availableHeight,
-}: {
-  form: TemplateForm;
-  samples: Record<number, string>;
-  platform: PreviewPlatform;
-  availableHeight: string;
-}) {
-  const outer = previewOuterSize(platform);
-  const { containerRef, scale } = usePreviewScale(outer.width, outer.height);
-  const sizeNote = scale < 0.999 ? 'Scaled to fit.' : 'Actual size.';
-
-  return (
-    <div className="mx-auto w-full">
-      <div
-        ref={containerRef}
-        className="relative w-full"
-        style={{ height: `min(${outer.height}px, ${availableHeight})` }}
-      >
-        <div
-          className="absolute left-1/2 top-0 -translate-x-1/2"
-          style={{ width: outer.width * scale, height: outer.height * scale }}
-        >
-          <div
-            style={{
-              width: outer.width,
-              height: outer.height,
-              transform: `scale(${scale})`,
-              transformOrigin: 'top left',
-            }}
-          >
-            <TemplatePreviewFrame form={form} samples={samples} platform={platform} />
-          </div>
-        </div>
-      </div>
-      <p className="mt-2 text-center text-[11px] leading-4 text-ink-muted">
-        Recipient view. {sizeNote} Preview only; quick replies appear under “See all options”.
-      </p>
-    </div>
-  );
 }
 
 function FieldError({ id, children }: { id?: string; children?: string }) {
@@ -769,212 +523,46 @@ function ButtonGroup({
   );
 }
 
-function SampleValuesForm({
-  body,
-  samples,
-  idPrefix,
-  onFillSamples,
-  onSampleChange,
-  onClose,
-}: {
-  body: string;
-  samples: Record<number, string>;
-  idPrefix: string;
-  onFillSamples: () => void;
-  onSampleChange: (position: number, value: string) => void;
-  onClose: () => void;
-}) {
-  const positions = variablePositions(body);
-  const firstInputRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    firstInputRef.current?.focus();
-  }, []);
-
-  return (
-    <div className="space-y-3">
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <p className="text-sm font-semibold text-ink">Sample values</p>
-          <p className="text-xs text-ink-muted">
-            {positions.length === 0
-              ? 'This template has no variables.'
-              : `${positions.length} variable${positions.length === 1 ? '' : 's'}. Preview only; samples are not saved.`}
-          </p>
-        </div>
-        <button
-          type="button"
-          aria-label="Close sample values"
-          className="inline-flex size-9 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-subtle hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-          onClick={onClose}
-        >
-          <X aria-hidden="true" className="size-4" />
-        </button>
-      </div>
-
-      {positions.length === 0 ? null : (
-        <>
-          <div className="flex justify-end">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="min-h-11"
-              onClick={onFillSamples}
-            >
-              <Sparkles aria-hidden="true" className="size-4" />
-              Fill samples
-            </Button>
-          </div>
-          <div className="max-h-[min(60dvh,26rem)] overflow-y-auto overscroll-contain pr-1">
-            <div className="grid grid-cols-2 gap-3">
-              {positions.map((position, index) => {
-                const inputId = `${idPrefix}-${position}`;
-
-                return (
-                  <FormField key={position} id={inputId} label={`Variable ${position}`}>
-                    <Input
-                      ref={index === 0 ? firstInputRef : undefined}
-                      id={inputId}
-                      value={samples[position] ?? ''}
-                      placeholder={`Sample ${position}`}
-                      onChange={(event) => onSampleChange(position, event.target.value)}
-                    />
-                  </FormField>
-                );
-              })}
-            </div>
-          </div>
-        </>
-      )}
-    </div>
-  );
-}
-
 function PreviewPanel({
-  form,
-  samples,
+  content,
   warnings,
   platform,
   onPlatformChange,
-  onFillSamples,
-  onSampleChange,
+  highlightSection,
+  scrollSection,
+  scrollSignal,
 }: {
-  form: TemplateForm;
-  samples: Record<number, string>;
+  content: TemplatePreviewContent;
   warnings: string[];
   platform: PreviewPlatform;
   onPlatformChange: (platform: PreviewPlatform) => void;
-  onFillSamples: () => void;
-  onSampleChange: (position: number, value: string) => void;
+  highlightSection: PreviewSection | null;
+  scrollSection: PreviewSection | null;
+  scrollSignal: number;
 }) {
-  const positions = variablePositions(form.body);
-  const [samplesOpen, setSamplesOpen] = useState(false);
-  const samplesButtonRef = useRef<HTMLButtonElement>(null);
-  const samplesPopoverRef = useRef<HTMLDivElement>(null);
-  const samplesPanelId = useId();
-
-  useEffect(() => {
-    if (positions.length === 0) {
-      setSamplesOpen(false);
-    }
-  }, [positions.length]);
-
-  useEffect(() => {
-    if (!samplesOpen) {
-      return;
-    }
-
-    function handlePointerDown(event: MouseEvent): void {
-      const target = event.target;
-
-      if (!(target instanceof Node)) {
-        return;
-      }
-
-      if (
-        samplesButtonRef.current?.contains(target) === true ||
-        samplesPopoverRef.current?.contains(target) === true
-      ) {
-        return;
-      }
-
-      setSamplesOpen(false);
-    }
-
-    function handleKeyDown(event: KeyboardEvent): void {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        setSamplesOpen(false);
-        window.setTimeout(() => samplesButtonRef.current?.focus(), 0);
-      }
-    }
-
-    document.addEventListener('mousedown', handlePointerDown);
-    document.addEventListener('keydown', handleKeyDown);
-
-    return () => {
-      document.removeEventListener('mousedown', handlePointerDown);
-      document.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [samplesOpen]);
-
   return (
     <aside className="space-y-4 xl:sticky xl:top-4 xl:max-h-[calc(100dvh-2rem)] xl:self-start xl:overflow-y-auto xl:overscroll-contain xl:pr-1">
-      <div className="space-y-3">
+      <div className="hidden space-y-3 xl:block">
         <div>
-          <h3 className="text-sm font-semibold text-ink">Live preview</h3>
-          <p className="text-xs text-ink-muted">
-            Recipient view. Sample values replace each placeholder. Action buttons use their own
-            icons; quick replies sit behind See all options.
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="text-sm font-semibold text-ink">Live preview</h3>
+            <span className="rounded-full border border-line bg-subtle px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-ink-secondary">
+              Read-only preview
+            </span>
+          </div>
+          <p className="mt-1 text-xs text-ink-muted">
+            Shows current form values. Edit in the form.
           </p>
         </div>
-        <div className="hidden flex-wrap items-center justify-between gap-2 xl:flex">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <PreviewPlatformTabs value={platform} onChange={onPlatformChange} />
-          {positions.length > 0 ? (
-            <span className="relative inline-flex">
-              <Button
-                ref={samplesButtonRef}
-                type="button"
-                variant="outline"
-                size="sm"
-                className="min-h-11"
-                aria-expanded={samplesOpen}
-                aria-controls={samplesPanelId}
-                onClick={() => setSamplesOpen((current) => !current)}
-              >
-                <SlidersHorizontal aria-hidden="true" className="size-4" />
-                Samples
-              </Button>
-              {samplesOpen ? (
-                <div
-                  ref={samplesPopoverRef}
-                  id={samplesPanelId}
-                  role="dialog"
-                  aria-label="Sample values"
-                  className="absolute right-0 top-full z-20 mt-2 max-h-[calc(100dvh-12rem)] w-[22rem] max-w-[calc(100vw-2rem)] overflow-y-auto overscroll-contain rounded-card border border-line bg-surface p-4 shadow-xl"
-                >
-                  <SampleValuesForm
-                    body={form.body}
-                    samples={samples}
-                    idPrefix="sample-desktop"
-                    onFillSamples={onFillSamples}
-                    onSampleChange={onSampleChange}
-                    onClose={() => {
-                      setSamplesOpen(false);
-                      window.setTimeout(() => samplesButtonRef.current?.focus(), 0);
-                    }}
-                  />
-                </div>
-              ) : null}
-            </span>
-          ) : null}
         </div>
-        <p className="text-xs text-ink-muted xl:hidden">
-          Use <span className="font-semibold text-ink">Preview</span> in the step header to open the
-          device preview and edit sample values.
-        </p>
       </div>
+
+      <p className="text-xs text-ink-muted xl:hidden">
+        Use a section&rsquo;s <span className="font-semibold text-ink">Preview</span> action to open
+        the device preview at that section.
+      </p>
 
       {warnings.length > 0 ? (
         <Alert
@@ -992,65 +580,48 @@ function PreviewPanel({
 
       <div className="hidden xl:block">
         <ScaledTemplatePreview
-          form={form}
-          samples={samples}
+          content={content}
           platform={platform}
           availableHeight="calc(100dvh - 8rem)"
+          highlightSection={highlightSection}
+          scrollSection={scrollSection}
+          scrollSignal={scrollSignal}
         />
       </div>
-
     </aside>
   );
 }
 
 function TemplatePreviewSheet({
   open,
-  form,
-  samples,
+  content,
   platform,
   onPlatformChange,
-  onFillSamples,
-  onSampleChange,
+  section,
+  highlightSection,
+  scrollSection,
+  scrollSignal,
   onClose,
 }: {
   open: boolean;
-  form: TemplateForm;
-  samples: Record<number, string>;
+  content: TemplatePreviewContent;
   platform: PreviewPlatform;
   onPlatformChange: (platform: PreviewPlatform) => void;
-  onFillSamples: () => void;
-  onSampleChange: (position: number, value: string) => void;
+  section: PreviewSection | null;
+  highlightSection: PreviewSection | null;
+  scrollSection: PreviewSection | null;
+  scrollSignal: number;
   onClose: () => void;
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
-  const drawerRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
-  const samplesButtonRef = useRef<HTMLButtonElement>(null);
   const onCloseRef = useRef(onClose);
   const titleId = useId();
-  const samplesPanelId = useId();
-  const positions = variablePositions(form.body);
-  const [samplesOpen, setSamplesOpen] = useState(false);
-  const samplesOpenRef = useRef(false);
+  const title = section === null ? 'Message preview' : `Preview: ${previewSectionLabels[section]}`;
 
   useEffect(() => {
     onCloseRef.current = onClose;
   }, [onClose]);
-
-  useEffect(() => {
-    samplesOpenRef.current = samplesOpen;
-  }, [samplesOpen]);
-
-  useEffect(() => {
-    if (!open) {
-      setSamplesOpen(false);
-    }
-  }, [open]);
-
-  function closeSamples(): void {
-    setSamplesOpen(false);
-    window.setTimeout(() => samplesButtonRef.current?.focus(), 0);
-  }
 
   useEffect(() => {
     if (!open) {
@@ -1066,18 +637,11 @@ function TemplatePreviewSheet({
     function handleKeyDown(event: KeyboardEvent): void {
       if (event.key === 'Escape') {
         event.preventDefault();
-
-        if (samplesOpenRef.current) {
-          setSamplesOpen(false);
-          window.setTimeout(() => samplesButtonRef.current?.focus(), 0);
-          return;
-        }
-
         onCloseRef.current();
         return;
       }
 
-      const focusRoot = samplesOpenRef.current ? drawerRef.current : panelRef.current;
+      const focusRoot = panelRef.current;
 
       if (event.key !== 'Tab' || focusRoot === null) {
         return;
@@ -1144,11 +708,16 @@ function TemplatePreviewSheet({
       >
         <div className="flex items-center justify-between gap-3 border-b border-line px-3 py-2 sm:px-4 sm:py-3">
           <div className="min-w-0">
-            <h2 id={titleId} className="truncate text-sm font-semibold text-ink sm:text-base">
-              Message preview
-            </h2>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 id={titleId} className="truncate text-sm font-semibold text-ink sm:text-base">
+                {title}
+              </h2>
+              <span className="rounded-full border border-line bg-subtle px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-ink-secondary">
+                Read-only preview
+              </span>
+            </div>
             <p className="hidden text-xs text-ink-muted sm:block">
-              Recipient view. Preview only; nothing is sent from here.
+              Shows current form values. Edit in the form.
             </p>
           </div>
           <button
@@ -1164,66 +733,29 @@ function TemplatePreviewSheet({
 
         <div className="flex items-center justify-between gap-2 border-b border-line px-3 py-2 sm:px-4">
           <PreviewPlatformTabs value={platform} onChange={onPlatformChange} />
-          {positions.length > 0 ? (
-            <Button
-              ref={samplesButtonRef}
-              type="button"
-              variant="outline"
-              size="sm"
-              className="min-h-11"
-              aria-expanded={samplesOpen}
-              aria-controls={samplesPanelId}
-              onClick={() => setSamplesOpen((current) => !current)}
-            >
-              <SlidersHorizontal aria-hidden="true" className="size-4" />
-              Samples
-            </Button>
-          ) : null}
         </div>
 
         <div className="min-h-0 flex-1 bg-surface sm:p-4">
           <div data-testid="template-preview-mobile" className="h-full sm:hidden">
-            <TemplatePreviewScreen form={form} samples={samples} platform={platform} />
+            <TemplatePreviewScreen
+              content={content}
+              platform={platform}
+              highlightSection={highlightSection}
+              scrollSection={scrollSection}
+              scrollSignal={scrollSignal}
+            />
           </div>
           <div className="hidden h-full items-center justify-center sm:flex">
             <ScaledTemplatePreview
-              form={form}
-              samples={samples}
+              content={content}
               platform={platform}
               availableHeight="calc(92dvh - 11rem)"
+              highlightSection={highlightSection}
+              scrollSection={scrollSection}
+              scrollSignal={scrollSignal}
             />
           </div>
         </div>
-
-        {samplesOpen ? (
-          <div
-            className="absolute inset-0 z-20 flex items-end bg-ink/50 sm:p-4"
-            onMouseDown={(event) => {
-              if (event.target === event.currentTarget) {
-                closeSamples();
-              }
-            }}
-          >
-            <div
-              ref={drawerRef}
-              id={samplesPanelId}
-              role="dialog"
-              aria-modal="true"
-              aria-label="Sample values"
-              tabIndex={-1}
-              className="max-h-[80dvh] w-full overflow-y-auto overscroll-contain rounded-t-card bg-surface p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-xl sm:rounded-card"
-            >
-              <SampleValuesForm
-                body={form.body}
-                samples={samples}
-                idPrefix="sample-mobile"
-                onFillSamples={onFillSamples}
-                onSampleChange={onSampleChange}
-                onClose={closeSamples}
-              />
-            </div>
-          </div>
-        ) : null}
       </div>
     </div>
   );
@@ -1274,12 +806,12 @@ function SelectionCard({
         <span className="flex flex-wrap items-center gap-2">
           <span className="text-sm font-semibold text-ink">{title}</span>
           {badge === undefined ? null : (
-            <span className="rounded-full bg-subtle px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-ink-muted">
-              {badge}
-            </span>
-          )}
+          <span className="rounded-full bg-subtle px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-ink-secondary">
+            {badge}
+          </span>
+        )}
         </span>
-        <span className="block text-xs leading-5 text-ink-muted">{description}</span>
+        <span className="block text-xs leading-5 text-ink-secondary">{description}</span>
       </span>
       {selected ? <Check aria-hidden="true" className="size-5 shrink-0 text-primary" /> : null}
     </button>
@@ -1322,18 +854,50 @@ function BuilderStepHeader({
       {onChange === undefined && actions === undefined ? null : (
         <div className="flex flex-wrap items-center gap-2 self-start">
           {onChange === undefined ? null : (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="min-h-11"
-              onClick={onChange}
-            >
+            <Button type="button" variant="ghost" size="sm" className="min-h-11" onClick={onChange}>
               Change
             </Button>
           )}
           {actions}
         </div>
+      )}
+    </div>
+  );
+}
+
+function SectionPreviewAction({
+  section,
+  disabledReason,
+  onFocus,
+  onBlur,
+  onPreview,
+}: {
+  section: PreviewSection;
+  disabledReason?: string;
+  onFocus: (section: PreviewSection) => void;
+  onBlur: (section: PreviewSection) => void;
+  onPreview: (section: PreviewSection) => void;
+}) {
+  const label = previewSectionLabels[section];
+
+  return (
+    <div className="flex flex-col items-end gap-1">
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        className="min-h-11"
+        disabled={disabledReason !== undefined}
+        aria-label={`Preview ${label.toLocaleLowerCase()}`}
+        onFocus={() => onFocus(section)}
+        onBlur={() => onBlur(section)}
+        onClick={() => onPreview(section)}
+      >
+        <Eye aria-hidden="true" className="size-4" />
+        Preview
+      </Button>
+      {disabledReason === undefined ? null : (
+        <span className="text-right text-[11px] leading-4 text-ink-muted">{disabledReason}</span>
       )}
     </div>
   );
@@ -1352,6 +916,8 @@ export function TemplateBuilder({
 }) {
   const queryClient = useQueryClient();
   const { success } = useSnackbar();
+  const { selectedAudience } = useWhatsappAccount();
+  const inactiveAudience = mode !== 'edit' && selectedAudience?.is_active === false;
   const formRef = useRef<HTMLFormElement>(null);
   const contentRef = useRef<HTMLElement>(null);
   const errorRef = useRef<HTMLDivElement>(null);
@@ -1363,12 +929,16 @@ export function TemplateBuilder({
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saveError, setSaveError] = useState<string | null>(null);
   const [confirmCloseOpen, setConfirmCloseOpen] = useState(false);
-  const [samples, setSamples] = useState<Record<number, string>>({});
   const [previewPlatform, setPreviewPlatform] = useState<PreviewPlatform>('android');
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewTarget, setPreviewTarget] = useState<PreviewSection | null>(null);
+  const [focusedSection, setFocusedSection] = useState<PreviewSection | null>(null);
+  const [activeSection, setActiveSection] = useState<PreviewSection | null>(null);
+  const [scrollSignal, setScrollSignal] = useState(0);
+  const highlightTimerRef = useRef<number | null>(null);
 
   const settingsQuery = useQuery({
-    queryKey: ['admin', 'whatsapp', 'settings'],
+    queryKey: whatsappAccountQueryKey('settings'),
     queryFn: () => api.admin.whatsapp.settings.get(),
     staleTime: 60_000,
   });
@@ -1383,21 +953,61 @@ export function TemplateBuilder({
         ? 'New template version'
         : 'New template draft';
 
-  useEffect(() => {
-    setSamples((current) => {
-      let changed = false;
-      const next = { ...current };
+  const highlightSection = activeSection ?? focusedSection;
+  const previewContent = formPreviewContent(form);
 
-      for (const position of variablePositions(form.body)) {
-        if (next[position] === undefined) {
-          next[position] = `Sample ${position}`;
-          changed = true;
-        }
+  useEffect(
+    () => () => {
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
       }
+    },
+    [],
+  );
 
-      return changed ? next : current;
-    });
-  }, [form.body]);
+  function pulseSection(section: PreviewSection): void {
+    setFocusedSection(null);
+    setActiveSection(section);
+    setScrollSignal((current) => current + 1);
+
+    if (highlightTimerRef.current !== null) {
+      window.clearTimeout(highlightTimerRef.current);
+    }
+
+    highlightTimerRef.current = window.setTimeout(() => {
+      setActiveSection(null);
+      highlightTimerRef.current = null;
+    }, 1800);
+  }
+
+  function showSectionPreview(section: PreviewSection): void {
+    pulseSection(section);
+
+    if (!window.matchMedia('(min-width: 1280px)').matches) {
+      setPreviewTarget(section);
+      setPreviewOpen(true);
+    }
+  }
+
+  function openPreview(): void {
+    setPreviewTarget(null);
+    setActiveSection(null);
+    setPreviewOpen(true);
+  }
+
+  function closePreview(): void {
+    setPreviewOpen(false);
+    setPreviewTarget(null);
+    setActiveSection(null);
+  }
+
+  function focusSection(section: PreviewSection): void {
+    setFocusedSection(section);
+  }
+
+  function blurSection(section: PreviewSection): void {
+    setFocusedSection((current) => (current === section ? null : current));
+  }
 
   function revealFirstError(): void {
     window.setTimeout(() => {
@@ -1464,19 +1074,32 @@ export function TemplateBuilder({
     },
     onError: (error) => {
       const fields = fieldErrors(error);
-      const nextErrors = { ...fields };
+      const nextErrors: Record<string, string> = {};
+      const contextMessages: string[] = [];
+
+      for (const [field, issue] of Object.entries(fields)) {
+        if (isRenderedFieldError(field)) {
+          nextErrors[field] = issue;
+        } else {
+          contextMessages.push(issue);
+        }
+      }
 
       if (error instanceof ApiError && error.code === 'TEMPLATE_NAME_TAKEN') {
         nextErrors.name = error.message;
       }
 
       const hasFieldErrors = Object.keys(nextErrors).length > 0;
-      const message = hasFieldErrors
-        ? 'Fix the highlighted fields before saving.'
-        : apiMessage(error);
+      const context = Array.from(new Set(contextMessages)).join(' ');
+      const message =
+        context.length > 0
+          ? `${hasFieldErrors ? 'Fix the highlighted fields before saving. ' : ''}${context}`
+          : hasFieldErrors
+            ? 'Fix the highlighted fields before saving.'
+            : apiMessage(error);
 
       setErrors(nextErrors);
-      setSaveError(hasFieldErrors ? null : message);
+      setSaveError(hasFieldErrors && context.length === 0 ? null : message);
       revealFirstError();
     },
   });
@@ -1543,6 +1166,31 @@ export function TemplateBuilder({
       return next;
     });
     setSaveError(null);
+  }
+
+  function changePhoneCountry(index: number, country: PhoneCountry): void {
+    const button = form.buttons[index];
+
+    if (button === undefined) {
+      return;
+    }
+
+    updateButton(index, {
+      phoneCountry: country,
+      phoneNumber: `${dialCodeFor(country)}${phoneLocalDigits(button)}`,
+    });
+  }
+
+  function updatePhoneNumber(index: number, value: string): void {
+    const button = form.buttons[index];
+
+    if (button === undefined) {
+      return;
+    }
+
+    const digits = value.replace(/\D/g, '');
+
+    updateButton(index, { phoneNumber: `${dialCodeFor(button.phoneCountry)}${digits}` });
   }
 
   function clearButtonErrors(): void {
@@ -1615,19 +1263,8 @@ export function TemplateBuilder({
     });
   }
 
-  function fillSamples(): void {
-    setSamples(
-      Object.fromEntries(
-        positions.map((position, index) => [
-          position,
-          sampleValues[index % sampleValues.length] ?? `Sample ${position}`,
-        ]),
-      ),
-    );
-  }
-
   function submit(): void {
-    if (saveMutation.isPending) {
+    if (inactiveAudience || saveMutation.isPending) {
       return;
     }
 
@@ -1688,6 +1325,13 @@ export function TemplateBuilder({
             Back to templates
           </Button>
         </div>
+
+        {inactiveAudience ? (
+          <Alert variant="warning" title="This audience is inactive">
+            New templates and versions cannot be created for an inactive audience. Reactivate it
+            in Settings or choose another audience from the header.
+          </Alert>
+        ) : null}
 
         <form
           ref={formRef}
@@ -1823,7 +1467,7 @@ export function TemplateBuilder({
                     variant="outline"
                     size="sm"
                     className="min-h-11 xl:hidden"
-                    onClick={() => setPreviewOpen(true)}
+                    onClick={openPreview}
                   >
                     <Eye aria-hidden="true" className="size-4" />
                     Preview
@@ -1887,9 +1531,22 @@ export function TemplateBuilder({
 
                   <fieldset role="radiogroup" className="space-y-3">
                     <legend className="text-sm font-semibold text-ink">Header</legend>
-                    <p className="text-xs text-ink-muted">
-                      Add a short text header, or send the message without one.
-                    </p>
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <p className="text-xs text-ink-muted">
+                        Add a short text header, or send the message without one.
+                      </p>
+                      <SectionPreviewAction
+                        section="header"
+                        disabledReason={
+                          !form.headerEnabled || form.headerText.trim().length === 0
+                            ? 'Add a header to preview'
+                            : undefined
+                        }
+                        onFocus={focusSection}
+                        onBlur={blurSection}
+                        onPreview={showSectionPreview}
+                      />
+                    </div>
                     <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                       <SelectionCard
                         selected={!form.headerEnabled}
@@ -1964,7 +1621,7 @@ export function TemplateBuilder({
                           Up to 1024 characters. Use variables for personalised fields.
                         </p>
                       </div>
-                      <div className="flex flex-wrap gap-1">
+                      <div className="flex flex-wrap items-center gap-1">
                         {insertPositions.map((position) => (
                           <Button
                             key={position}
@@ -1977,6 +1634,15 @@ export function TemplateBuilder({
                             {`{{${position}}}`}
                           </Button>
                         ))}
+                        <SectionPreviewAction
+                          section="body"
+                          disabledReason={
+                            form.body.trim().length === 0 ? 'Add body text to preview' : undefined
+                          }
+                          onFocus={focusSection}
+                          onBlur={blurSection}
+                          onPreview={showSectionPreview}
+                        />
                       </div>
                     </div>
                     <Textarea
@@ -2000,23 +1666,42 @@ export function TemplateBuilder({
                   </div>
 
                   <div className="space-y-2">
-                    <FormField
-                      id="template-footer"
-                      label="Footer"
-                      optional
-                      error={errors.footer}
-                      hint="Up to 60 characters. Plain text only."
-                    >
-                      <Input
-                        id="template-footer"
-                        value={form.footer}
-                        maxLength={60}
-                        onChange={(event) => setField('footer', event.target.value)}
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div>
+                        <Label htmlFor="template-footer">
+                          Footer{' '}
+                          <span className="font-normal text-ink-muted">(optional)</span>
+                        </Label>
+                        <p className="text-xs text-ink-muted">
+                          Up to 60 characters. Plain text only.
+                        </p>
+                      </div>
+                      <SectionPreviewAction
+                        section="footer"
+                        disabledReason={
+                          form.footer.trim().length === 0 ? 'Add footer text to preview' : undefined
+                        }
+                        onFocus={focusSection}
+                        onBlur={blurSection}
+                        onPreview={showSectionPreview}
                       />
-                    </FormField>
-                    <p className="text-right text-xs tabular-nums text-ink-muted">
-                      {form.footer.length}/60
-                    </p>
+                    </div>
+                    <Input
+                      id="template-footer"
+                      value={form.footer}
+                      maxLength={60}
+                      aria-invalid={errors.footer === undefined ? undefined : true}
+                      aria-describedby={
+                        errors.footer === undefined ? undefined : 'template-footer-error'
+                      }
+                      onChange={(event) => setField('footer', event.target.value)}
+                    />
+                    <div className="flex justify-between gap-3">
+                      <FieldError id="template-footer-error">{errors.footer}</FieldError>
+                      <span className="ml-auto text-xs tabular-nums text-ink-muted">
+                        {form.footer.length}/60
+                      </span>
+                    </div>
                   </div>
 
                   {form.templateType === 'simple' ? (
@@ -2056,9 +1741,20 @@ export function TemplateBuilder({
                             appear before quick replies.
                           </p>
                         </div>
-                        <span className="rounded-full border border-line px-3 py-1 text-xs font-semibold tabular-nums text-ink-muted">
-                          {form.buttons.length}/10
-                        </span>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="rounded-full border border-line px-3 py-1 text-xs font-semibold tabular-nums text-ink-muted">
+                            {form.buttons.length}/10
+                          </span>
+                          <SectionPreviewAction
+                            section="buttons"
+                            disabledReason={
+                              form.buttons.length === 0 ? 'Add a button to preview' : undefined
+                            }
+                            onFocus={focusSection}
+                            onBlur={blurSection}
+                            onPreview={showSectionPreview}
+                          />
+                        </div>
                       </div>
 
                       {form.category === 'MARKETING' && !hasStopPromos ? (
@@ -2223,63 +1919,108 @@ export function TemplateBuilder({
                         addDisabled={!canAddButton('PHONE_NUMBER')}
                         onAdd={() => addButton('PHONE_NUMBER')}
                       >
-                        {phoneButtons.map(({ button, index }, groupIndex) => (
-                          <div
-                            key={index}
-                            className="space-y-3 rounded-lg border border-line bg-subtle/40 p-3"
-                          >
-                            <div className="flex items-center justify-between gap-3">
-                              <p className="text-sm font-semibold text-ink">
-                                Phone number {groupIndex + 1}
-                              </p>
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="sm"
-                                className="min-h-11"
-                                aria-label={`Remove phone number button ${groupIndex + 1}`}
-                                onClick={() => removeButton(index)}
-                              >
-                                <Trash2 aria-hidden="true" className="size-4" />
-                                Remove
-                              </Button>
-                            </div>
-                            <div className="grid gap-3 sm:grid-cols-2">
-                              <FormField
-                                id={`template-button-${index}-text`}
-                                label="Button text"
-                                error={errors[`buttons.${index}.text`]}
-                                hint={`${button.text.length}/25 characters`}
-                              >
-                                <Input
+                        {phoneButtons.map(({ button, index }, groupIndex) => {
+                          const dial = dialCodeFor(button.phoneCountry);
+                          const dialDigits = dial.replace(/\D/g, '').length;
+                          const localDigits = phoneLocalDigits(button);
+                          const phoneError = errors[`buttons.${index}.phone_number`];
+                          const phoneFieldId = `template-button-${index}-phone`;
+                          const countryFieldId = `template-button-${index}-country`;
+                          const hint =
+                            localDigits.length === 0
+                              ? 'Pick a country code, then enter the local number (8-20 digits including the code).'
+                              : `Sends as ${dial}${localDigits}.`;
+
+                          return (
+                            <div
+                              key={index}
+                              className="space-y-3 rounded-lg border border-line bg-subtle/40 p-3"
+                            >
+                              <div className="flex items-center justify-between gap-3">
+                                <p className="text-sm font-semibold text-ink">
+                                  Phone number {groupIndex + 1}
+                                </p>
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="sm"
+                                  className="min-h-11"
+                                  aria-label={`Remove phone number button ${groupIndex + 1}`}
+                                  onClick={() => removeButton(index)}
+                                >
+                                  <Trash2 aria-hidden="true" className="size-4" />
+                                  Remove
+                                </Button>
+                              </div>
+                              <div className="grid gap-3">
+                                <FormField
                                   id={`template-button-${index}-text`}
-                                  value={button.text}
-                                  maxLength={25}
-                                  onChange={(event) =>
-                                    updateButton(index, { text: event.target.value })
-                                  }
-                                />
-                              </FormField>
-                              <FormField
-                                id={`template-button-${index}-phone`}
-                                label="Phone number"
-                                error={errors[`buttons.${index}.phone_number`]}
-                                hint="8-20 digits. Include the country code."
-                              >
-                                <Input
-                                  id={`template-button-${index}-phone`}
-                                  value={button.phoneNumber}
-                                  inputMode="tel"
-                                  maxLength={20}
-                                  placeholder="+919876543210"
-                                  onChange={(event) =>
-                                    updateButton(index, { phoneNumber: event.target.value })
-                                  }
-                                />
-                              </FormField>
+                                  label="Button text"
+                                  error={errors[`buttons.${index}.text`]}
+                                  hint={`${button.text.length}/25 characters`}
+                                >
+                                  <Input
+                                    id={`template-button-${index}-text`}
+                                    value={button.text}
+                                    maxLength={25}
+                                    onChange={(event) =>
+                                      updateButton(index, { text: event.target.value })
+                                    }
+                                  />
+                                </FormField>
+                                <div className="space-y-1.5">
+                                  <Label htmlFor={phoneFieldId}>Phone number</Label>
+                                  <div className="grid gap-2 sm:grid-cols-[12rem_minmax(0,1fr)]">
+                                    <div>
+                                      <Label htmlFor={countryFieldId} className="sr-only">
+                                        Country code
+                                      </Label>
+                                      <SearchableSelect
+                                        id={countryFieldId}
+                                        value={button.phoneCountry}
+                                        onChange={(value) =>
+                                          changePhoneCountry(index, value as PhoneCountry)
+                                        }
+                                        options={phoneCountryOptions}
+                                        placeholder="Country code"
+                                        searchPlaceholder="Search country code"
+                                      />
+                                    </div>
+                                    <Input
+                                      id={phoneFieldId}
+                                      value={localDigits}
+                                      inputMode="tel"
+                                      autoComplete="tel-national"
+                                      maxLength={20 - dialDigits}
+                                      placeholder={phonePlaceholder(button.phoneCountry)}
+                                      aria-invalid={phoneError === undefined ? undefined : true}
+                                      aria-describedby={
+                                        phoneError === undefined
+                                          ? `${phoneFieldId}-hint`
+                                          : `${phoneFieldId}-error`
+                                      }
+                                      onChange={(event) =>
+                                        updatePhoneNumber(index, event.target.value)
+                                      }
+                                    />
+                                  </div>
+                                  {phoneError === undefined ? (
+                                    <p
+                                      id={`${phoneFieldId}-hint`}
+                                      className="text-xs text-ink-muted"
+                                    >
+                                      {hint}
+                                    </p>
+                                  ) : (
+                                    <p id={`${phoneFieldId}-error`} className="text-sm text-danger">
+                                      {phoneError}
+                                    </p>
+                                  )}
+                                </div>
+                              </div>
                             </div>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </ButtonGroup>
 
                       <ButtonGroup
@@ -2394,15 +2135,13 @@ export function TemplateBuilder({
                 </div>
 
                 <PreviewPanel
-                  form={form}
-                  samples={samples}
+                  content={previewContent}
                   warnings={warnings}
                   platform={previewPlatform}
                   onPlatformChange={setPreviewPlatform}
-                  onFillSamples={fillSamples}
-                  onSampleChange={(position, value) =>
-                    setSamples((current) => ({ ...current, [position]: value }))
-                  }
+                  highlightSection={highlightSection}
+                  scrollSection={activeSection}
+                  scrollSignal={scrollSignal}
                 />
               </div>
             )}
@@ -2439,7 +2178,7 @@ export function TemplateBuilder({
                   type="submit"
                   className="min-h-11"
                   loading={saveMutation.isPending}
-                  disabled={saveMutation.isPending}
+                  disabled={inactiveAudience || saveMutation.isPending}
                 >
                   {mode === 'version'
                     ? 'Create new version'
@@ -2455,15 +2194,14 @@ export function TemplateBuilder({
 
       <TemplatePreviewSheet
         open={previewOpen}
-        form={form}
-        samples={samples}
+        content={previewContent}
         platform={previewPlatform}
         onPlatformChange={setPreviewPlatform}
-        onFillSamples={fillSamples}
-        onSampleChange={(position, value) =>
-          setSamples((current) => ({ ...current, [position]: value }))
-        }
-        onClose={() => setPreviewOpen(false)}
+        section={previewTarget}
+        highlightSection={highlightSection}
+        scrollSection={activeSection}
+        scrollSignal={scrollSignal}
+        onClose={closePreview}
       />
 
       <ConfirmDialog

@@ -36,19 +36,19 @@ export const errorBodySchema = errorBodyBaseSchema.superRefine((error, context) 
     });
   }
 
-  if (error.code === 'INVOICE_EXISTS') {
+  if (error.code === 'INVOICE_EXISTS' || error.code === 'CONTACT_EXISTS') {
     if (error.details === undefined) {
       context.addIssue({
         code: 'custom',
         path: ['details'],
-        message: 'INVOICE_EXISTS must include details',
+        message: `${error.code} must include details`,
       });
     }
   } else if (error.details !== undefined) {
     context.addIssue({
       code: 'custom',
       path: ['details'],
-      message: 'details is allowed only on INVOICE_EXISTS',
+      message: 'details is allowed only on INVOICE_EXISTS or CONTACT_EXISTS',
     });
   }
 

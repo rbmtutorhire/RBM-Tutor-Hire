@@ -7,12 +7,7 @@ import type {
   WhatsappConversationThreadResponse,
   WhatsappInboxMessage,
 } from '@rbm/contracts';
-import {
-  useInfiniteQuery,
-  useMutation,
-  useQuery,
-  useQueryClient,
-} from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -22,11 +17,14 @@ import {
   ChevronRight,
   Clock,
   Copy,
+  CornerUpLeft,
+  ExternalLink,
   Inbox,
   Lock,
   MapPin,
   MessageSquare,
   PanelRight,
+  Phone,
   RotateCw,
   Search,
   StickyNote,
@@ -56,7 +54,10 @@ import { ContactSheet } from '@/components/whatsapp/contact-sheet';
 import { InboxComposer } from '@/components/whatsapp/inbox-composer';
 import { InboxContactPanel } from '@/components/whatsapp/inbox-contact-panel';
 import { InboxNotes } from '@/components/whatsapp/inbox-notes';
+import { useWhatsappAccount } from '@/components/whatsapp/whatsapp-account-provider';
+import { useWhatsappInboxEventStatus } from '@/components/whatsapp/whatsapp-inbox-events';
 import { ApiError, api } from '@/lib/api-client';
+import { whatsappQueryKey } from '@/lib/whatsapp-query-keys';
 import { cn } from '@/lib/utils';
 
 const relativeFormatter = new Intl.RelativeTimeFormat('en', { numeric: 'auto' });
@@ -214,16 +215,16 @@ function ConversationRow({
       aria-current={selected ? 'true' : undefined}
       aria-label={`Open conversation with ${name}. ${conversation.unread_count} unread. Window ${windowOpen ? 'open' : 'closed'}.`}
       className={cn(
-        'block w-full border-b border-line text-left transition-colors',
+        'block min-h-11 w-full border-b border-line text-left transition-colors',
         'hover:bg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus',
-        selected ? 'bg-primary-soft/60' : 'bg-surface',
+        selected ? 'bg-wa-header' : 'bg-surface',
       )}
       onClick={onSelect}
     >
       <span className="flex min-h-12 flex-col gap-1 px-3 py-2">
         <span className="flex items-start justify-between gap-2">
           <span className="flex min-w-0 items-center gap-1.5">
-            <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-primary-soft text-[10px] font-semibold uppercase text-primary">
+            <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-[#dfe5e7] text-[10px] font-semibold uppercase text-[#3b4a54]">
               {name.slice(0, 1)}
             </span>
             <span className="min-w-0">
@@ -248,7 +249,7 @@ function ConversationRow({
             </span>
           ) : null}
           {conversation.unread_count > 0 ? (
-            <span className="ml-auto inline-flex min-w-4 items-center justify-center rounded-full bg-accent px-1 py-0.5 text-[10px] font-semibold tabular-nums text-accent-contrast">
+            <span className="ml-auto inline-flex min-w-4 items-center justify-center rounded-full bg-wa-accent px-1 py-0.5 text-[10px] font-semibold tabular-nums text-white">
               {conversation.unread_count}
             </span>
           ) : null}
@@ -284,7 +285,7 @@ function MessageStatus({
 
   if (status === 'sent') {
     return (
-      <span title="Sent" className="inline-flex text-ink-muted">
+      <span title="Sent" className="inline-flex text-wa-muted">
         <Check aria-hidden="true" className="size-3.5" />
         <span className="sr-only">Sent</span>
       </span>
@@ -294,7 +295,7 @@ function MessageStatus({
   return (
     <span
       title={status === 'read' ? 'Read' : 'Delivered'}
-      className={cn('inline-flex', status === 'read' ? 'text-primary' : 'text-ink-muted')}
+      className={cn('inline-flex', status === 'read' ? 'text-wa-tick-read' : 'text-wa-muted')}
     >
       <CheckCheck aria-hidden="true" className="size-3.5" />
       <span className="sr-only">{status === 'read' ? 'Read' : 'Delivered'}</span>
@@ -315,7 +316,7 @@ function MediaRetryButton({
     mutationFn: () => api.admin.whatsapp.conversations.retryMedia(conversationId, messageId),
     onSuccess: (result) => {
       void queryClient.invalidateQueries({
-        queryKey: ['admin', 'whatsapp', 'conversation', conversationId],
+        queryKey: whatsappQueryKey('conversation', conversationId),
       });
 
       if (result.download_status === 'stored') {
@@ -327,7 +328,7 @@ function MediaRetryButton({
     },
     onError: (error: unknown) => {
       void queryClient.invalidateQueries({
-        queryKey: ['admin', 'whatsapp', 'conversation', conversationId],
+        queryKey: whatsappQueryKey('conversation', conversationId),
       });
       notifyError(
         'Could not retry download',
@@ -338,7 +339,7 @@ function MediaRetryButton({
 
   return (
     <Button
-      className="mt-1 min-h-7 text-[11px]"
+      className="mt-1 min-h-11 text-[10px]"
       leadingIcon={<RotateCw aria-hidden="true" className="size-3.5" />}
       loading={retry.isPending}
       onClick={() => retry.mutate()}
@@ -357,14 +358,10 @@ function messageContent(message: WhatsappInboxMessage, conversationId: string) {
     const latitude = Number(coordinates[0]);
     const longitude = Number(coordinates[1]);
 
-    if (
-      coordinates.length === 2 &&
-      Number.isFinite(latitude) &&
-      Number.isFinite(longitude)
-    ) {
+    if (coordinates.length === 2 && Number.isFinite(latitude) && Number.isFinite(longitude)) {
       return (
         <a
-          className="inline-flex min-h-7 items-center gap-1.5 font-semibold text-primary underline"
+          className="inline-flex min-h-11 items-center gap-1.5 font-semibold text-wa-action underline"
           href={`https://www.google.com/maps?q=${latitude},${longitude}`}
           rel="noreferrer"
           target="_blank"
@@ -397,14 +394,9 @@ function messageContent(message: WhatsappInboxMessage, conversationId: string) {
     return (
       <div className="space-y-1">
         <p className="font-semibold">{label}</p>
-        <p className="break-words text-[11px]">{detail}</p>
+        <p className="break-words text-[10px]">{detail}</p>
         {localUrl === null ? null : isImage ? (
-          <a
-            className="mt-2 block"
-            href={localUrl}
-            rel="noreferrer"
-            target="_blank"
-          >
+          <a className="mt-2 block" href={localUrl} rel="noreferrer" target="_blank">
             <Image
               alt={`${label} attachment`}
               className="h-auto max-h-72 w-auto max-w-full rounded"
@@ -415,12 +407,17 @@ function messageContent(message: WhatsappInboxMessage, conversationId: string) {
             />
           </a>
         ) : message.kind === 'audio' ? (
-          <audio aria-label={`${label} attachment`} className="mt-2 w-full" controls src={localUrl} />
+          <audio
+            aria-label={`${label} attachment`}
+            className="mt-2 w-full"
+            controls
+            src={localUrl}
+          />
         ) : message.kind === 'video' ? (
           <video className="mt-2 max-h-72 w-full rounded" controls src={localUrl} />
         ) : (
           <a
-            className="mt-2 inline-flex min-h-9 items-center font-semibold text-primary underline"
+            className="mt-2 inline-flex min-h-11 items-center font-semibold text-wa-action underline"
             href={localUrl}
             rel="noreferrer"
             target="_blank"
@@ -430,13 +427,13 @@ function messageContent(message: WhatsappInboxMessage, conversationId: string) {
         )}
         {status === 'failed' ? (
           <div className="space-y-1">
-            <p className="text-[11px] font-semibold text-danger">Download failed</p>
+            <p className="text-[10px] font-semibold text-danger">Download failed</p>
             <MediaRetryButton conversationId={conversationId} messageId={message.message_id} />
           </div>
         ) : status === 'expired' ? (
-          <p className="text-[11px] font-semibold text-ink-muted">Media expired</p>
+          <p className="text-[10px] font-semibold text-wa-muted">Media expired</p>
         ) : status === 'pending' ? (
-          <p className="text-[11px] font-semibold text-ink-muted">Downloading</p>
+          <p className="text-[10px] font-semibold text-wa-muted">Downloading</p>
         ) : null}
         {message.body === null ? null : (
           <p className="whitespace-pre-wrap break-words">{message.body}</p>
@@ -446,7 +443,7 @@ function messageContent(message: WhatsappInboxMessage, conversationId: string) {
   }
 
   if (message.kind === 'unsupported') {
-    return <p className="text-[11px] italic text-ink-muted">Unsupported message</p>;
+    return <p className="text-[10px] italic text-wa-muted">Unsupported message</p>;
   }
 
   return (
@@ -454,6 +451,23 @@ function messageContent(message: WhatsappInboxMessage, conversationId: string) {
       {message.body === null || message.body.length === 0 ? 'No content' : message.body}
     </p>
   );
+}
+
+function inboxButtonIcon(type: WhatsappInboxMessage['buttons'][number]['type']) {
+  switch (type) {
+    case 'QUICK_REPLY':
+      return CornerUpLeft;
+    case 'URL':
+      return ExternalLink;
+    case 'PHONE_NUMBER':
+      return Phone;
+    case 'COPY_CODE':
+      return Copy;
+  }
+}
+
+function inboxButtonLabel(button: WhatsappInboxMessage['buttons'][number]): string {
+  return button.type === 'COPY_CODE' ? 'Copy code' : button.text;
 }
 
 function MessageBubble({
@@ -469,21 +483,62 @@ function MessageBubble({
     <div className={cn('flex', outbound ? 'justify-end' : 'justify-start')}>
       <div
         className={cn(
-          'relative max-w-[min(90%,34rem)] rounded-lg border px-2 py-1.5 text-[11px] shadow-sm',
-          'after:absolute after:top-0 after:size-2 after:rotate-45',
+          'relative max-w-[min(88%,34rem)] rounded-[7.5px] px-1.5 pb-1 pt-1 text-xs leading-[17px] text-wa-ink shadow-[0_1px_0.5px_rgba(11,20,26,0.13)]',
+          'after:absolute after:top-[2px] after:size-2 after:rotate-45 after:rounded-[1px]',
           outbound
-            ? 'border-success/20 bg-bubble-outbound text-ink after:-right-1 after:bg-bubble-outbound'
-            : 'border-line bg-surface text-ink after:-left-1 after:bg-surface',
+            ? 'rounded-tr-none bg-bubble-outbound after:-right-1 after:bg-bubble-outbound'
+            : 'rounded-tl-none bg-surface after:-left-1 after:bg-surface',
         )}
       >
         {messageContent(message, conversationId)}
-        <div
-          className={cn(
-            'mt-1 flex items-center gap-1 text-[10px] text-ink-secondary',
-            outbound ? 'justify-end' : 'justify-start',
-          )}
-        >
-          <time dateTime={message.sent_at} title={fullDateFormatter.format(new Date(message.sent_at))}>
+        {message.buttons.length === 0 ? null : (
+          <ul
+            aria-label="Template buttons"
+            className="mt-1.5 space-y-1 border-t border-black/10 pt-1.5"
+          >
+            {message.buttons.map((button, index) => {
+              const Icon = inboxButtonIcon(button.type);
+              const label = inboxButtonLabel(button);
+              const href =
+                button.type === 'URL' &&
+                /^https?:\/\//i.test(button.url) &&
+                !button.url.includes('{{')
+                  ? button.url
+                  : null;
+
+              return (
+                <li
+                  key={`${button.type}-${index}`}
+                  className="overflow-hidden rounded-lg border border-black/10 bg-surface font-semibold text-wa-action shadow-[0_1px_0.5px_rgba(11,20,26,0.08)]"
+                >
+                  {href === null ? (
+                    <span className="flex min-h-11 items-center justify-center gap-1.5 px-2.5 py-1 text-center text-xs">
+                      <Icon aria-hidden="true" className="size-3.5 shrink-0" />
+                      <span className="whitespace-pre-wrap break-words">{label}</span>
+                    </span>
+                  ) : (
+                    <a
+                      href={href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      aria-label={`${label}: ${href}`}
+                      title={href}
+                      className="flex min-h-11 items-center justify-center gap-1.5 rounded-lg px-2.5 py-1 text-center text-xs hover:bg-[#f5f6f6] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus"
+                    >
+                      <Icon aria-hidden="true" className="size-3.5 shrink-0" />
+                      <span className="whitespace-pre-wrap break-words">{label}</span>
+                    </a>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        <div className="mt-0.5 flex items-center justify-end gap-1 text-[10px] leading-[13px] text-wa-muted">
+          <time
+            dateTime={message.sent_at}
+            title={fullDateFormatter.format(new Date(message.sent_at))}
+          >
             {timeFormatter.format(new Date(message.sent_at))}
           </time>
           {outbound ? (
@@ -491,7 +546,9 @@ function MessageBubble({
           ) : null}
         </div>
         {outbound && message.status === 'failed' && message.error_message !== null ? (
-          <p className="mt-1 text-[10px] font-semibold text-danger">{message.error_message}</p>
+          <p className="mt-0.5 text-[10px] font-semibold leading-[13px] text-danger">
+            {message.error_message}
+          </p>
         ) : null}
       </div>
     </div>
@@ -537,35 +594,35 @@ function ThreadHeader({
   }
 
   return (
-      <header className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-line bg-surface px-2.5 py-1.5">
+    <header className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-black/10 bg-wa-header px-2.5 py-1.5">
       <Button
         ref={backRef}
         type="button"
         variant="ghost"
         size="sm"
-        className="min-h-7 min-w-7 lg:hidden"
+        className="min-h-11 min-w-7 lg:hidden"
         aria-label="Back to conversations"
         onClick={onBack}
       >
         <ArrowLeft aria-hidden="true" className="size-4" />
       </Button>
-      <span className="inline-flex size-7 shrink-0 items-center justify-center rounded-full bg-primary-soft text-[10px] font-semibold uppercase text-primary">
+      <span className="inline-flex size-7 shrink-0 items-center justify-center rounded-full bg-[#dfe5e7] text-[10px] font-semibold uppercase text-[#3b4a54]">
         {name.slice(0, 1)}
       </span>
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2">
-          <h2 className="truncate text-xs font-semibold text-ink">{name}</h2>
+          <h2 className="truncate text-xs font-semibold text-wa-ink">{name}</h2>
           {conversation.is_suppressed ? (
             <span className="rounded-full bg-warning-soft px-1.5 py-0.5 text-[10px] font-semibold text-warning">
               Suppressed
             </span>
           ) : null}
         </div>
-        <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-ink-muted">
+        <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-wa-muted">
           <span>{conversation.phone_e164}</span>
           <button
             type="button"
-            className="inline-flex min-h-7 min-w-7 items-center justify-center rounded-full text-ink-secondary hover:bg-subtle hover:text-primary lg:min-h-6 lg:min-w-6"
+            className="inline-flex min-h-11 min-w-7 items-center justify-center rounded-full text-wa-muted hover:bg-black/5 hover:text-wa-ink lg:min-h-6 lg:min-w-6"
             aria-label="Copy phone number"
             onClick={() => void copyPhone()}
           >
@@ -602,7 +659,7 @@ function ThreadHeader({
           type="button"
           variant="outline"
           size="sm"
-          className="min-h-7 text-[11px] xl:hidden"
+          className="min-h-11 text-[11px] xl:hidden"
           aria-label="Open contact details"
           leadingIcon={<PanelRight aria-hidden="true" className="size-3.5" />}
           onClick={onOpenContact}
@@ -613,7 +670,7 @@ function ThreadHeader({
           type="button"
           variant="outline"
           size="sm"
-          className="min-h-7 text-[11px]"
+          className="min-h-11 text-[11px]"
           aria-label={conversation.is_open ? 'Close thread' : 'Reopen thread'}
           loading={statePending}
           onClick={onToggleState}
@@ -633,6 +690,8 @@ function InboxThreadPanel({
   onBack: () => void;
 }) {
   const queryClient = useQueryClient();
+  const eventsStatus = useWhatsappInboxEventStatus();
+  const threadPollingMs = eventsStatus === 'connected' ? 60_000 : 10_000;
   const { error: notifyError } = useSnackbar();
   const [tab, setTab] = useState<'messages' | 'notes'>('messages');
   const [contactPanelOpen, setContactPanelOpen] = useState(false);
@@ -669,13 +728,16 @@ function InboxThreadPanel({
   }, []);
 
   const threadQuery = useInfiniteQuery({
-    queryKey: ['admin', 'whatsapp', 'conversation', conversationId],
+    queryKey: whatsappQueryKey('conversation', conversationId),
     queryFn: ({ pageParam }) =>
       api.admin.whatsapp.conversations.get(conversationId, pageParam ?? undefined),
     initialPageParam: null as string | null,
     getNextPageParam: (lastPage) =>
       lastPage.has_more ? (lastPage.messages.at(-1)?.sent_at ?? null) : null,
-    refetchInterval: 10_000,
+    refetchInterval: () =>
+      typeof document !== 'undefined' && document.visibilityState === 'visible'
+        ? threadPollingMs
+        : false,
     refetchIntervalInBackground: false,
   });
 
@@ -690,8 +752,7 @@ function InboxThreadPanel({
     }
 
     return [...unique.values()].sort(
-      (left, right) =>
-        new Date(left.sent_at).getTime() - new Date(right.sent_at).getTime(),
+      (left, right) => new Date(left.sent_at).getTime() - new Date(right.sent_at).getTime(),
     );
   }, [threadQuery.data?.pages]);
   const latestMessage = messages.at(-1);
@@ -767,7 +828,7 @@ function InboxThreadPanel({
       void queryClient.invalidateQueries({ queryKey: ['admin', 'whatsapp', 'conversations'] });
       void queryClient.invalidateQueries({ queryKey: ['admin', 'whatsapp', 'summary'] });
       void queryClient.invalidateQueries({
-        queryKey: ['admin', 'whatsapp', 'conversation', conversationId],
+        queryKey: whatsappQueryKey('conversation', conversationId),
       });
     },
     onError: () => {
@@ -793,7 +854,10 @@ function InboxThreadPanel({
     onSuccess: (conversation) => {
       queryClient.setQueryData(
         ['admin', 'whatsapp', 'conversation', conversationId],
-        (current: { pages: WhatsappConversationThreadResponse[]; pageParams: unknown[] } | undefined) =>
+        (
+          current:
+            { pages: WhatsappConversationThreadResponse[]; pageParams: unknown[] } | undefined,
+        ) =>
           current === undefined
             ? current
             : {
@@ -826,7 +890,7 @@ function InboxThreadPanel({
           </div>
         </div>
         <div
-          className="hidden xl:block xl:w-[300px] xl:shrink-0 xl:border-l xl:border-line"
+          className="hidden xl:block xl:w-[320px] xl:shrink-0 xl:border-l xl:border-line"
           aria-hidden="true"
         />
       </div>
@@ -835,8 +899,7 @@ function InboxThreadPanel({
 
   if (threadQuery.isError || thread === undefined) {
     const notFound =
-      threadQuery.error instanceof ApiError &&
-      threadQuery.error.code === 'CONVERSATION_NOT_FOUND';
+      threadQuery.error instanceof ApiError && threadQuery.error.code === 'CONVERSATION_NOT_FOUND';
 
     return (
       <div className="flex min-h-0 flex-1">
@@ -844,7 +907,7 @@ function InboxThreadPanel({
           <Button
             type="button"
             variant="outline"
-            className="min-h-9 self-start"
+            className="min-h-11 self-start"
             onClick={onBack}
             leadingIcon={<ArrowLeft aria-hidden="true" className="size-4" />}
           >
@@ -865,16 +928,16 @@ function InboxThreadPanel({
               <Button
                 type="button"
                 variant="outline"
-                className="mt-3 min-h-9"
+                className="mt-3 min-h-11"
                 onClick={() => void threadQuery.refetch()}
               >
                 Retry
-            </Button>
-          )}
-        </Alert>
+              </Button>
+            )}
+          </Alert>
         </div>
         <div
-          className="hidden xl:block xl:w-[300px] xl:shrink-0 xl:border-l xl:border-line"
+          className="hidden xl:block xl:w-[320px] xl:shrink-0 xl:border-l xl:border-line"
           aria-hidden="true"
         />
       </div>
@@ -912,144 +975,145 @@ function InboxThreadPanel({
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <ThreadHeader
             conversation={conversation}
-        expiresAt={thread.window.expires_at}
-        now={now}
-        onBack={onBack}
-        onOpenContact={() => setContactPanelOpen(true)}
-        onToggleState={() => stateMutation.mutate(!conversation.is_open)}
-        statePending={stateMutation.isPending}
-      />
+            expiresAt={thread.window.expires_at}
+            now={now}
+            onBack={onBack}
+            onOpenContact={() => setContactPanelOpen(true)}
+            onToggleState={() => stateMutation.mutate(!conversation.is_open)}
+            statePending={stateMutation.isPending}
+          />
 
-      <div className="shrink-0 border-b border-line px-2">
-        <div
-          role="tablist"
-          aria-label="Conversation views"
-          className="flex gap-0.5"
-          onKeyDown={handleTabKeyDown}
-        >
-          <button
-            ref={messagesTabRef}
-            type="button"
-            role="tab"
-            id="inbox-messages-tab"
-            aria-controls="inbox-messages-panel"
-            aria-selected={tab === 'messages'}
-            tabIndex={tab === 'messages' ? 0 : -1}
-            className={cn(
-              'inline-flex min-h-7 items-center gap-1 border-b-2 px-2 text-[10px] font-semibold',
-              tab === 'messages'
-                ? 'border-primary text-primary'
-                : 'border-transparent text-ink-secondary hover:text-primary',
-            )}
-            onClick={() => selectTab('messages')}
-          >
-            <MessageSquare aria-hidden="true" className="size-3.5" />
-            Messages
-          </button>
-          <button
-            ref={notesTabRef}
-            type="button"
-            role="tab"
-            id="inbox-notes-tab"
-            aria-controls="inbox-notes-panel"
-            aria-selected={tab === 'notes'}
-            tabIndex={tab === 'notes' ? 0 : -1}
-            className={cn(
-              'inline-flex min-h-7 items-center gap-1 border-b-2 px-2 text-[10px] font-semibold',
-              tab === 'notes'
-                ? 'border-primary text-primary'
-                : 'border-transparent text-ink-secondary hover:text-primary',
-            )}
-            onClick={() => selectTab('notes')}
-          >
-            <StickyNote aria-hidden="true" className="size-3.5" />
-            Notes
-            {thread.notes.length > 0 ? (
-              <span className="rounded-full bg-subtle px-1.5 py-0.5 text-[10px] tabular-nums text-ink-secondary">
-                {thread.notes.length}
-              </span>
-            ) : null}
-          </button>
-        </div>
-      </div>
-
-      <div className="sr-only" aria-live="polite">
-        {announcement}
-      </div>
-
-      {tab === 'messages' ? (
-        <div
-          ref={messagesRef}
-          role="tabpanel"
-          id="inbox-messages-panel"
-          aria-labelledby="inbox-messages-tab"
-          tabIndex={0}
-          className="min-h-0 flex-1 overflow-y-auto bg-canvas/50 px-2 py-2 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus sm:px-2.5"
-        >
-          {threadQuery.hasNextPage ? (
-            <div className="mb-2 flex justify-center">
-              <Button
+          <div className="shrink-0 border-b border-black/10 bg-wa-header px-2">
+            <div
+              role="tablist"
+              aria-label="Conversation views"
+              className="flex gap-0.5"
+              onKeyDown={handleTabKeyDown}
+            >
+              <button
+                ref={messagesTabRef}
                 type="button"
-                variant="outline"
-                size="sm"
-                className="min-h-8"
-                loading={threadQuery.isFetchingNextPage}
-                onClick={() => void loadOlderMessages()}
+                role="tab"
+                id="inbox-messages-tab"
+                aria-controls="inbox-messages-panel"
+                aria-selected={tab === 'messages'}
+                tabIndex={tab === 'messages' ? 0 : -1}
+                className={cn(
+                  'inline-flex min-h-11 items-center gap-1 border-b-2 px-2 text-[10px] font-semibold',
+                  tab === 'messages'
+                    ? 'border-wa-accent text-wa-accent-hover'
+                    : 'border-transparent text-wa-muted hover:text-wa-ink',
+                )}
+                onClick={() => selectTab('messages')}
               >
-                Load older messages
-              </Button>
+                <MessageSquare aria-hidden="true" className="size-3.5" />
+                Messages
+              </button>
+              <button
+                ref={notesTabRef}
+                type="button"
+                role="tab"
+                id="inbox-notes-tab"
+                aria-controls="inbox-notes-panel"
+                aria-selected={tab === 'notes'}
+                tabIndex={tab === 'notes' ? 0 : -1}
+                className={cn(
+                  'inline-flex min-h-11 items-center gap-1 border-b-2 px-2 text-[10px] font-semibold',
+                  tab === 'notes'
+                    ? 'border-wa-accent text-wa-accent-hover'
+                    : 'border-transparent text-wa-muted hover:text-wa-ink',
+                )}
+                onClick={() => selectTab('notes')}
+              >
+                <StickyNote aria-hidden="true" className="size-3.5" />
+                Notes
+                {thread.notes.length > 0 ? (
+                  <span className="rounded-full bg-subtle px-1.5 py-0.5 text-[10px] tabular-nums text-ink-secondary">
+                    {thread.notes.length}
+                  </span>
+                ) : null}
+              </button>
             </div>
-          ) : null}
+          </div>
 
-          {messages.length === 0 ? (
-            <div className="flex h-full min-h-40 flex-col items-center justify-center gap-1.5 text-[11px] text-ink-muted">
-              <MessageSquare aria-hidden="true" className="size-6" />
-              <p>No messages in this conversation.</p>
+          <div className="sr-only" aria-live="polite">
+            {announcement}
+          </div>
+
+          {tab === 'messages' ? (
+            <div
+              ref={messagesRef}
+              role="tabpanel"
+              id="inbox-messages-panel"
+              aria-labelledby="inbox-messages-tab"
+              tabIndex={0}
+              className="wa-chat-background min-h-0 flex-1 overflow-y-auto px-2 py-3 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus sm:px-3"
+            >
+              {threadQuery.hasNextPage ? (
+                <div className="mb-2 flex justify-center">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="min-h-11"
+                    loading={threadQuery.isFetchingNextPage}
+                    onClick={() => void loadOlderMessages()}
+                  >
+                    Load older messages
+                  </Button>
+                </div>
+              ) : null}
+
+              {messages.length === 0 ? (
+                <div className="flex h-full min-h-40 flex-col items-center justify-center gap-1.5 text-[11px] text-wa-muted">
+                  <MessageSquare aria-hidden="true" className="size-6" />
+                  <p>No messages in this conversation.</p>
+                </div>
+              ) : (
+                <div className="space-y-1">
+                  {messages.map((message, index) => {
+                    const previous = messages[index - 1];
+                    const showDate =
+                      previous === undefined ||
+                      istDateKey(previous.sent_at) !== istDateKey(message.sent_at);
+
+                    return (
+                      <div key={message.message_id} className="space-y-1.5">
+                        {showDate ? (
+                          <div className="flex justify-center py-1">
+                            <span className="rounded-[7.5px] bg-white/85 px-2 py-0.5 text-[10px] font-medium text-wa-muted shadow-[0_1px_0.5px_rgba(11,20,26,0.13)] backdrop-blur-sm">
+                              {dateChipFormatter.format(new Date(message.sent_at))}
+                            </span>
+                          </div>
+                        ) : null}
+                        <MessageBubble conversationId={conversationId} message={message} />
+                      </div>
+                    );
+                  })}
+                  <div />
+                </div>
+              )}
             </div>
           ) : (
-            <div className="space-y-1.5">
-              {messages.map((message, index) => {
-                const previous = messages[index - 1];
-                const showDate =
-                  previous === undefined || istDateKey(previous.sent_at) !== istDateKey(message.sent_at);
-
-                return (
-                  <div key={message.message_id} className="space-y-1.5">
-                    {showDate ? (
-                      <div className="flex justify-center py-1">
-                        <span className="rounded-full border border-line bg-surface px-2 py-0.5 text-[10px] font-semibold text-ink-muted">
-                          {dateChipFormatter.format(new Date(message.sent_at))}
-                        </span>
-                      </div>
-                    ) : null}
-                    <MessageBubble conversationId={conversationId} message={message} />
-                  </div>
-                );
-              })}
-              <div />
+            <div
+              role="tabpanel"
+              id="inbox-notes-panel"
+              aria-labelledby="inbox-notes-tab"
+              tabIndex={0}
+              className="min-h-0 flex-1 overflow-y-auto bg-canvas/50 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus"
+            >
+              <InboxNotes conversationId={conversationId} notes={thread.notes} />
             </div>
           )}
-        </div>
-      ) : (
-        <div
-          role="tabpanel"
-          id="inbox-notes-panel"
-          aria-labelledby="inbox-notes-tab"
-          tabIndex={0}
-          className="min-h-0 flex-1 overflow-y-auto bg-canvas/50 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus"
-        >
-          <InboxNotes conversationId={conversationId} notes={thread.notes} />
-        </div>
-      )}
 
-      {tab === 'messages' ? (
-        <InboxComposer
-          key={conversationId}
-          conversationId={conversationId}
-          windowOpen={isWindowOpen(thread.window.expires_at)}
-          suppressed={conversation.is_suppressed}
-        />
-      ) : null}
+          {tab === 'messages' ? (
+            <InboxComposer
+              key={conversationId}
+              conversationId={conversationId}
+              windowOpen={isWindowOpen(thread.window.expires_at)}
+              suppressed={conversation.is_suppressed}
+            />
+          ) : null}
         </div>
 
         <InboxContactPanel
@@ -1096,10 +1160,14 @@ function InboxThreadPanel({
 function InboxContent() {
   const router = useRouter();
   const params = useSearchParams();
+  const { selectedAudience } = useWhatsappAccount();
   const threadId = params.get('thread');
+  const eventsStatus = useWhatsappInboxEventStatus();
+  const conversationsPollingMs = eventsStatus === 'connected' ? 60_000 : 10_000;
   const [search, setSearch] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
   const [filter, setFilter] = useState<WhatsappConversationFilter>('all');
+  const [scope, setScope] = useState<'audience' | 'all' | 'unassigned'>('audience');
   const [page, setPage] = useState(1);
 
   useEffect(() => {
@@ -1129,13 +1197,21 @@ function InboxContent() {
     page,
     limit: 20,
     ...(searchTerm === '' ? {} : { q: searchTerm }),
+    ...(scope === 'all'
+      ? { inbox_scope: 'all' as const }
+      : scope === 'unassigned'
+        ? { inbox_scope: 'unassigned' as const }
+        : {}),
   };
 
   const conversationsQuery = useQuery({
-    queryKey: ['admin', 'whatsapp', 'conversations', query],
+    queryKey: whatsappQueryKey('conversations', query),
     queryFn: () => api.admin.whatsapp.conversations.list(query),
     placeholderData: (previous) => previous,
-    refetchInterval: 10_000,
+    refetchInterval: () =>
+      typeof document !== 'undefined' && document.visibilityState === 'visible'
+        ? conversationsPollingMs
+        : false,
     refetchIntervalInBackground: false,
   });
 
@@ -1145,11 +1221,27 @@ function InboxContent() {
   const openWindowTotal = conversationsQuery.data?.open_window_total ?? 0;
 
   function selectThread(id: string): void {
-    router.push(`/admin/whatsapp/inbox?thread=${encodeURIComponent(id)}`, { scroll: false });
+    const next = new URLSearchParams(params.toString());
+    next.set('thread', id);
+    router.push(`/admin/whatsapp/inbox?${next.toString()}`, { scroll: false });
   }
 
   function closeThread(): void {
-    router.push('/admin/whatsapp/inbox', { scroll: false });
+    const next = new URLSearchParams(params.toString());
+    next.delete('thread');
+    const queryString = next.toString();
+    router.push(
+      queryString === '' ? '/admin/whatsapp/inbox' : `/admin/whatsapp/inbox?${queryString}`,
+      { scroll: false },
+    );
+  }
+
+  function setInboxScope(next: 'audience' | 'all' | 'unassigned'): void {
+    setScope(next);
+    setPage(1);
+    if (threadId !== null) {
+      closeThread();
+    }
   }
 
   return (
@@ -1167,8 +1259,37 @@ function InboxContent() {
         </p>
       </header>
 
+      <div
+        role="group"
+        aria-label="Inbox audience scope"
+        className="flex gap-1 overflow-x-auto rounded-card border border-line bg-surface p-1"
+      >
+        {(
+          [
+            { value: 'audience' as const, label: selectedAudience?.name ?? 'Selected audience' },
+            { value: 'all' as const, label: 'All audiences' },
+            { value: 'unassigned' as const, label: 'Unassigned' },
+          ]
+        ).map((option) => (
+          <button
+            key={option.value}
+            type="button"
+            aria-pressed={scope === option.value}
+            className={cn(
+              'inline-flex min-h-11 shrink-0 items-center justify-center rounded-control px-3 text-sm font-semibold',
+              scope === option.value
+                ? 'bg-primary-soft text-primary'
+                : 'text-ink-secondary hover:bg-subtle hover:text-ink',
+            )}
+            onClick={() => setInboxScope(option.value)}
+          >
+            {option.label}
+          </button>
+        ))}
+      </div>
+
       <div className="h-[calc(100dvh-20rem)] min-h-[26rem] overflow-hidden rounded-card border border-line bg-surface shadow-card lg:h-[calc(100dvh-15rem)] lg:min-h-[36rem]">
-        <div className="h-full min-h-0 lg:grid lg:grid-cols-[260px_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)]">
+        <div className="h-full min-h-0 lg:grid lg:grid-cols-[280px_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)] xl:grid-cols-[320px_minmax(0,1fr)]">
           <aside
             aria-label="Conversations"
             className="flex h-full min-h-0 flex-col border-line lg:border-r"
@@ -1181,7 +1302,7 @@ function InboxContent() {
                 />
                 <Input
                   aria-label="Search conversations"
-                  className="h-8 pl-9 pr-9 text-xs"
+                  className="h-11 pl-9 pr-12 text-xs"
                   placeholder="Search name or phone"
                   value={search}
                   onChange={(event) => setSearch(event.target.value)}
@@ -1190,7 +1311,7 @@ function InboxContent() {
                   <button
                     type="button"
                     aria-label="Clear search"
-                    className="absolute right-1 top-1/2 inline-flex size-7 -translate-y-1/2 items-center justify-center rounded-control text-ink-muted hover:bg-subtle hover:text-ink"
+                    className="absolute right-0.5 top-1/2 inline-flex size-11 -translate-y-1/2 items-center justify-center rounded-control text-ink-muted hover:bg-subtle hover:text-ink"
                     onClick={() => {
                       setSearch('');
                       setPage(1);
@@ -1212,7 +1333,7 @@ function InboxContent() {
                       type="button"
                       aria-pressed={filter === option.value}
                       className={cn(
-                        'inline-flex min-h-7 shrink-0 items-center rounded-full border px-2.5 text-[10px] font-semibold',
+                        'inline-flex min-h-11 shrink-0 items-center rounded-full border px-2.5 text-[10px] font-semibold',
                         filter === option.value
                           ? 'border-primary bg-primary-soft text-primary'
                           : 'border-line-strong bg-surface text-ink-secondary hover:border-primary hover:text-primary',
@@ -1242,7 +1363,11 @@ function InboxContent() {
 
             <div className="min-h-0 flex-1 overflow-y-auto">
               {conversationsQuery.isPending ? (
-                <div aria-busy="true" aria-label="Loading conversations" className="divide-y divide-line">
+                <div
+                  aria-busy="true"
+                  aria-label="Loading conversations"
+                  className="divide-y divide-line"
+                >
                   {Array.from({ length: 6 }, (_, index) => (
                     <div key={index} className="space-y-2 p-3">
                       <div className="h-4 w-2/3 animate-pulse rounded bg-subtle" />
@@ -1262,7 +1387,7 @@ function InboxContent() {
                     <Button
                       type="button"
                       variant="outline"
-                      className="mt-3 min-h-9"
+                      className="mt-3 min-h-11"
                       onClick={() => void conversationsQuery.refetch()}
                     >
                       Retry
@@ -1281,7 +1406,7 @@ function InboxContent() {
                     <Button
                       type="button"
                       variant="outline"
-                      className="mt-2 min-h-9"
+                      className="mt-2 min-h-11"
                       onClick={() => {
                         setSearch('');
                         setFilter('all');
@@ -1313,7 +1438,7 @@ function InboxContent() {
                   type="button"
                   variant="outline"
                   size="sm"
-                  className="min-h-8"
+                  className="min-h-11"
                   disabled={page <= 1}
                   leadingIcon={<ChevronLeft aria-hidden="true" className="size-4" />}
                   onClick={() => setPage((current) => Math.max(1, current - 1))}
@@ -1327,7 +1452,7 @@ function InboxContent() {
                   type="button"
                   variant="outline"
                   size="sm"
-                  className="min-h-8"
+                  className="min-h-11"
                   disabled={page >= pagination.total_pages}
                   onClick={() => setPage((current) => current + 1)}
                 >

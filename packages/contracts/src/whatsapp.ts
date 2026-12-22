@@ -8,8 +8,109 @@ export const whatsappPhoneSchema = z
 
 export const whatsappTagSchema = z.string().trim().min(1).max(40);
 
+export function isValidWhatsappTimezone(value: string): boolean {
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: value });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export const whatsappAccountNameSchema = z.string().trim().min(1).max(80);
+
+export const whatsappAccountTimezoneSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(64)
+  .refine(isValidWhatsappTimezone, 'must be a valid IANA timezone');
+
+export const whatsappAccountSchema = z.object({
+  account_id: z.uuid(),
+  name: z.string(),
+  timezone: z.string(),
+  is_default: z.boolean(),
+  is_active: z.boolean(),
+  webhook_path: z.string(),
+  created_at: z.iso.datetime({ offset: true }),
+  updated_at: z.iso.datetime({ offset: true }),
+});
+
+export type WhatsappAccount = z.infer<typeof whatsappAccountSchema>;
+
+export const whatsappAccountListResponseSchema = z.object({
+  accounts: z.array(whatsappAccountSchema),
+});
+
+export type WhatsappAccountListResponse = z.infer<typeof whatsappAccountListResponseSchema>;
+
+export const whatsappAccountCreateSchema = z.object({
+  name: whatsappAccountNameSchema,
+  timezone: whatsappAccountTimezoneSchema.default('Asia/Kolkata'),
+});
+
+export type WhatsappAccountCreate = z.infer<typeof whatsappAccountCreateSchema>;
+
+export const whatsappAccountUpdateSchema = z
+  .object({
+    name: whatsappAccountNameSchema.optional(),
+    timezone: whatsappAccountTimezoneSchema.optional(),
+    is_default: z.boolean().optional(),
+    is_active: z.boolean().optional(),
+  })
+  .refine((input) => Object.values(input).some((value) => value !== undefined), {
+    message: 'must include at least one field',
+  });
+
+export type WhatsappAccountUpdate = z.infer<typeof whatsappAccountUpdateSchema>;
+
+export const whatsappAudienceNameSchema = z.string().trim().min(1).max(80);
+
+export const whatsappAudienceSchema = z.object({
+  audience_id: z.uuid(),
+  name: z.string(),
+  is_default: z.boolean(),
+  is_active: z.boolean(),
+  contacts_total: z.number().int().nonnegative(),
+  created_at: z.iso.datetime({ offset: true }),
+  updated_at: z.iso.datetime({ offset: true }),
+});
+
+export type WhatsappAudience = z.infer<typeof whatsappAudienceSchema>;
+
+export const whatsappAudienceListResponseSchema = z.object({
+  audiences: z.array(whatsappAudienceSchema),
+});
+
+export type WhatsappAudienceListResponse = z.infer<typeof whatsappAudienceListResponseSchema>;
+
+export const whatsappAudienceCreateSchema = z.object({
+  name: whatsappAudienceNameSchema,
+});
+
+export type WhatsappAudienceCreate = z.infer<typeof whatsappAudienceCreateSchema>;
+
+export const whatsappAudienceUpdateSchema = z
+  .object({
+    name: whatsappAudienceNameSchema.optional(),
+    is_active: z.boolean().optional(),
+  })
+  .refine((input) => Object.values(input).some((value) => value !== undefined), {
+    message: 'must include at least one field',
+  });
+
+export type WhatsappAudienceUpdate = z.infer<typeof whatsappAudienceUpdateSchema>;
+
+export const whatsappAudienceAssignSchema = z.object({
+  audience_id: z.uuid(),
+});
+
+export type WhatsappAudienceAssign = z.infer<typeof whatsappAudienceAssignSchema>;
+
 export const whatsappContactSchema = z.object({
   contact_id: z.uuid(),
+  audience_id: z.uuid().nullable(),
   phone_e164: whatsappPhoneSchema,
   full_name: z.string().nullable(),
   email: z.string().nullable(),
@@ -191,12 +292,11 @@ export const whatsappContactBulkTagsResponseSchema = z.object({
   removed: z.array(z.string()).max(40),
 });
 
-export type WhatsappContactBulkTagsResponse = z.infer<
-  typeof whatsappContactBulkTagsResponseSchema
->;
+export type WhatsappContactBulkTagsResponse = z.infer<typeof whatsappContactBulkTagsResponseSchema>;
 
 export const whatsappContactUpdateSchema = z
   .object({
+    audience_id: z.uuid().optional(),
     full_name: z.string().trim().max(100).nullable().optional(),
     email: z.string().trim().email().max(320).nullable().optional(),
     city: z.string().trim().max(120).nullable().optional(),
@@ -218,6 +318,17 @@ export const whatsappContactUpdateSchema = z
   });
 
 export type WhatsappContactUpdate = z.infer<typeof whatsappContactUpdateSchema>;
+
+export const whatsappContactCreateSchema = z.object({
+  phone_e164: whatsappPhoneSchema,
+  full_name: z.string().trim().min(1).max(100),
+  email: z.string().trim().email().max(320).optional(),
+  tags: z.array(whatsappTagSchema).max(40).optional(),
+  attributes: z.record(z.string(), z.string()).optional(),
+  opt_in: z.boolean().default(false),
+});
+
+export type WhatsappContactCreate = z.infer<typeof whatsappContactCreateSchema>;
 
 export const whatsappTemplateButtonTypeSchema = z.enum([
   'QUICK_REPLY',
@@ -265,6 +376,7 @@ export const whatsappTemplateStatusSchema = z.enum([
 
 export const whatsappTemplateSchema = z.object({
   template_id: z.uuid(),
+  audience_id: z.uuid().nullable(),
   name: z.string(),
   language: z.string(),
   category: whatsappTemplateCategorySchema,
@@ -277,9 +389,11 @@ export const whatsappTemplateSchema = z.object({
   body: z.string(),
   footer: z.string().nullable(),
   buttons: z.array(whatsappTemplateButtonSchema),
+  has_media_header: z.boolean(),
   created_at: z.iso.datetime({ offset: true }),
   submitted_at: z.iso.datetime({ offset: true }).nullable(),
   approved_at: z.iso.datetime({ offset: true }).nullable(),
+  last_synced_at: z.iso.datetime({ offset: true }).nullable(),
 });
 
 export type WhatsappTemplate = z.infer<typeof whatsappTemplateSchema>;
@@ -289,6 +403,7 @@ export const whatsappTemplateListQuerySchema = z.object({
   category: whatsappTemplateCategorySchema.optional(),
   language: z.string().trim().min(1).optional(),
   q: z.string().trim().min(1).optional(),
+  unassigned: z.enum(['true', 'false']).optional(),
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(200).default(50),
 });
@@ -349,6 +464,7 @@ function templateContentIssues(
   input: {
     header?: { text: string } | null;
     body: string;
+    footer?: string | null;
     buttons: TemplateInputButton[];
   },
   context: z.core.$RefinementCtx,
@@ -361,6 +477,14 @@ function templateContentIssues(
     });
   }
 
+  if (input.footer != null && hasTemplateToken(input.footer)) {
+    context.addIssue({
+      code: 'custom',
+      path: ['footer'],
+      message: 'must not contain placeholders',
+    });
+  }
+
   if (hasTemplateToken(input.body.replace(/\{\{[0-9]+\}\}/g, ''))) {
     context.addIssue({
       code: 'custom',
@@ -369,15 +493,27 @@ function templateContentIssues(
     });
   }
 
-  const positions = Array.from(input.body.matchAll(/\{\{([0-9]+)\}\}/g))
-    .map((match) => Number(match[1]))
-    .filter((position) => Number.isInteger(position) && position > 0);
+  const positions = Array.from(input.body.matchAll(/\{\{([0-9]+)\}\}/g)).map((match) =>
+    Number(match[1]),
+  );
 
-  if (positions.length > 0) {
-    const highest = Math.max(...positions);
+  if (positions.some((position) => !Number.isInteger(position) || position < 1)) {
+    context.addIssue({
+      code: 'custom',
+      path: ['body'],
+      message: 'placeholders must start at {{1}}',
+    });
+  }
+
+  const positivePositions = positions.filter(
+    (position) => Number.isInteger(position) && position > 0,
+  );
+
+  if (positivePositions.length > 0) {
+    const highest = Math.max(...positivePositions);
 
     for (let position = 1; position <= highest; position += 1) {
-      if (!positions.includes(position)) {
+      if (!positivePositions.includes(position)) {
         context.addIssue({
           code: 'custom',
           path: ['body'],
@@ -685,6 +821,7 @@ export type WhatsappCampaignTotals = z.infer<typeof whatsappCampaignTotalsSchema
 
 export const whatsappCampaignSchema = z.object({
   campaign_id: z.uuid(),
+  audience_id: z.uuid(),
   name: z.string(),
   status: whatsappCampaignStatusSchema,
   template_id: z.uuid(),
@@ -702,6 +839,14 @@ export const whatsappCampaignSchema = z.object({
 });
 
 export type WhatsappCampaign = z.infer<typeof whatsappCampaignSchema>;
+
+export const whatsappCampaignDetailSchema = whatsappCampaignSchema.extend({
+  audience: whatsappCampaignAudienceSchema,
+  include_non_opt_in: z.boolean(),
+  webhook_events_received: z.boolean(),
+});
+
+export type WhatsappCampaignDetail = z.infer<typeof whatsappCampaignDetailSchema>;
 
 export const whatsappCampaignPreviewResponseSchema = z.object({
   audience_preview: whatsappCampaignAudiencePreviewSchema,
@@ -753,6 +898,17 @@ export const whatsappNumberHealthSchema = z.object({
 
 export type WhatsappNumberHealth = z.infer<typeof whatsappNumberHealthSchema>;
 
+export const whatsappAudienceSummarySchema = z.object({
+  audience_id: z.uuid(),
+  name: z.string(),
+  is_active: z.boolean(),
+  contacts_total: z.number().int().nonnegative(),
+  running_campaigns: z.number().int().nonnegative(),
+  unread_total: z.number().int().nonnegative(),
+});
+
+export type WhatsappAudienceSummary = z.infer<typeof whatsappAudienceSummarySchema>;
+
 export const whatsappSummarySchema = z.object({
   unread_total: z.number().int().nonnegative(),
   window_open_total: z.number().int().nonnegative(),
@@ -768,6 +924,7 @@ export const whatsappSummarySchema = z.object({
   is_send_blocked: z.boolean(),
   stale: z.boolean(),
   health_stale: z.boolean(),
+  audience_breakdown: z.array(whatsappAudienceSummarySchema),
 });
 
 export type WhatsappSummary = z.infer<typeof whatsappSummarySchema>;
@@ -876,16 +1033,19 @@ export const whatsappConversationFilterSchema = z.enum([
 
 export type WhatsappConversationFilter = z.infer<typeof whatsappConversationFilterSchema>;
 
+export const whatsappInboxScopeSchema = z.enum(['all', 'unassigned']);
+
+export type WhatsappInboxScope = z.infer<typeof whatsappInboxScopeSchema>;
+
 export const whatsappConversationListQuerySchema = z.object({
   filter: whatsappConversationFilterSchema.default('all'),
   q: z.string().trim().min(1).max(100).optional(),
+  inbox_scope: whatsappInboxScopeSchema.optional(),
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(200).default(50),
 });
 
-export type WhatsappConversationListQuery = z.infer<
-  typeof whatsappConversationListQuerySchema
->;
+export type WhatsappConversationListQuery = z.infer<typeof whatsappConversationListQuerySchema>;
 
 export const whatsappConversationListResponseSchema = z.object({
   items: z.array(whatsappConversationSchema),
@@ -897,6 +1057,20 @@ export const whatsappConversationListResponseSchema = z.object({
 export type WhatsappConversationListResponse = z.infer<
   typeof whatsappConversationListResponseSchema
 >;
+
+export const whatsappInboxEventScopeSchema = z.enum(['inbox', 'thread']);
+
+export type WhatsappInboxEventScope = z.infer<typeof whatsappInboxEventScopeSchema>;
+
+export const whatsappInboxEventSchema = z.object({
+  type: z.literal('inbox.updated'),
+  account_id: z.uuid(),
+  conversation_id: z.uuid(),
+  scope: whatsappInboxEventScopeSchema,
+  occurred_at: z.iso.datetime({ offset: true }),
+});
+
+export type WhatsappInboxEvent = z.infer<typeof whatsappInboxEventSchema>;
 
 export const whatsappInboxMessageKindSchema = z.enum([
   'text',
@@ -914,12 +1088,7 @@ export const whatsappInboxMessageKindSchema = z.enum([
 
 export type WhatsappInboxMessageKind = z.infer<typeof whatsappInboxMessageKindSchema>;
 
-export const whatsappInboxMessageStatusSchema = z.enum([
-  'sent',
-  'delivered',
-  'read',
-  'failed',
-]);
+export const whatsappInboxMessageStatusSchema = z.enum(['sent', 'delivered', 'read', 'failed']);
 
 export type WhatsappInboxMessageStatus = z.infer<typeof whatsappInboxMessageStatusSchema>;
 
@@ -945,6 +1114,7 @@ export const whatsappInboxMessageSchema = z.object({
   kind: whatsappInboxMessageKindSchema,
   body: z.string().nullable(),
   media: whatsappInboxMediaSchema.nullable(),
+  buttons: z.array(whatsappTemplateButtonSchema),
   wamid: z.string().nullable(),
   status: whatsappInboxMessageStatusSchema.nullable(),
   error_code: z.string().nullable(),
@@ -969,9 +1139,7 @@ export const whatsappConversationThreadQuerySchema = z.object({
   before: z.iso.datetime({ offset: true }).optional(),
 });
 
-export type WhatsappConversationThreadQuery = z.infer<
-  typeof whatsappConversationThreadQuerySchema
->;
+export type WhatsappConversationThreadQuery = z.infer<typeof whatsappConversationThreadQuerySchema>;
 
 export const whatsappConversationThreadResponseSchema = z.object({
   conversation: whatsappConversationSchema,
@@ -992,33 +1160,44 @@ export const whatsappConversationStateUpdateSchema = z.object({
   is_open: z.boolean(),
 });
 
-export type WhatsappConversationStateUpdate = z.infer<
-  typeof whatsappConversationStateUpdateSchema
->;
+export type WhatsappConversationStateUpdate = z.infer<typeof whatsappConversationStateUpdateSchema>;
 
-export const whatsappConversationMessageSendSchema = z.discriminatedUnion('kind', [
-  z.object({
-    kind: z.literal('text'),
-    body: z.string().trim().min(1).max(4_096),
-  }),
-  z.object({
-    kind: z.literal('template'),
-    template_id: z.uuid(),
-    variables: z.array(z.string().trim().min(1)),
-  }),
-]);
+export const whatsappConversationMessageSendSchema = z
+  .discriminatedUnion('kind', [
+    z.object({
+      kind: z.literal('text'),
+      body: z.string().trim().min(1).max(4_096),
+    }),
+    z.object({
+      kind: z.literal('template'),
+      template_id: z.uuid(),
+      variables: z.array(z.string().trim().min(1)),
+      button_variables: z.array(whatsappCampaignButtonVariableSchema).max(2).default([]),
+    }),
+  ])
+  .superRefine((input, context) => {
+    if (input.kind !== 'template') {
+      return;
+    }
 
-export type WhatsappConversationMessageSend = z.infer<
-  typeof whatsappConversationMessageSendSchema
->;
+    const buttonIndices = input.button_variables.map((variable) => variable.button_index);
+
+    if (new Set(buttonIndices).size !== buttonIndices.length) {
+      context.addIssue({
+        code: 'custom',
+        path: ['button_variables'],
+        message: 'must not repeat a button index',
+      });
+    }
+  });
+
+export type WhatsappConversationMessageSend = z.infer<typeof whatsappConversationMessageSendSchema>;
 
 export const whatsappConversationNoteCreateSchema = z.object({
   body: z.string().trim().min(1).max(1_000),
 });
 
-export type WhatsappConversationNoteCreate = z.infer<
-  typeof whatsappConversationNoteCreateSchema
->;
+export type WhatsappConversationNoteCreate = z.infer<typeof whatsappConversationNoteCreateSchema>;
 
 export const whatsappConversationNoteCreateResponseSchema = z.object({
   note_id: z.uuid(),

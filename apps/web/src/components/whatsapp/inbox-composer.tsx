@@ -13,6 +13,8 @@ import { SearchableSelect } from '@/components/ui/searchable-select';
 import { Spinner } from '@/components/ui/spinner';
 import { Textarea } from '@/components/ui/textarea';
 import { ApiError, api } from '@/lib/api-client';
+import { revealFirstError } from '@/lib/form-feedback';
+import { whatsappQueryKey } from '@/lib/whatsapp-query-keys';
 import { cn } from '@/lib/utils';
 
 interface InboxComposerProps {
@@ -27,10 +29,36 @@ function templateLabel(template: WhatsappTemplate): string {
   return `${template.name} · ${template.category} · ${template.language}`;
 }
 
-function hasDynamicUrlButton(template: WhatsappTemplate): boolean {
-  return template.buttons.some(
-    (button) => button.type === 'URL' && button.url.trimEnd().endsWith('{{1}}'),
+function dynamicUrlButtons(template: WhatsappTemplate | undefined): Array<{
+  index: number;
+  text: string;
+  url: string;
+  example: string;
+}> {
+  return (template?.buttons ?? []).flatMap((button, index) =>
+    button.type === 'URL' && button.url.trimEnd().endsWith('{{1}}')
+      ? [{ index, text: button.text, url: button.url, example: button.example ?? '' }]
+      : [],
   );
+}
+
+function getButtonValue(
+  entries: Array<{ button_index: number; value: string }>,
+  index: number,
+): string {
+  return entries.find((entry) => entry.button_index === index)?.value ?? '';
+}
+
+function isValidButtonValue(value: string): boolean {
+  const trimmed = value.trim();
+  return trimmed.length > 0 && !/\s/.test(trimmed);
+}
+
+function resolvedDynamicUrl(url: string, value: string): string | null {
+  const trimmed = value.trim();
+  return isValidButtonValue(trimmed)
+    ? url.replace(/\{\{\s*1\s*\}\}/g, trimmed)
+    : null;
 }
 
 function renderTemplatePreview(body: string, values: string[]): string {
@@ -40,11 +68,7 @@ function renderTemplatePreview(body: string, values: string[]): string {
   });
 }
 
-export function InboxComposer({
-  conversationId,
-  windowOpen,
-  suppressed,
-}: InboxComposerProps) {
+export function InboxComposer({ conversationId, windowOpen, suppressed }: InboxComposerProps) {
   const queryClient = useQueryClient();
   const formRef = useRef<HTMLFormElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -52,6 +76,9 @@ export function InboxComposer({
   const [body, setBody] = useState('');
   const [templateId, setTemplateId] = useState('');
   const [variables, setVariables] = useState<string[]>([]);
+  const [buttonVariables, setButtonVariables] = useState<
+    Array<{ button_index: number; value: string }>
+  >([]);
   const [error, setError] = useState<string | null>(null);
   const [fieldInvalid, setFieldInvalid] = useState(false);
 
@@ -62,30 +89,37 @@ export function InboxComposer({
   }, [windowOpen]);
 
   const templatesQuery = useQuery({
-    queryKey: ['admin', 'whatsapp', 'templates', 'approved', 'options'],
-    queryFn: () =>
-      api.admin.whatsapp.templates.list({ status: 'approved', page: 1, limit: 200 }),
+    queryKey: whatsappQueryKey('templates', 'approved', 'options'),
+    queryFn: () => api.admin.whatsapp.templates.list({ status: 'approved', page: 1, limit: 200 }),
     enabled: mode === 'template',
   });
 
   const templates = templatesQuery.data?.items ?? [];
-  const inboxTemplates = templates.filter((template) => !hasDynamicUrlButton(template));
-  const selectedTemplate = inboxTemplates.find(
-    (template) => template.template_id === templateId,
-  );
+  const selectedTemplate = templates.find((template) => template.template_id === templateId);
   const selectedTemplateId = selectedTemplate?.template_id;
   const selectedVariableCount = selectedTemplate?.variables ?? 0;
+  const dynamicButtons = dynamicUrlButtons(selectedTemplate);
+  const dynamicButtonSignature = dynamicButtons.map((button) => button.index).join(',');
 
   useEffect(() => {
     setVariables(Array.from({ length: selectedVariableCount }, () => ''));
+    setButtonVariables(
+      dynamicButtonSignature.length === 0
+        ? []
+        : dynamicButtonSignature.split(',').map((value) => ({
+            button_index: Number(value),
+            value: '',
+          })),
+    );
     setError(null);
     setFieldInvalid(false);
-  }, [selectedTemplateId, selectedVariableCount]);
+  }, [selectedTemplateId, selectedVariableCount, dynamicButtonSignature]);
 
   function afterSend(): void {
     setBody('');
     setTemplateId('');
     setVariables([]);
+    setButtonVariables([]);
     setError(null);
     setFieldInvalid(false);
     void queryClient.invalidateQueries({
@@ -126,11 +160,16 @@ export function InboxComposer({
   });
 
   const templateMutation = useMutation({
-    mutationFn: (payload: { templateId: string; values: string[] }) =>
+    mutationFn: (payload: {
+      templateId: string;
+      values: string[];
+      buttonVariables: Array<{ button_index: number; value: string }>;
+    }) =>
       api.admin.whatsapp.conversations.send(conversationId, {
         kind: 'template',
         template_id: payload.templateId,
         variables: payload.values,
+        button_variables: payload.buttonVariables,
       }),
     onSuccess: afterSend,
     onError: handleSendError,
@@ -139,7 +178,17 @@ export function InboxComposer({
   const pending = textMutation.isPending || templateMutation.isPending;
   const textReady = body.trim().length > 0;
   const templateReady =
-    templateId.length > 0 && variables.every((value) => value.trim().length > 0);
+    templateId.length > 0 &&
+    variables.every((value) => value.trim().length > 0) &&
+    dynamicButtons.every((button) =>
+      isValidButtonValue(getButtonValue(buttonVariables, button.index)),
+    );
+
+  useEffect(() => {
+    if (error !== null) {
+      revealFirstError(formRef.current);
+    }
+  }, [error]);
 
   function sendText(): void {
     const trimmed = body.trim();
@@ -168,9 +217,26 @@ export function InboxComposer({
       return;
     }
 
+    if (
+      dynamicButtons.some(
+        (button) => !isValidButtonValue(getButtonValue(buttonVariables, button.index)),
+      )
+    ) {
+      setFieldInvalid(true);
+      setError('Fill one value without spaces for every URL button before sending.');
+      return;
+    }
+
     setFieldInvalid(false);
     setError(null);
-    templateMutation.mutate({ templateId, values: variables });
+    templateMutation.mutate({
+      templateId,
+      values: variables,
+      buttonVariables: dynamicButtons.map((button) => ({
+        button_index: button.index,
+        value: getButtonValue(buttonVariables, button.index).trim(),
+      })),
+    });
   }
 
   function handleBodyKeyDown(event: ReactKeyboardEvent<HTMLTextAreaElement>): void {
@@ -187,11 +253,20 @@ export function InboxComposer({
     );
   }
 
+  function changeButtonVariable(index: number, value: string): void {
+    setFieldInvalid(false);
+    setButtonVariables((current) =>
+      current.map((entry) =>
+        entry.button_index === index ? { ...entry, value } : entry,
+      ),
+    );
+  }
+
   if (suppressed) {
     return (
-      <div className="border-t border-line bg-surface px-2 pt-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] sm:px-2.5">
-        <p className="text-[11px] font-semibold text-ink">Contact opted out</p>
-        <p className="mt-1 text-[11px] text-ink-muted">
+      <div className="border-t border-black/5 bg-wa-composer px-2 pt-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] sm:px-2.5">
+        <p className="text-[11px] font-semibold text-wa-ink">Contact opted out</p>
+        <p className="mt-1 text-[11px] text-wa-muted">
           WhatsApp messages to this contact are disabled. They must message you to opt back in.
         </p>
       </div>
@@ -201,7 +276,7 @@ export function InboxComposer({
   return (
     <form
       ref={formRef}
-      className="shrink-0 border-t border-line bg-surface px-2 pt-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] sm:px-2.5"
+      className="shrink-0 border-t border-black/5 bg-wa-composer px-2 pt-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] sm:px-2.5"
       onSubmit={(event) => {
         event.preventDefault();
 
@@ -218,10 +293,10 @@ export function InboxComposer({
           aria-pressed={mode === 'text'}
           disabled={!windowOpen || pending}
           className={cn(
-            'inline-flex min-h-7 items-center gap-1.5 rounded-control border px-2 text-[10px] font-semibold',
+            'inline-flex min-h-11 items-center gap-1.5 rounded-full border px-2.5 text-[10px] font-semibold',
             mode === 'text'
-              ? 'border-primary bg-primary-soft text-primary'
-              : 'border-line-strong bg-surface text-ink-secondary hover:text-primary',
+              ? 'border-wa-accent/30 bg-wa-accent/10 text-wa-accent-hover'
+              : 'border-black/5 bg-surface text-wa-muted hover:text-wa-ink',
             'disabled:cursor-not-allowed disabled:border-line disabled:bg-disabled-bg disabled:text-disabled-text',
           )}
           onClick={() => setMode('text')}
@@ -234,10 +309,10 @@ export function InboxComposer({
           aria-pressed={mode === 'template'}
           disabled={pending}
           className={cn(
-            'inline-flex min-h-7 items-center gap-1.5 rounded-control border px-2 text-[10px] font-semibold',
+            'inline-flex min-h-11 items-center gap-1.5 rounded-full border px-2.5 text-[10px] font-semibold',
             mode === 'template'
-              ? 'border-primary bg-primary-soft text-primary'
-              : 'border-line-strong bg-surface text-ink-secondary hover:text-primary',
+              ? 'border-wa-accent/30 bg-wa-accent/10 text-wa-accent-hover'
+              : 'border-black/5 bg-surface text-wa-muted hover:text-wa-ink',
             'disabled:cursor-not-allowed disabled:border-line disabled:bg-disabled-bg disabled:text-disabled-text',
           )}
           onClick={() => setMode('template')}
@@ -248,9 +323,9 @@ export function InboxComposer({
       </div>
 
       {!windowOpen ? (
-        <p className="mt-1.5 text-[11px] text-ink-muted">
-          Customer-service window closed - only an approved template can be sent. The window
-          reopens when the customer messages.
+        <p className="mt-1.5 text-[11px] text-wa-muted">
+          Customer-service window closed - only an approved template can be sent. The window reopens
+          when the customer messages.
         </p>
       ) : null}
 
@@ -267,7 +342,7 @@ export function InboxComposer({
               maxLength={4096}
               rows={2}
               placeholder="Type a reply…"
-              className="min-h-10 flex-1 resize-y py-1.5 text-[11px]"
+              className="min-h-11 flex-1 resize-none rounded-[21px] border-0 bg-surface px-4 py-2 text-[13px] leading-[19px] text-wa-ink shadow-sm placeholder:text-wa-muted focus-visible:ring-2 focus-visible:ring-wa-accent"
               disabled={!windowOpen || pending}
               aria-invalid={fieldInvalid ? true : undefined}
               aria-describedby={
@@ -282,7 +357,8 @@ export function InboxComposer({
             <Button
               type="submit"
               size="lg"
-              className="min-h-7 shrink-0 text-[11px] sm:w-auto"
+              variant="ghost"
+              className="min-h-11 shrink-0 rounded-full bg-wa-accent px-4 text-[11px] text-white hover:bg-wa-accent-hover sm:w-auto"
               loading={textMutation.isPending}
               disabled={!windowOpen || pending || !textReady}
               leadingIcon={<Send aria-hidden="true" className="size-3.5" />}
@@ -290,16 +366,21 @@ export function InboxComposer({
               Send
             </Button>
           </div>
-          <p id="inbox-reply-count" className="mt-0.5 text-right text-[11px] tabular-nums text-ink-muted">
+          <p
+            id="inbox-reply-count"
+            className="mt-0.5 text-right text-[11px] tabular-nums text-wa-muted"
+          >
             {body.length}/4096 · Enter sends, Shift+Enter adds a line
           </p>
         </div>
       ) : (
         <div className="mt-2 space-y-1.5">
           <div className="space-y-1.5">
-            <Label htmlFor="inbox-template" className="text-[11px]">Approved template</Label>
+            <Label htmlFor="inbox-template" className="text-[11px]">
+              Approved template
+            </Label>
             {templatesQuery.isPending ? (
-              <div className="flex min-h-8 items-center gap-1.5 text-[11px] text-ink-muted">
+              <div className="flex min-h-8 items-center gap-1.5 text-[11px] text-wa-muted">
                 <Spinner className="size-3.5" />
                 Loading templates
               </div>
@@ -309,19 +390,21 @@ export function InboxComposer({
                   ? templatesQuery.error.message
                   : 'Templates could not be loaded.'}
               </p>
-            ) : inboxTemplates.length === 0 ? (
-              <p className="text-[11px] text-ink-muted">
-                {templates.length === 0
-                  ? 'No approved templates yet. Approve one in Templates before replying outside the window.'
-                  : 'No approved templates can be sent from the inbox. Templates with dynamic URL buttons must be sent from a campaign.'}
+            ) : templates.length === 0 ? (
+              <p className="text-[11px] text-wa-muted">
+                No approved templates yet. Approve one in Templates before replying outside the
+                window.
               </p>
             ) : (
               <SearchableSelect
                 id="inbox-template"
                 value={templateId}
-                options={inboxTemplates.map((template) => ({
+                options={templates.map((template) => ({
                   value: template.template_id,
-                  label: templateLabel(template),
+                  label: template.has_media_header
+                    ? `${templateLabel(template)} · media not supported`
+                    : templateLabel(template),
+                  disabled: template.has_media_header,
                 }))}
                 placeholder="Choose a template"
                 searchPlaceholder="Search templates"
@@ -335,19 +418,27 @@ export function InboxComposer({
                 aria-invalid={fieldInvalid ? true : undefined}
               />
             )}
-            {templates.length > inboxTemplates.length ? (
-              <p className="text-[11px] text-ink-muted">
-                Templates with dynamic URL buttons are sent from a campaign.
-              </p>
-            ) : null}
           </div>
 
           {selectedTemplate === undefined ? null : (
             <>
-              <div className="rounded-control border border-line bg-canvas/60 px-2.5 py-1.5 text-[11px] text-ink-secondary">
+              <div className="rounded-xl border border-black/5 bg-surface px-3 py-2 text-[11px] text-wa-muted shadow-sm">
                 <p className="whitespace-pre-wrap break-words">
                   {renderTemplatePreview(selectedTemplate.body, variables)}
                 </p>
+                {dynamicButtons.map((button) => {
+                  const resolved = resolvedDynamicUrl(
+                    button.url,
+                    getButtonValue(buttonVariables, button.index),
+                  );
+
+                  return (
+                    <p key={button.index} className="mt-0.5 break-all">
+                      <span className="font-semibold text-wa-ink">{button.text}:</span>{' '}
+                      <span className="break-all text-wa-action">{resolved ?? button.url}</span>
+                    </p>
+                  );
+                })}
               </div>
               {selectedTemplate.variables > 0 ? (
                 <div className="grid gap-2 sm:grid-cols-2">
@@ -360,15 +451,40 @@ export function InboxComposer({
                         id={`inbox-template-variable-${index}`}
                         value={value}
                         disabled={pending}
-                        aria-invalid={
-                          fieldInvalid && value.trim().length === 0 ? true : undefined
-                        }
+                        aria-invalid={fieldInvalid && value.trim().length === 0 ? true : undefined}
                         onChange={(event) => changeVariable(index, event.target.value)}
                       />
                     </div>
                   ))}
                 </div>
               ) : null}
+              {dynamicButtons.length === 0 ? null : (
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {dynamicButtons.map((button) => {
+                    const value = getButtonValue(buttonVariables, button.index);
+
+                    return (
+                      <div key={button.index} className="space-y-1.5">
+                        <Label htmlFor={`inbox-template-button-${button.index}`}>
+                          Button value for {button.text}
+                        </Label>
+                        <Input
+                          id={`inbox-template-button-${button.index}`}
+                          value={value}
+                          placeholder={button.example.length > 0 ? `e.g. ${button.example}` : 'No spaces'}
+                          disabled={pending}
+                          aria-invalid={
+                            fieldInvalid && !isValidButtonValue(value) ? true : undefined
+                          }
+                          onChange={(event) =>
+                            changeButtonVariable(button.index, event.target.value)
+                          }
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </>
           )}
 
@@ -376,7 +492,8 @@ export function InboxComposer({
             <Button
               type="submit"
               size="sm"
-              className="min-h-7 text-[11px]"
+              variant="ghost"
+              className="min-h-11 rounded-full bg-wa-accent px-4 text-[11px] text-white hover:bg-wa-accent-hover"
               loading={templateMutation.isPending}
               disabled={pending || !templateReady}
               leadingIcon={<Send aria-hidden="true" className="size-3.5" />}

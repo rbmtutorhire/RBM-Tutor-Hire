@@ -149,19 +149,37 @@ describe.runIf(config.DATABASE_URL !== undefined)('school profile and requiremen
   let primary: Awaited<ReturnType<typeof createSchool>>;
   let second: Awaited<ReturnType<typeof createSchool>>;
   let createdPincode = false;
+  let restoreDistrictLaunch: { id: string; is_launched: boolean } | null = null;
 
   beforeAll(async () => {
     db = getDb();
     const adminUser = await createUser('admin');
     admin = { userId: adminUser.id, accessToken: await login(adminUser.email) };
     const mapping = await db.class_subjects.findFirst();
-    const district = await db.districts.findFirst();
+    const existingPincode = await db.pincodes.findUnique({ where: { pincode: testPincode } });
+    const district =
+      existingPincode === null
+        ? ((await db.districts.findFirst({
+            where: { is_launched: true },
+            select: { id: true, state_id: true, is_launched: true },
+          })) ??
+          (await db.districts.findFirst({
+            select: { id: true, state_id: true, is_launched: true },
+          })))
+        : await db.districts.findUnique({
+            where: { id: existingPincode.district_id },
+            select: { id: true, state_id: true, is_launched: true },
+          });
 
     if (mapping === null || district === null) {
-      throw new Error('Seed data missing class subjects or districts.');
+      throw new Error('Seed data missing class subjects or launched districts.');
     }
 
-    const existingPincode = await db.pincodes.findUnique({ where: { pincode: testPincode } });
+    if (district.is_launched !== true) {
+      await db.districts.update({ where: { id: district.id }, data: { is_launched: true } });
+      restoreDistrictLaunch = { id: district.id, is_launched: district.is_launched ?? false };
+    }
+
     if (existingPincode === null) {
       await db.pincodes.create({
         data: {
@@ -206,6 +224,12 @@ describe.runIf(config.DATABASE_URL !== undefined)('school profile and requiremen
     await db.auth_rate_events.deleteMany({});
     if (createdPincode) {
       await db.pincodes.deleteMany({ where: { pincode: testPincode, source: 'test' } });
+    }
+    if (restoreDistrictLaunch !== null) {
+      await db.districts.update({
+        where: { id: restoreDistrictLaunch.id },
+        data: { is_launched: restoreDistrictLaunch.is_launched },
+      });
     }
     await closeDb();
   });
@@ -424,6 +448,158 @@ describe.runIf(config.DATABASE_URL !== undefined)('school profile and requiremen
       .set(auth(primary.accessToken))
       .expect(200);
     expect(detail.body.data.district.id).toBe(masters.districtId);
+  });
+
+  it('blocks publishing a requirement in an unlaunched district', async () => {
+    await db.districts.update({
+      where: { id: masters.districtId },
+      data: { is_launched: false },
+    });
+
+    try {
+      const publish = await supertest(app)
+        .post('/v1/requirements')
+        .set(auth(primary.accessToken))
+        .send({
+          title: 'Unlaunched physics teacher',
+          subject_id: masters.subjectId,
+          class_id: masters.classId,
+          pincode: testPincode,
+          district_id: masters.districtId,
+          number_of_teachers: 1,
+          salary_min: 30000,
+          status: 'open',
+        })
+        .expect(409);
+      expect(publish.body.error.code).toBe('DISTRICT_NOT_LAUNCHED');
+
+      const draft = await supertest(app)
+        .post('/v1/requirements')
+        .set(auth(primary.accessToken))
+        .send({
+          title: 'Unlaunched draft teacher',
+          subject_id: masters.subjectId,
+          class_id: masters.classId,
+          pincode: testPincode,
+          district_id: masters.districtId,
+          number_of_teachers: 1,
+          salary_min: 30000,
+          status: 'draft',
+        })
+        .expect(201);
+      const requirementId = draft.body.data.id as string;
+      createdRequirementIds.add(requirementId);
+
+      const reopen = await supertest(app)
+        .patch(`/v1/requirements/${requirementId}/status`)
+        .set(auth(primary.accessToken))
+        .send({ status: 'open' })
+        .expect(409);
+      expect(reopen.body.error.code).toBe('DISTRICT_NOT_LAUNCHED');
+    } finally {
+      await db.districts.update({
+        where: { id: masters.districtId },
+        data: { is_launched: true },
+      });
+    }
+  });
+
+  it('blocks moving an open requirement to an unlaunched district', async () => {
+    const masterDistrict = await db.districts.findUniqueOrThrow({
+      where: { id: masters.districtId },
+      select: { state_id: true },
+    });
+    const unlaunchedPincode = '560009';
+    const unlaunched = await db.districts.create({
+      data: {
+        state_id: masterDistrict.state_id,
+        name: `Move Unlaunched ${Date.now()}`,
+        is_active: true,
+        is_launched: false,
+      },
+    });
+
+    try {
+      await db.pincodes.create({
+        data: {
+          pincode: unlaunchedPincode,
+          district_id: unlaunched.id,
+          state_id: masterDistrict.state_id,
+          locality: 'Test move locality',
+          is_active: true,
+          source: 'test',
+        },
+      });
+
+      const created = await supertest(app)
+        .post('/v1/requirements')
+        .set(auth(primary.accessToken))
+        .send({
+          title: 'Movable Maths teacher',
+          subject_id: masters.subjectId,
+          class_id: masters.classId,
+          pincode: testPincode,
+          district_id: masters.districtId,
+          number_of_teachers: 1,
+          salary_min: 25000,
+          status: 'open',
+        })
+        .expect(201);
+      const requirementId = created.body.data.id as string;
+      createdRequirementIds.add(requirementId);
+
+      const move = await supertest(app)
+        .put(`/v1/requirements/${requirementId}`)
+        .set(auth(primary.accessToken))
+        .send({
+          title: 'Movable Maths teacher',
+          subject_id: masters.subjectId,
+          class_id: masters.classId,
+          pincode: unlaunchedPincode,
+          district_id: unlaunched.id,
+          number_of_teachers: 1,
+          salary_min: 25000,
+        })
+        .expect(409);
+      expect(move.body.error.code).toBe('DISTRICT_NOT_LAUNCHED');
+      expect(move.body.error.message).toBe(
+        `We are not launched in ${unlaunched.name} yet. Choose a PIN in a launched district.`,
+      );
+
+      const unchanged = await db.requirements.findUniqueOrThrow({
+        where: { id: requirementId },
+        select: { district_id: true, pincode: true },
+      });
+      expect(unchanged).toEqual({
+        district_id: masters.districtId,
+        pincode: testPincode,
+      });
+    } finally {
+      await db.pincodes.deleteMany({ where: { pincode: unlaunchedPincode, source: 'test' } });
+      await db.districts.deleteMany({ where: { id: unlaunched.id } });
+    }
+  });
+
+  it('rejects malformed and unknown PINs on school profile updates', async () => {
+    const school = await createSchool({ name: `PIN Check ${Date.now()}` });
+
+    const malformed = await supertest(app)
+      .put('/v1/me/school/profile')
+      .set(auth(school.accessToken))
+      .send({ name: school.name, pincode: '12345' })
+      .expect(400);
+    expect(malformed.body.error.code).toBe('VALIDATION_ERROR');
+    expect(malformed.body.error.fields).toEqual([
+      { field: 'pincode', issue: 'must be a 6-digit PIN' },
+    ]);
+
+    const unknown = await supertest(app)
+      .put('/v1/me/school/profile')
+      .set(auth(school.accessToken))
+      .send({ name: school.name, pincode: '000000' })
+      .expect(400);
+    expect(unknown.body.error.code).toBe('VALIDATION_ERROR');
+    expect(unknown.body.error.fields).toEqual([{ field: 'pincode', issue: 'PIN code not found' }]);
   });
 
   it('validates salary_max against salary_min', async () => {

@@ -2,17 +2,17 @@
 
 | Item | Details |
 | --- | --- |
-| Product | RBMTutorHire — WhatsApp Broadcast (single-tenant, operator-only) |
-| Doc set | `docs/whatsapp/` v2.15 |
-| Status | v2.15 (2026-12-13) — implementation in progress |
-| Owner | Platform operator (single user) |
+| Product | RBMTutorHire — WhatsApp Broadcast (multi-brand, admin-only) |
+| Doc set | `docs/whatsapp/` v2.50 |
+| Status | v2.49 (2026-12-21) — implementation in progress |
+| Owner | Platform admins |
 | One line | Import contacts from CSV, submit templates to Meta from our own UI, broadcast them in bulk, and answer replies in a customer-service inbox (24 hours by default) — all from `apps/web` `/admin/whatsapp/*`. |
 
 ## 0. How to use this document set
 
 ### 0.1 What this module is
 
-A private WhatsApp tool for one operator, added to the existing admin app. It lets the operator message imported phone lists (leads, teachers, schools) in bulk and answer whatever those people reply.
+A private WhatsApp tool for one or more brand accounts, added to the existing admin app. Each account has its own WABA, business number, contacts, templates, broadcasts, inbox and settings; admins can switch between accounts and manage them. Inside an account, admins create named audiences and switch between them on Contacts, Templates, Campaigns and Inbox; contacts, imports, templates, campaigns and inbox threads are audience-scoped, while dashboard totals, tags and template names remain account-wide.
 
 Five areas, and nothing else:
 
@@ -24,7 +24,7 @@ Five areas, and nothing else:
 
 ### 0.2 What this module is not
 
-- Not multi-tenant. No workspace, no Embedded Signup, no per-client token vault. One WABA, one business number, one operator.
+- Not self-serve multi-tenant SaaS. No Embedded Signup and no public signup. Admins create brand accounts; each brand needs its own WABA and business number (`W-D99`).
 - Not a CRM. No sales pipeline, deal stage, owner assignment or contact scoring.
 - Not e-commerce. No catalog sync, no in-chat checkout, no payment links.
 - Not an automation builder. No visual flow editor, no keyword router.
@@ -40,10 +40,12 @@ The module documents are authoritative for this module only. They do not overrid
 | Document | Owns |
 | --- | --- |
 | `docs/whatsapp/PRD.md` | Scope, personas, capabilities, success criteria, open questions |
-| `docs/whatsapp/SCREENS.md` | Screen IDs `SCR-W-01`…`SCR-W-09`, routes, states, responsive intent |
-| `docs/whatsapp/API.md` | 37 active routes (`W01`–`W06`, `W08`–`W38`; `W07` retired), guards, payloads, errors, webhook callback |
-| `docs/whatsapp/SCHEMA.md` | 12 new tables (including `wa_tags`, `wa_number_health`, `wa_outbound_queue`, `wa_settings`), constraints, indexes, migrations |
+| `docs/whatsapp/SCREENS.md` | Screen IDs `SCR-W-01`…`SCR-W-10`, routes, states, responsive intent |
+| `docs/whatsapp/API.md` | 47 active routes (`W01`–`W48`; `W07` retired), guards, payloads, errors, webhook callback |
+| `docs/whatsapp/SCHEMA.md` | 14 new tables (including `wa_audiences`, `wa_tags`, `wa_number_health`, `wa_outbound_queue`, `wa_settings`), constraints, indexes, migrations |
 | `docs/whatsapp/TECHNOLOGY.md` | Graph client, webhook mount, worker, settings/env resolution, failure handling |
+| `docs/whatsapp/META_SETUP.md` | Meta Cloud API credentials, permanent token, webhook tunnel and common setup errors |
+| `docs/whatsapp/TESTING.md` | Local, simulator and live-message test runbook |
 | `docs/whatsapp/JOBS.md` | Background loops: campaign drip, outbound queue, template sync, media fetch, retention purge, number health (`W-J1`–`W-J7`) |
 | `docs/whatsapp/MESSAGES.md` | Template variable contract, status catalogue, inbox copy |
 | `docs/whatsapp/DECISIONS.md` | `W-D` decision records |
@@ -100,5 +102,40 @@ These are not repeated in full here. Where the module documents are silent, the 
 | v2.13 | 2026-12-13 | Implemented W20 notes and W22 media retry with signed stored-media URLs; clarified W15 transitions; added WhatsApp inbox browser and axe coverage. |
 | v2.14 | 2026-12-13 | Implemented the W-J3 30-second inbound media fetch job with a persisted 3-attempt cap, expired handling, and `MEDIA_TOO_LARGE`; added `wa_messages` media attempt columns. |
 | v2.15 | 2026-12-13 | Tag metadata and bulk editing: W31 tags carry `color`/`description`/`archived_count`, W32 gains an `update` action, W33 accepts metadata, W06 and imports auto-register tags, and W38 bulk add/remove tags on selected contacts; the tag picker now shows matches only while typing. |
+| v2.16 | 2026-12-13 | Added W39 manual local template disable for approved/rejected templates, with confirmation, in-use guards and one-way history; 38 active routes. |
+| v2.17 | 2026-12-13 | Pending template sync reports `META_TEMPLATE_NOT_VISIBLE` with an inline retry notice, pending templates can be disabled, W2.2 exposes `last_synced_at`, and phone buttons use a country-code select (`W-D73`, `W-D74`). |
+| v2.18 | 2026-12-13 | Added `META_SETUP.md` (credentials, permanent token, webhook) and indexed `TESTING.md` in the document table. |
+| v2.19 | 2026-12-16 | Added single-contact creation on Contacts: W40 with E.164 normalisation, tag auto-registration, explicit opt-in and `CONTACT_EXISTS` details; 39 active routes. |
+| v2.20 | 2026-12-16 | Added W-D76: campaign and inbox template sends include the saved `COPY_CODE` button value as the Meta `coupon_code`, fixing `131008` on approved copy-code templates. |
+| v2.21 | 2026-12-16 | Added W-D77: `completed` renders as **Processed**, and a **Delivery not confirmed** warning appears on campaign detail when delivery was never reported or no webhook event has arrived. |
+| v2.22 | 2026-12-16 | Added W-D78 and W-D79: W2.2 `has_media_header`, `{{1}}`-first placeholder validation, campaign review without draft, client phone normalisation, unsaved guard, `xl` preview rail, and `audience` / `include_non_opt_in` on campaign detail only. |
+| v2.23 | 2026-12-16 | Added W-D80 and template/inbox polish: in-use banner names campaigns and opens Broadcasts, inbox disables media-header templates, inbox panes widen at `xl`, and inbox/template controls meet 44 px targets. |
+| v2.24 | 2026-12-16 | Contacts search is name/phone only, import results distinguish skipped and invalid rows, Settings gains an unsaved-changes guard and explicit credential clearing, and Contacts/Import/Settings controls meet 44 px targets; W32 `null` clearing semantics documented. |
+| v2.25 | 2026-12-16 | Overview and nav-badge polling pause while the tab is hidden, and overview error/health fallbacks keep actionable messages visible. |
+| v2.26 | 2026-12-16 | Restored rendered 44 px targets throughout WhatsApp admin despite compact density, enlarged template status tabs, fixed contacts detail definition-list semantics, and added Playwright target, overflow and axe coverage for all WhatsApp screens at five breakpoints plus 200% zoom. |
+| v2.28 | 2026-12-16 | Refined W-D81: the campaign preview now focuses on the message, collapsible operator-only button links, readiness and errors; audience counts, exclusions and campaign/template/audience/schedule details moved into the Review summary, and sample cards no longer repeat the filled message. |
+| v2.27 | 2026-12-16 | Added W-D81 and the campaign builder's recipient-facing preview: synced sample recipients, compact quick-reply/action buttons, operator-only resolved URL links, prominent final count with always-excluded breakdown, neutral readiness jump checklist, unavailable/retry preview error states, and a close-only mobile preview sheet. |
+| v2.29 | 2026-12-16 | Added W-D82: cancel no longer loses an in-flight send; a recipient already sent to is recorded as `sent` under the cancelled campaign. |
+| v2.30 | 2026-12-16 | Added W-D83: unmatched webhook status callbacks are recorded before answering `502`, keeping webhook receipt visible and redelivery intact. |
+| v2.31 | 2026-12-16 | Added W-D84: a campaign recipient still claimed after 10 minutes fails as `WA_SEND_UNKNOWN` instead of being sent again; a late success is still recorded. |
+| v2.32 | 2026-12-16 | Added W-D85: retry clears old delivery identity; late statuses never update a queued recipient. |
+| v2.33 | 2026-12-16 | Added W-D86: marketing frequency cap and unanswered count are counted on first delivery, not on send acceptance. |
+| v2.34 | 2026-12-16 | Added W-D87: campaign actions lock the campaign row so concurrent retry/cancel cannot leave queued rows in a cancelled campaign. |
+| v2.35 | 2026-12-16 | Added W-D88: contacts archived after a campaign snapshot are skipped with `CONTACT_ARCHIVED`. |
+| v2.36 | 2026-12-16 | Added W-D89: paused campaigns with nothing left to send complete instead of staying paused. |
+| v2.37 | 2026-12-16 | Added W-D90: scheduler jobs run only on the API instance holding a Postgres advisory lock. |
+| v2.38 | 2026-12-16 | Added W-D91: campaign webhook confirmation is per campaign, derived from recipient delivery outcomes. |
+| v2.39 | 2026-12-16 | Added W-D92: stale number-health data blocks campaign sends until refreshed. |
+| v2.40 | 2026-12-16 | Added W-D93: status webhooks use the Meta status timestamp instead of receipt time. |
+| v2.41 | 2026-12-16 | Added W-D94: `non_opt_in` excludes suppressed and marketing-excluded contacts. |
+| v2.42 | 2026-12-16 | Added W-D95: webhook failures mark a campaign `failed` when every recipient failed. |
+| v2.43 | 2026-12-16 | Added W-D96: failed recipients can be retried from `completed` and `failed` campaigns. |
+| v2.44 | 2026-12-20 | Updated template versioning (`W-D35`, `W-D51`): a new pending version coexists with the approved row, approval disables the old row, rejection restores a prior disabled row, and active campaigns/settings guard transitions. |
+| v2.45 | 2026-12-20 | Template builder preview is read-only with literal placeholders, a `Read-only preview` badge, and per-section `Preview` actions that highlight, scroll and open the mobile sheet at that section; builder sample-value inputs were removed (`W-D70`). |
+| v2.46 | 2026-12-20 | Added the template list preview (`W-D98`): every row and card opens the shared read-only device preview for the saved template, in a centred dialog or mobile sheet. |
+| v2.47 | 2026-12-20 | Changed the template list preview (`W-D98`) to a full-page read-only builder view with saved template fields and the device preview; step 1, save/submit and editing controls are omitted. |
+| v2.48 | 2026-12-20 | Clicking a template row or mobile card opens the list preview (`W-D98`); clicks on actions, links, fields and selected text are ignored, and the `Preview` button remains the keyboard trigger. |
+| v2.49 | 2026-12-20 | Added multi-brand accounts (`W-D99`): account-scoped data, per-account encrypted settings, account management screen, account context and callback keys, deactivation lifecycle and per-account jobs. |
+| v2.50 | 2026-12-21 | Added per-account audiences (`W-D100`): W45–W48 audience management and template assignment, selected-audience scoping across contacts/imports/templates/campaigns/inbox, unassigned contacts and templates, inactive-audience guards, dashboard breakdown, and updated API/SCHEMA/SCREENS/PRD/TECHNOLOGY/JOBS/DECISIONS. |
 | v1.8 | 2026-12-11 | Final pre-implementation pass: `W07` retired (29 routes), 10-minute claims and 1/2/4/8/16-minute retries, 3-second send gap, exact STOP/START and merged opt-in, partial imports, template submit ordering, daily-limit wait/auto-resume, media/retention rules, failed campaign, health staleness and input limits. |
 

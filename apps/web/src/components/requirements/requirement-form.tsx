@@ -3,9 +3,14 @@
 import type { RequirementCreateRequest, RequirementSummary } from '@rbm/contracts';
 import { useQuery } from '@tanstack/react-query';
 import Link from 'next/link';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 
 import { useLocationNames } from '@/lib/locations';
+import {
+  areaNotLaunchedMessage,
+  pincodeErrorMessage,
+  usePincodeResolution,
+} from '@/components/location/use-pincode-resolution';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { FormField } from '@/components/ui/form-field';
@@ -49,31 +54,10 @@ export function RequirementForm({
   const [districtId, setDistrictId] = useState(initial?.district.id ?? '');
   const [resolvedDistrict, setResolvedDistrict] = useState(initial?.district.name ?? '');
   const [resolvedState, setResolvedState] = useState('');
+  const [resolvedLaunched, setResolvedLaunched] = useState<boolean | null>(null);
   const [pincodeHint, setPincodeHint] = useState<string | null>(null);
+  const [pincodeError, setPincodeError] = useState<string | null>(null);
   const { stateNameById } = useLocationNames();
-
-  useEffect(() => {
-    const pin = (initial?.pincode ?? defaultPincode ?? '').trim();
-    if (pin === '' || !/^\d{6}$/.test(pin)) {
-      return;
-    }
-
-    let active = true;
-    void api.master
-      .pincode(pin)
-      .then((res) => {
-        if (!active) return;
-        setDistrictId(res.district.id);
-        setResolvedDistrict(res.district.name);
-        setResolvedState(res.state.name);
-        setPincodeHint(`${res.locality_name ? res.locality_name + ', ' : ''}${res.district.name}, ${res.state.name}${res.is_launched ? '' : ' (not launched yet)'}.`);
-      })
-      .catch(() => undefined);
-
-    return () => {
-      active = false;
-    };
-  }, [defaultPincode, initial?.pincode]);
   const [numberOfTeachers, setNumberOfTeachers] = useState(
     initial === undefined ? '' : String(initial.number_of_teachers),
   );
@@ -90,6 +74,62 @@ export function RequirementForm({
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [generalError, setGeneralError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const formRef = useRef<HTMLFormElement | null>(null);
+  const errorRef = useRef<HTMLDivElement | null>(null);
+  const pincodeLookup = usePincodeResolution(pincode);
+
+  function revealFirstError(): void {
+    window.setTimeout(() => {
+      const root = formRef.current;
+      const errorMessage = root?.querySelector<HTMLElement>('[id$="-error"]');
+
+      if (errorMessage !== null && errorMessage !== undefined) {
+        errorMessage.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        root
+          ?.querySelector<HTMLElement>('[aria-invalid="true"]:not([disabled])')
+          ?.focus({ preventScroll: true });
+        return;
+      }
+
+      errorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 0);
+  }
+
+  useEffect(() => {
+    const result = pincodeLookup.result;
+    if (result === undefined) {
+      return;
+    }
+
+    setDistrictId(result.district.id);
+    setResolvedDistrict(result.district.name);
+    setResolvedState(result.state.name);
+    setResolvedLaunched(result.is_launched);
+    setPincodeError(null);
+    setPincodeHint(
+      result.is_launched
+        ? `${result.locality_name ? result.locality_name + ', ' : ''}${result.district.name}, ${result.state.name}.`
+        : areaNotLaunchedMessage(result.district.name),
+    );
+
+    if (!result.is_launched) {
+      setCreateStatus((current) => (current === 'open' ? 'draft' : current));
+    }
+  }, [pincodeLookup.result]);
+
+  useEffect(() => {
+    const error = pincodeLookup.error;
+    if (error === null || error === undefined) {
+      return;
+    }
+
+    setPincodeError(pincodeErrorMessage(error, pincode.trim()));
+    setPincodeHint(null);
+    setResolvedLaunched(null);
+    setDistrictId('');
+    setResolvedDistrict('');
+    setResolvedState('');
+  }, [pincodeLookup.error, pincode]);
 
   const subjectsQuery = useQuery({
     queryKey: ['master', 'subjects'],
@@ -115,10 +155,18 @@ export function RequirementForm({
       next.class_id = 'Choose a class.';
     }
 
-    if (!/^d{6}$/.test(pincode.trim())) {
+    if (!/^\d{6}$/.test(pincode.trim())) {
       next.pincode = 'Enter a valid 6-digit PIN code.';
+    } else if (pincodeError !== null) {
+      next.pincode = pincodeError;
     } else if (districtId === '') {
       next.pincode = next.pincode ?? 'Resolve the PIN to lock district.';
+    } else if (
+      resolvedLaunched === false &&
+      ((mode === 'create' && createStatus === 'open') ||
+        (mode === 'edit' && initial?.status === 'open' && districtId !== initial.district.id))
+    ) {
+      next.pincode = `${areaNotLaunchedMessage(resolvedDistrict)} Save this requirement as a draft or choose a PIN in a launched district.`;
     }
 
     if (!Number.isInteger(seats) || seats <= 0) {
@@ -136,6 +184,7 @@ export function RequirementForm({
     setErrors(next);
 
     if (Object.keys(next).length > 0) {
+      revealFirstError();
       return null;
     }
 
@@ -182,13 +231,20 @@ export function RequirementForm({
       } else {
         setGeneralError('The requirement could not be saved. Try again.');
       }
+
+      revealFirstError();
     } finally {
       setSubmitting(false);
     }
   }
 
   return (
-    <form className="space-y-6" noValidate onSubmit={(event) => void handleSubmit(event)}>
+    <form
+      ref={formRef}
+      className="space-y-6"
+      noValidate
+      onSubmit={(event) => void handleSubmit(event)}
+    >
       {disabled ? (
         <Alert variant="warning" title="Editing is unavailable">
           {disabledReason ?? 'This requirement cannot be changed in its current state.'}
@@ -196,9 +252,11 @@ export function RequirementForm({
       ) : null}
 
       {generalError !== null ? (
-        <Alert variant="error" title="Could not save the requirement">
-          {generalError}
-        </Alert>
+        <div ref={errorRef}>
+          <Alert variant="error" title="Could not save the requirement">
+            {generalError}
+          </Alert>
+        </div>
       ) : null}
 
       <div className="grid gap-5 md:grid-cols-2">
@@ -249,7 +307,7 @@ export function RequirementForm({
         <FormField
           id="requirement-pincode"
           label="PIN code *"
-          error={errors.pincode}
+          error={errors.pincode ?? pincodeError ?? undefined}
           hint={pincodeHint ?? 'Enter the 6-digit posting PIN. State and district lock from it.'}
         >
           <Input
@@ -258,25 +316,36 @@ export function RequirementForm({
             value={pincode}
             disabled={disabled}
             onChange={(event) => {
-              setPincode(event.target.value.replace(/\D/g, '').slice(0, 6));
+              const value = event.target.value.replace(/\D/g, '').slice(0, 6);
+              setPincode(value);
+              setPincodeError(null);
+              setResolvedLaunched(null);
               setDistrictId('');
               setResolvedDistrict('');
               setResolvedState('');
               setPincodeHint(null);
+              setErrors((current) => {
+                if (!('pincode' in current)) {
+                  return current;
+                }
+                const nextErrors = { ...current };
+                delete nextErrors.pincode;
+                return nextErrors;
+              });
             }}
-            onBlur={async () => {
+            onBlur={() => {
               const pin = pincode.trim();
-              if (!pin) { setPincodeHint(null); return; }
-              if (!/^\d{6}$/.test(pin)) { setPincodeHint('Enter a valid 6-digit PIN.'); return; }
-              try {
-                const res = await api.master.pincode(pin);
-                setDistrictId(res.district.id);
-                setResolvedDistrict(res.district.name);
-                setResolvedState(res.state.name);
-                setPincodeHint(`${res.locality_name ? res.locality_name + ', ' : ''}${res.district.name}, ${res.state.name}${res.is_launched ? '' : ' (not launched yet)'}.`);
-              } catch (err) {
-                setPincodeHint(err instanceof Error ? err.message : 'PIN not found.');
+              if (pin === '') {
+                setPincodeError(null);
+                setPincodeHint(null);
+                return;
               }
+              if (!/^\d{6}$/.test(pin)) {
+                setPincodeError('Enter a valid 6-digit PIN.');
+                setPincodeHint(null);
+                return;
+              }
+              void pincodeLookup.refetch();
             }}
             placeholder="e.g. 110001"
           />
@@ -394,7 +463,7 @@ export function RequirementForm({
               onChange={(event) => setCreateStatus(event.target.value as 'draft' | 'open')}
             >
               <option value="draft">Save as draft</option>
-              <option value="open" disabled={!canPublish}>
+              <option value="open" disabled={!canPublish || resolvedLaunched === false}>
                 Publish now
               </option>
             </Select>

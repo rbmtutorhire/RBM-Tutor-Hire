@@ -182,7 +182,11 @@ export function ManageTagsDialog({
     setEditing({ tag, value: tag });
   }
 
-  function startDetails(tag: string, color: WhatsappTagColor | null, description: string | null): void {
+  function startDetails(
+    tag: string,
+    color: WhatsappTagColor | null,
+    description: string | null,
+  ): void {
     setEditing(null);
     setDeleting(null);
     setMerge(null);
@@ -353,6 +357,7 @@ export function ManageTagsDialog({
             </p>
             <Button
               type="button"
+              className="min-h-11"
               loading={createMutation.isPending}
               disabled={createMutation.isPending}
               leadingIcon={<Plus aria-hidden="true" className="size-4" />}
@@ -398,7 +403,12 @@ export function ManageTagsDialog({
         ) : tagsQuery.isError ? (
           <div className="space-y-3">
             <p className="text-sm text-ink-secondary">Tags could not be loaded.</p>
-            <Button type="button" variant="outline" onClick={() => void tagsQuery.refetch()}>
+            <Button
+              type="button"
+              variant="outline"
+              className="min-h-11"
+              onClick={() => void tagsQuery.refetch()}
+            >
               Retry
             </Button>
           </div>
@@ -439,6 +449,7 @@ export function ManageTagsDialog({
                           <Button
                             type="button"
                             size="sm"
+                            className="min-h-11"
                             loading={mutation.isPending}
                             disabled={mutation.isPending}
                             onClick={confirmMerge}
@@ -449,6 +460,7 @@ export function ManageTagsDialog({
                             type="button"
                             variant="outline"
                             size="sm"
+                            className="min-h-11"
                             disabled={mutation.isPending}
                             onClick={() => {
                               setMerge(null);
@@ -494,6 +506,7 @@ export function ManageTagsDialog({
                           <Button
                             type="button"
                             size="sm"
+                            className="min-h-11"
                             loading={mutation.isPending}
                             disabled={mutation.isPending}
                             onClick={saveRename}
@@ -504,6 +517,7 @@ export function ManageTagsDialog({
                             type="button"
                             variant="outline"
                             size="sm"
+                            className="min-h-11"
                             disabled={mutation.isPending}
                             onClick={() => {
                               setEditing(null);
@@ -574,6 +588,7 @@ export function ManageTagsDialog({
                         <Button
                           type="button"
                           size="sm"
+                          className="min-h-11"
                           loading={mutation.isPending}
                           disabled={mutation.isPending}
                           onClick={saveDetails}
@@ -584,6 +599,7 @@ export function ManageTagsDialog({
                           type="button"
                           variant="outline"
                           size="sm"
+                          className="min-h-11"
                           disabled={mutation.isPending}
                           onClick={() => {
                             setDetails(null);
@@ -614,6 +630,7 @@ export function ManageTagsDialog({
                             type="button"
                             variant="danger"
                             size="sm"
+                            className="min-h-11"
                             disabled={onArchiveTag === undefined}
                             leadingIcon={<Archive aria-hidden="true" className="size-4" />}
                             onClick={() => {
@@ -631,6 +648,7 @@ export function ManageTagsDialog({
                             type="button"
                             variant="danger"
                             size="sm"
+                            className="min-h-11"
                             loading={mutation.isPending}
                             disabled={mutation.isPending}
                             onClick={() =>
@@ -644,6 +662,7 @@ export function ManageTagsDialog({
                           type="button"
                           variant="outline"
                           size="sm"
+                          className="min-h-11"
                           disabled={mutation.isPending}
                           onClick={() => {
                             setDeleting(null);
@@ -682,13 +701,10 @@ export function ManageTagsDialog({
                           type="button"
                           variant="ghost"
                           size="sm"
+                          className="min-h-11"
                           aria-label={`Edit details for tag ${suggestion.tag}`}
                           onClick={() =>
-                            startDetails(
-                              suggestion.tag,
-                              suggestion.color,
-                              suggestion.description,
-                            )
+                            startDetails(suggestion.tag, suggestion.color, suggestion.description)
                           }
                         >
                           <Settings2 aria-hidden="true" className="size-4" />
@@ -698,6 +714,7 @@ export function ManageTagsDialog({
                           type="button"
                           variant="ghost"
                           size="sm"
+                          className="min-h-11"
                           aria-label={`Rename tag ${suggestion.tag}`}
                           onClick={() => startEditing(suggestion.tag)}
                         >
@@ -708,6 +725,7 @@ export function ManageTagsDialog({
                           type="button"
                           variant="ghost"
                           size="sm"
+                          className="min-h-11"
                           aria-label={`Delete tag ${suggestion.tag}`}
                           onClick={() => confirmDelete(suggestion.tag)}
                         >
@@ -725,8 +743,8 @@ export function ManageTagsDialog({
 
         <p className="text-xs text-ink-muted">
           Rename: if the new name already exists, you confirm a merge first. Delete: removes the tag
-          from all contacts. Past imports still show the original tags. Tags with active contacts must
-          be archived or renamed first.
+          from all contacts. Past imports still show the original tags. Tags with active contacts
+          must be archived or renamed first.
         </p>
       </div>
     </FilterSheet>

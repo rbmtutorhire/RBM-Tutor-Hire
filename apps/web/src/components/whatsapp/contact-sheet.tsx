@@ -1,6 +1,10 @@
 'use client';
 
-import type { WhatsappContactDetail, WhatsappContactUpdate, WhatsappTagColor } from '@rbm/contracts';
+import type {
+  WhatsappContactDetail,
+  WhatsappContactUpdate,
+  WhatsappTagColor,
+} from '@rbm/contracts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { X } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
@@ -15,7 +19,10 @@ import { Spinner } from '@/components/ui/spinner';
 import { useSnackbar } from '@/components/ui/snackbar';
 import { ContactTagsDialog } from '@/components/whatsapp/contact-tags-dialog';
 import { tagChipClasses, tagDotClasses } from '@/components/whatsapp/tag-color';
+import { useWhatsappAccount } from '@/components/whatsapp/whatsapp-account-provider';
 import { api, ApiError, fieldErrors } from '@/lib/api-client';
+import { revealFirstError } from '@/lib/form-feedback';
+import { whatsappQueryKey } from '@/lib/whatsapp-query-keys';
 
 const dateFormatter = new Intl.DateTimeFormat('en-IN', {
   dateStyle: 'medium',
@@ -31,6 +38,7 @@ const suppressionReasons = [
 type SuppressionReason = (typeof suppressionReasons)[number]['value'];
 
 interface ContactFormState {
+  audience_id: string;
   full_name: string;
   email: string;
   city: string;
@@ -54,6 +62,7 @@ function errorMessage(error: unknown): string | null {
 
 function detailToForm(detail: WhatsappContactDetail): ContactFormState {
   return {
+    audience_id: detail.audience_id ?? '',
     full_name: detail.full_name ?? '',
     email: detail.email ?? '',
     city: detail.city ?? '',
@@ -63,8 +72,10 @@ function detailToForm(detail: WhatsappContactDetail): ContactFormState {
 export function ContactSheet({ contactId, onClose }: { contactId: string; onClose: () => void }) {
   const queryClient = useQueryClient();
   const { success } = useSnackbar();
+  const { audiences, refreshAudiences } = useWhatsappAccount();
   const titleId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   const [form, setForm] = useState<ContactFormState | null>(null);
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
@@ -75,7 +86,7 @@ export function ContactSheet({ contactId, onClose }: { contactId: string; onClos
   const [suppressionError, setSuppressionError] = useState<string | null>(null);
 
   const detailQuery = useQuery({
-    queryKey: ['admin', 'whatsapp', 'contact', contactId],
+    queryKey: whatsappQueryKey('contact', contactId),
     queryFn: () => api.admin.whatsapp.contacts.get(contactId),
   });
 
@@ -148,10 +159,12 @@ export function ContactSheet({ contactId, onClose }: { contactId: string; onClos
     onSuccess: async () => {
       success('Contact updated');
       await Promise.all([
+        refreshAudiences(),
         queryClient.invalidateQueries({ queryKey: ['admin', 'whatsapp', 'contacts'] }),
         queryClient.invalidateQueries({
           queryKey: ['admin', 'whatsapp', 'contact', contactId],
         }),
+        queryClient.invalidateQueries({ queryKey: ['admin', 'whatsapp', 'conversations'] }),
       ]);
     },
     onError: (error) => setFormErrors(fieldErrors(error)),
@@ -255,11 +268,18 @@ export function ContactSheet({ contactId, onClose }: { contactId: string; onClos
     }
 
     updateMutation.mutate({
+      ...(form.audience_id === '' ? {} : { audience_id: form.audience_id }),
       full_name: name === '' ? null : name,
       email: email === '' ? null : email,
       city: form.city.trim() === '' ? null : form.city.trim(),
     });
   }
+
+  useEffect(() => {
+    if (Object.keys(formErrors).length > 0 || updateMutation.isError) {
+      revealFirstError(contentRef.current);
+    }
+  }, [formErrors, updateMutation.isError]);
 
   const detail = detailQuery.data;
   const updateError = errorMessage(updateMutation.error);
@@ -294,14 +314,14 @@ export function ContactSheet({ contactId, onClose }: { contactId: string; onClos
             ref={closeRef}
             type="button"
             aria-label="Close contact"
-            className="-m-1.5 inline-flex size-8 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-subtle hover:text-ink"
+            className="-m-1.5 inline-flex size-11 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-subtle hover:text-ink"
             onClick={onClose}
           >
             <X aria-hidden="true" className="size-3.5" />
           </button>
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto p-3.5">
+        <div ref={contentRef} className="min-h-0 flex-1 overflow-y-auto p-3.5">
           {detailQuery.isPending ? (
             <div className="flex justify-center py-12">
               <Spinner className="size-5" />
@@ -313,7 +333,7 @@ export function ContactSheet({ contactId, onClose }: { contactId: string; onClos
                 type="button"
                 variant="outline"
                 size="sm"
-                className="mt-2 min-h-8 text-[11px]"
+                className="mt-2 min-h-11 text-[11px]"
                 onClick={() => void detailQuery.refetch()}
               >
                 Retry
@@ -366,12 +386,51 @@ export function ContactSheet({ contactId, onClose }: { contactId: string; onClos
                   Profile
                 </h3>
                 <FormField id="contact-phone" label="Phone">
-                  <Input id="contact-phone" className="h-8 text-xs" value={detail.phone_e164} readOnly disabled />
+                  <Input
+                    id="contact-phone"
+                    className="h-11 text-xs"
+                    value={detail.phone_e164}
+                    readOnly
+                    disabled
+                  />
+                </FormField>
+                <FormField
+                  id="contact-audience"
+                  label="Audience"
+                  error={formErrors.audience_id}
+                  hint="Moving a contact also moves its inbox conversations. Historical campaigns keep their original audience."
+                >
+                  <Select
+                    id="contact-audience"
+                    className="h-11 text-xs"
+                    value={form.audience_id}
+                    disabled={updateMutation.isPending}
+                    onChange={(event) => updateForm('audience_id', event.target.value)}
+                  >
+                    {form.audience_id === '' ? (
+                      <option value="">Unassigned until you choose an audience</option>
+                    ) : null}
+                    {audiences
+                      .filter(
+                        (audience) =>
+                          audience.is_active || audience.audience_id === form.audience_id,
+                      )
+                      .map((audience) => (
+                        <option
+                          key={audience.audience_id}
+                          value={audience.audience_id}
+                          disabled={!audience.is_active}
+                        >
+                          {audience.name}
+                          {audience.is_active ? '' : ' (inactive)'}
+                        </option>
+                      ))}
+                  </Select>
                 </FormField>
                 <FormField id="contact-name" label="Full name" error={formErrors.full_name}>
                   <Input
                     id="contact-name"
-                    className="h-8 text-xs"
+                    className="h-11 text-xs"
                     value={form.full_name}
                     maxLength={100}
                     onChange={(event) => updateForm('full_name', event.target.value)}
@@ -381,7 +440,7 @@ export function ContactSheet({ contactId, onClose }: { contactId: string; onClos
                   <FormField id="contact-email" label="Email" optional error={formErrors.email}>
                     <Input
                       id="contact-email"
-                      className="h-8 text-xs"
+                      className="h-11 text-xs"
                       type="email"
                       value={form.email}
                       onChange={(event) => updateForm('email', event.target.value)}
@@ -390,7 +449,7 @@ export function ContactSheet({ contactId, onClose }: { contactId: string; onClos
                   <FormField id="contact-city" label="City" optional error={formErrors.city}>
                     <Input
                       id="contact-city"
-                      className="h-8 text-xs"
+                      className="h-11 text-xs"
                       value={form.city}
                       maxLength={120}
                       onChange={(event) => updateForm('city', event.target.value)}
@@ -406,7 +465,7 @@ export function ContactSheet({ contactId, onClose }: { contactId: string; onClos
                       type="button"
                       variant="outline"
                       size="sm"
-                      className="min-h-8 text-[11px]"
+                      className="min-h-11 text-[11px]"
                       aria-haspopup="dialog"
                       aria-labelledby="contact-tags-label"
                       onClick={() => setTagsOpen(true)}
@@ -437,7 +496,7 @@ export function ContactSheet({ contactId, onClose }: { contactId: string; onClos
                 <Button
                   type="button"
                   size="sm"
-                  className="min-h-8 text-[11px]"
+                  className="min-h-11 text-[11px]"
                   loading={updateMutation.isPending}
                   disabled={updateMutation.isPending}
                   onClick={handleSave}
@@ -458,7 +517,7 @@ export function ContactSheet({ contactId, onClose }: { contactId: string; onClos
                       type="button"
                       variant="outline"
                       size="sm"
-                      className="min-h-8 text-[11px]"
+                      className="min-h-11 text-[11px]"
                       onClick={() => setOptInOpen(true)}
                       disabled={optInMutation.isPending}
                     >
@@ -470,7 +529,7 @@ export function ContactSheet({ contactId, onClose }: { contactId: string; onClos
                       type="button"
                       variant="outline"
                       size="sm"
-                      className="min-h-8 text-[11px]"
+                      className="min-h-11 text-[11px]"
                       loading={clearSuppressionMutation.isPending}
                       onClick={() => clearSuppressionMutation.mutate()}
                     >
@@ -481,7 +540,7 @@ export function ContactSheet({ contactId, onClose }: { contactId: string; onClos
                       type="button"
                       variant="danger"
                       size="sm"
-                      className="min-h-8 text-[11px]"
+                      className="min-h-11 text-[11px]"
                       onClick={() => {
                         setSuppressionReason('manual');
                         setSuppressionError(null);
@@ -535,7 +594,9 @@ export function ContactSheet({ contactId, onClose }: { contactId: string; onClos
               <section className="space-y-2 border-t border-line pt-3.5">
                 <h3 className="text-xs font-semibold text-ink">Campaign history</h3>
                 {detail.campaign_history.length === 0 ? (
-                  <p className="text-[11px] text-ink-secondary">This contact has no campaign sends.</p>
+                  <p className="text-[11px] text-ink-secondary">
+                    This contact has no campaign sends.
+                  </p>
                 ) : (
                   <ul className="space-y-1.5">
                     {detail.campaign_history.map((recipient) => (
@@ -630,7 +691,10 @@ export function ContactTag({
         color,
       )}`}
     >
-      <span aria-hidden="true" className={`inline-block size-2 rounded-full ${tagDotClasses(color)}`} />
+      <span
+        aria-hidden="true"
+        className={`inline-block size-2 rounded-full ${tagDotClasses(color)}`}
+      />
       {children}
     </span>
   );

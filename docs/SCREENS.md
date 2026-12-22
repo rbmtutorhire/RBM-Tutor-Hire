@@ -1,10 +1,10 @@
 # Screens Specification
 
-Version: Final v1.9 (2026-12-10)
+Version: Final v2.0 (2026-12-18)
 
 | Field | Value |
 | --- | --- |
-| Status | Final v1.9. This document owns the Phase 1 screen inventory, route areas, role gates, screen states and screen-to-API mapping. |
+| Status | Final v2.0. This document owns the Phase 1 screen inventory, route areas, role gates, screen states and screen-to-API mapping. |
 | Scope | Public, auth, teacher, school, admin and shared operational screens for the Phase 1 web app. |
 | One line | The server decides access; screens expose only what the role may read; a missing API surface is a gap, never a reason to invent a screen or action. |
 | Authority | `docs/API.md` owns routes, guards, payloads and errors. `docs/PERMISSIONS.md` owns role scopes and projections. This document owns screen composition and navigation. |
@@ -463,7 +463,7 @@ The wizard is linear on first completion but every saved section is resumable. S
 | `SCR-T-04` | Track responses | 8.3 filtered client-side | Interested, not interested, waiting, later neutral stages | No raw pipeline names; no school identity pre-joined |
 | `SCR-T-05` | Interview response | 8.6 | Date, time, mode, notes, status | Only at `interview_scheduled`; no school name |
 | `SCR-T-06` | Joined jobs and money | 8.3, 9.6, 9.7, 9.11, 9.12 | School name, joined date, salary, commission, invoice | Own only; no other teacher data |
-| `SCR-T-07` | Guided onboarding wizard | 5.1, 5.2-5.4, 5.11b, 5.21, 5.22, 5.7, 5.27, 5.28 | Dedicated shell; mobile verification, base, per-class subject accordion, qualification details, locations (district multi-select plus optional home PIN that resolves and locks state/district), documents, agreement, full review; compact progress; save-and-exit; `current_step` resume | No fabricated percentage; no school or admin fields; save-and-resume at every step; every selected class needs at least one subject; qualification details required |
+| `SCR-T-07` | Guided onboarding wizard | 5.1, 5.2-5.4, 5.11b, 5.21, 5.22, 5.7, 5.27, 5.28 | Dedicated shell; mobile verification, base, per-class subject accordion, qualification details, locations (active launched district multi-select plus required home address and home PIN that resolves and locks state/district), documents, agreement, full review; compact progress; save-and-exit; `current_step` resume | No fabricated percentage; no school or admin fields; save-and-resume at every step; every selected class needs at least one subject; qualification details required |
 | `SCR-T-08` | Document manager | 5.25, 5.26, 5.5, 5.6 | Photo, qualification certificate, resume, current status, upload progress, preview, retry, replace | No Aadhaar; no download; no per-document verification; no `storage_key` |
 | `SCR-T-09` | Agreement | 5.21, 5.22 | Terms text, band, rate, minimum INR 6,000, payer, retention rules | Must accept before submit; no version history |
 | `SCR-T-10` | Commissions | 9.6, 9.7 | Rate, amount, status, eligibility flags, school after joined | Own only; no other teacher data |
@@ -586,7 +586,7 @@ School-side stages must not be shown as a pipeline. They are neutral “In progr
 | `SCR-A-01` | Operations landing | Read 6.2, 7.1, 8.2, 9.1, 9.9 | Requirement, pipeline, pending, commission and invoice counts | No aggregate; no failed notifications; no “today” filter |
 | `SCR-A-02` | Teacher approvals | 7.1-7.4, 7.12, 7.13 | Server-side pending queue, oldest-first, contact, submitted time, SLA age, document metadata, preview, bulk approve, bulk reject with one reason | No client-side pending filter; no document download; no per-document verification |
 | `SCR-A-03` | Teacher search and pool | 7.1 | Name, mobile, email, state → district → area (home PIN), class then class-filtered subject, approval status, submitted time | No qualification or salary-expectation filters; no sourced pool; class + subject means an exact teaching pair |
-| `SCR-A-04` | Teacher detail | 7.2-7.6, 7.13 | Summary, subjects grouped by class, contact, documents with preview, checklist, strikes, history, rejection reason | No delete; no document download; no per-document verify |
+| `SCR-A-04` | Teacher detail | 7.2-7.6, 7.13 | Summary, subjects grouped by class, contact, commute districts, home address and home PIN, documents with preview, checklist, strikes, history, rejection reason | No delete; no document download; no per-document verify |
 | `SCR-A-05` | School list | 7.7 | Name, state → district → area (PIN) filter, board, approval, submitted time and status | No bulk actions; no draft requirements |
 | `SCR-A-06` | School detail and verification | 7.8-7.11, 5.36 | School, verified contacts, documents and preview, verification history, published requirements, backlog, block reason | No school profile edit; no per-document verification; no draft requirements |
 | `SCR-A-07` | Requirements | 6.2, 6.4, 6.5 | All published requirements, school, status, state → district → area (PIN) filter derived from the requirement's school | No admin create; no draft requirements; no today filter |
@@ -860,7 +860,7 @@ Hard rules:
 
 | Document | Version | Role |
 | --- | --- | --- |
-| `docs/SCREENS.md` | v1.9 | This document |
+| `docs/SCREENS.md` | v2.0 | This document |
 | `docs/UI_DESIGN.md` | v1.6 | Visual system and component styling |
 | `docs/API.md` | 127 endpoint ids (126 live) | Routes, guards, payloads and errors |
 | `docs/PERMISSIONS.md` | v1.7 | Role scopes and projections |
@@ -880,6 +880,7 @@ Hard rules:
 
 | Version | Date | Change |
 | --- | --- | --- |
+| v2.0 (PIN and launch hardening) | 2026-12-18 | Teacher onboarding locations now offer launched districts only and require a home address plus an active home PIN that resolves and locks state/district (`SCR-T-07`); admin teacher detail shows commute districts, home address and home PIN (`SCR-A-04`). Admin master districts show launch status and allow toggling `is_launched`; school requirement publish/move is gated to launched districts; master PIN lookups and district lists enforce active/launch rules. Adds scroll-to-first-error focus behavior on long forms. No route, field or permission was invented. |
 | v1.9 (admin area filters) | 2026-12-10 | Admin teacher, school and requirement lists now use the state → district → area (PIN) filter: `SCR-A-03` sends `home_pincode` (7.1), `SCR-A-05` sends `pincode` (7.7), and `SCR-A-07` sends `pincode` derived from the requirement's school (6.2). No route was added; the new `pincode` filters were added to the documented list endpoints. |
 | v1.8 (area picker) | 2026-12-10 | School location (`SCR-S-09`, `SCR-S-13`) is now state → district → area (PIN) using the new district-PIN read (5.11b). District options show launched districts, with all Delhi districts always shown. No new screen or role was added. |
 | v1.7 (admin master filters) | 2026-12-06 | Added server-side search, status, district state, qualification category and pagination to `SCR-A-18`, plus grouped class-subject mappings. Updated shared references to `API.md` 125 endpoint ids, `PERMISSIONS.md` v1.7 and `UI_DESIGN.md` v1.5. No route or field was invented. |

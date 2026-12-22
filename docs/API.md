@@ -8,7 +8,7 @@
 | Status | Final v1.5 (admin master filters 2026-12-06; admin master data 2026-12-06; school onboarding and verification gate 2026-12-06; exact teacher class-subject pairs 2026-12-06; onboarding completion and review loop 2026-12-05; custom auth aligned 2026-11-30; signup/legal aligned 2026-12-01) — API source of truth for routes, guards, payloads, projections and errors. Custom auth supersedes the Supabase-era auth section; Prisma Migrate owns go-forward schema with v9 as the baseline. |
 | Owner | [owner — fill at sign-off] |
 | Reviewers | [team — fill at sign-off] |
-| Last change | 2026-12-10 — pincode area picker: added `GET /v1/master/pincodes?district_id=` (endpoint 127), aligned the PIN-resolve response to the nested contract, and added admin area filters (`home_pincode` on `/v1/admin/teachers`, `pincode` on `/v1/admin/schools`); 127 ids, 126 live operations (endpoint 23 is reserved) |
+| Last change | 2026-12-18 — added `launched_only=true` to `GET /v1/master/districts` (5.11) so onboarding selectors can hide active unlaunched districts on the server; teacher onboarding locations now require `home_pincode` and `address` (5.4); 2026-12-10 — pincode area picker: added `GET /v1/master/pincodes?district_id=` (endpoint 127), aligned the PIN-resolve response to the nested contract, and added admin area filters (`home_pincode` on `/v1/admin/teachers`, `pincode` on `/v1/admin/schools`); 127 ids, 126 live operations (endpoint 23 is reserved) |
 
 **One line:** REST/JSON over HTTPS, 127 endpoint ids (126 live), custom auth, three roles, teacher-paid commission, asynchronous outbox notifications, and no school-facing money surface.
 
@@ -564,14 +564,14 @@ School documents are optional verification evidence. Only the current document o
 | 7 | GET | `/v1/me` | any | Own profile. |
 | 8 | PUT | `/v1/me/teacher/base` | teacher | Teacher base details. |
 | 9 | PUT | `/v1/me/teacher/domain` | teacher | Subjects, classes, qualifications. |
-| 10 | PUT | `/v1/me/teacher/locations` | teacher | 1-10 districts. |
+| 10 | PUT | `/v1/me/teacher/locations` | teacher | 1-10 districts, home address and home PIN. |
 | 11 | POST | `/v1/me/teacher/documents/upload-url` | teacher | Mint a presigned upload. |
 | 12 | POST | `/v1/me/teacher/documents` | teacher | Record an uploaded document. |
 | 13 | POST | `/v1/me/teacher/complete` | teacher | Complete the profile; move to pending. |
 | 14 | PUT | `/v1/me/school/profile` | school | School profile. |
 | 15 | POST | `/v1/me/school/complete` | school | Complete the school profile; move to pending. |
 | 16 | GET | `/v1/master/states` | any | States. |
-| 17 | GET | `/v1/master/districts` | any | Districts, optionally by state. |
+| 17 | GET | `/v1/master/districts` | any | Districts, optionally by state or `launched_only`. |
 | 18 | GET | `/v1/master/subjects` | any | Subjects. |
 | 19 | GET | `/v1/master/classes` | any | Classes. |
 | 20 | GET | `/v1/master/qualifications` | any | Qualifications. |
@@ -1055,12 +1055,14 @@ Until a teacher submits 5.7 (`submitted_for_review_at` set) or a school submits 
 | Field | Type | Required | Rule |
 | --- | --- | --- | --- |
 | `district_ids` | uuid[] | yes | 1–10 unique districts, across any states. |
+| `home_pincode` | string | yes | 6-digit Indian PIN. Must exist in `pincodes`; stored as `teachers.home_pincode`. |
+| `address` | string | yes | Home address, 1–1000 characters; stored as `teachers.address`. |
 
-**Success:** `200` with the updated Teacher summary.
+**Success:** `200` with the updated Teacher summary (`address` and `home_pincode` included).
 
-**Errors:** `400 VALIDATION_ERROR` for zero, more than 10, duplicates or unknown ids; `409 TEACHER_DELETED`.
+**Errors:** `400 VALIDATION_ERROR` for zero, more than 10, duplicates or unknown district ids; a malformed or unknown `home_pincode` (unknown PIN error: `We couldn't find PIN code {pincode}. Check the 6 digits and try again.`); or a missing/too-long `address`; `409 TEACHER_DELETED`.
 
-**Notes:** the database allows more than 10; the service enforces the limit. Matching is district-level only.
+**Notes:** the database allows more than 10 districts; the service enforces the limit. Matching is district-level only. The teacher's home address and PIN are coarse profile location data and are not used for matching.
 
 ### 5.5 `POST /v1/me/teacher/documents/upload-url` — mint a private upload URL
 
@@ -1105,7 +1107,7 @@ Until a teacher submits 5.7 (`submitted_for_review_at` set) or a school submits 
 
 **Success:** `200` with `{ profile_completed: true, approval_status: "pending" }`.
 
-**Errors:** `400 VALIDATION_ERROR` if required profile sections are missing; `409 AGREEMENT_REQUIRED`; `409 TEACHER_DELETED`.
+**Errors:** `400 VALIDATION_ERROR` if required profile sections are missing (including `address` and `home_pincode` from 5.4); `409 AGREEMENT_REQUIRED`; `409 TEACHER_DELETED`.
 
 **Writes:** `teachers.profile_completed = true`, `teachers.submitted_for_review_at = now()`, `teachers.approval_status = 'pending'`, `teachers.rejection_reason = NULL`, and `teachers.current_step` to the review/status step. It does not approve the teacher and does not add them to the admin pool or make them requestable. A `rejected` teacher may correct the profile and call this again to return to `pending`; a `draft` teacher uses the same path. A resubmission writes a `teacher_verification_history` row and records a `resubmitted` onboarding event.
 
@@ -1157,11 +1159,11 @@ Until a teacher submits 5.7 (`submitted_for_review_at` set) or a school submits 
 
 ### 5.11 `GET /v1/master/districts` - districts
 
-**Role:** any authenticated role. **Endpoint:** 17. Optional query `state_id`.
+**Role:** any authenticated role. **Endpoint:** 17. Optional query `state_id` and `launched_only` (`true` or `false`).
 
-**Success:** `200` with `data: { items: [{ id, state_id, name, is_launched }] }`. Bounded reference list; no pagination object.
+**Success:** `200` with `data: { items: [{ id, state_id, name, is_launched }] }`. Active districts only. When `launched_only=true`, active but unlaunched districts (`is_launched = false`) are excluded. Bounded reference list; no pagination object.
 
-**Errors:** `400 VALIDATION_ERROR` for a malformed `state_id`.
+**Errors:** `400 VALIDATION_ERROR` for a malformed `state_id` or `launched_only`.
 
 ### 5.11a `GET /v1/master/pincodes/{pincode}` - resolve PIN
 
@@ -1169,7 +1171,9 @@ Until a teacher submits 5.7 (`submitted_for_review_at` set) or a school submits 
 
 **Success:** `200` with `data: { pincode, state: { id, name }, district: { id, name, state_id }, locality_name, is_launched }`.
 
-**Errors:** `400 VALIDATION_ERROR` for a malformed PIN (must be 6 digits); `404 NOT_FOUND` when the PIN is not in the master.
+**Errors:** `400 VALIDATION_ERROR` for a malformed PIN (must be 6 digits); `404 NOT_FOUND` when the PIN is not in the master (message: `We couldn't find PIN code {pincode}. Check the 6 digits and try again.`).
+
+**Notes:** a real PIN in a district with `is_launched = false` still returns `200` with `is_launched: false`; the client shows `We are not launched in {district} yet.` and does not treat it as an error.
 
 ### 5.11b `GET /v1/master/pincodes` - district PINs
 
@@ -1597,7 +1601,7 @@ There is no commission or payout guard on the school side: the school is never c
 
 **Success:** `201` with `{ id, status }`, where `status` is the created value.
 
-**Errors:** `400 VALIDATION_ERROR`; `403 FORBIDDEN`; `404 NOT_FOUND` for an unknown subject or class; `400 VALIDATION_ERROR` for an unknown or malformed PIN; `409 SCHOOL_BLOCKED`; `409 SCHOOL_NOT_VERIFIED` when `status = "open"` and the school is not approved.
+**Errors:** `400 VALIDATION_ERROR`; `403 FORBIDDEN`; `404 NOT_FOUND` for an unknown subject or class; `400 VALIDATION_ERROR` for an unknown or malformed PIN (unknown PIN error: `We couldn't find PIN code {pincode}. Check the 6 digits and try again.`); `409 SCHOOL_BLOCKED`; `409 SCHOOL_NOT_VERIFIED` when `status = "open"` and the school is not approved; `409 DISTRICT_NOT_LAUNCHED` when `status = "open"` and the resolved PIN's district has `is_launched = false`.
 
 **Writes:** `requirements` with `school_id` from the token, `district_id` derived from `pincode`, and `source_count = 0`. A `draft` row is owner-only and does not enqueue an admin notification. An `open` row enqueues `admin_new_requirement` to admins.
 
@@ -1633,7 +1637,7 @@ There is no commission or payout guard on the school side: the school is never c
 
 **Success:** `200` with the updated Requirement projection.
 
-**Errors:** `400 VALIDATION_ERROR` (including unknown/malformed PIN); `403 FORBIDDEN` for a role outside school/admin; `404 NOT_FOUND` when the requirement does not exist, belongs to another school, or is a draft viewed by an admin; `409 REQUIREMENT_CLOSED` when the requirement is closed; `409 SCHOOL_BLOCKED` for a school write while blocked; `409 SCHOOL_NOT_VERIFIED` when a school edits a published requirement without approval.
+**Errors:** `400 VALIDATION_ERROR` (including unknown/malformed PIN); `403 FORBIDDEN` for a role outside school/admin; `404 NOT_FOUND` when the requirement does not exist, belongs to another school, or is a draft viewed by an admin; `409 REQUIREMENT_CLOSED` when the requirement is closed; `409 SCHOOL_BLOCKED` for a school write while blocked; `409 SCHOOL_NOT_VERIFIED` when a school edits a published requirement without approval; `409 DISTRICT_NOT_LAUNCHED` when an open requirement is moved to a district with `is_launched = false`.
 
 **Notes:** a school may update its own draft while pending or rejected, and its own open requirement only while approved. An admin may update an `open` or `on_hold` requirement, but not a closed or draft one. Changing subject, class or PIN/district does not rewrite existing pipeline rows. `requirements.updated_at` is set by the service; v9 has no per-change actor or timestamp (S-29).
 
@@ -1647,7 +1651,7 @@ There is no commission or payout guard on the school side: the school is never c
 
 **Success:** `200` with the updated Requirement projection.
 
-**Errors:** `400 VALIDATION_ERROR`; `403 FORBIDDEN` for a role outside school/admin; `404 NOT_FOUND` when the requirement does not exist, belongs to another school, or is a draft viewed by an admin; `409 SCHOOL_BLOCKED` for a school write while blocked; `409 SCHOOL_NOT_VERIFIED` when a school sets `open` without approval.
+**Errors:** `400 VALIDATION_ERROR`; `403 FORBIDDEN` for a role outside school/admin; `404 NOT_FOUND` when the requirement does not exist, belongs to another school, or is a draft viewed by an admin; `409 SCHOOL_BLOCKED` for a school write while blocked; `409 SCHOOL_NOT_VERIFIED` when a school sets `open` without approval; `409 DISTRICT_NOT_LAUNCHED` when setting `open` for a requirement whose district has `is_launched = false`.
 
 **Notes:** a school may set `draft` to unpublish its own published row, and may set `closed` at any time. Setting `open` from `draft`, `on_hold` or `closed` requires an approved, unblocked school; this is the explicit publish action. A draft remains owner-only and does not enqueue an admin notification when published. An admin may set `open`, `on_hold` or `closed` on non-draft rows but cannot set `draft`; draft rows are invisible to admins. The action changes only `requirements.status` and `updated_at`. It does not cancel existing pipeline rows or commissions, and it does not create a `closed_at`/actor record (v9 has none, S-29). A closed requirement refuses 6.4 updates and 8.1 new requests with `409 REQUIREMENT_CLOSED`; reopening restores both.
 
@@ -2758,7 +2762,7 @@ Not persisted in v9; write to the application log and do not invent columns:
 
 ## 13. Error registry and guard order
 
-The envelope and field rules are in §2.2. This registry is closed: 48 codes, 44 active, 4 inactive (3 retired, 1 removed). Every code an endpoint raises appears here; no code is listed twice; every active code has at least one raiser. Do not invent a code at the handler. There is no `422`; validation is `400 VALIDATION_ERROR`. A `500 INTERNAL_ERROR` returns a generic message and the request id, never a stack, SQL, path, constraint name or provider body.
+The envelope and field rules are in §2.2. This registry is closed: 49 codes, 45 active, 4 inactive (3 retired, 1 removed). Every code an endpoint raises appears here; no code is listed twice; every active code has at least one raiser. Do not invent a code at the handler. There is no `422`; validation is `400 VALIDATION_ERROR`. A `500 INTERNAL_ERROR` returns a generic message and the request id, never a stack, SQL, path, constraint name or provider body.
 
 ### 13.1 Registry
 
@@ -2808,6 +2812,7 @@ The envelope and field rules are in §2.2. This registry is closed: 48 codes, 44
 | `SCHOOL_NOT_VERIFIED` | 409 | 6.1 create with `status = "open"`; 6.4/6.5 publishing or editing a published requirement; 8.1 send request; 8.12 send-to-school when the requirement owner's `approval_status != 'approved'`. | Active |
 | `ONBOARDING_INCOMPLETE` | 409 | Operational teacher/school routes before 5.7/5.9 set `submitted_for_review_at`/`submitted_at`. Onboarding, `/v1/me`, master, legal and account settings stay reachable. | Active |
 | `SCHOOL_BLOCKED` | 409 | School writes only: 6.1, 6.4, 6.5, 8.10, 8.11 for a school caller, 8.15–8.21. Reads stay open. | Active |
+| `DISTRICT_NOT_LAUNCHED` | 409 | Requirement publish gates: 6.1 `status = "open"`, 6.4 moving an open requirement to an unlaunched district, 6.5 setting `open` when the district has `is_launched = false`. Draft saves stay allowed. | Active |
 | `CANDIDATE_NOT_FOUND` | 404 | 8.8 teacher-targeted message without a candidate on the requirement; 8.10 candidate outside the school's shared stage set. | Active |
 | `DUPLICATE_INVOICE_NUMBER` | 409 | Retired at v2.7. Was a client-supplied duplicate invoice number; unreachable once numbering became system-generated. Keep recognised; do not add to new handlers. | Retired |
 | `NOT_VERIFIED` | 403 | Retired as an HTTP code. Was for an unverified caller; the WhatsApp gate is worker-side, not an HTTP guard. Keep recognised. | Retired |

@@ -2,8 +2,8 @@
 
 | Item | Details |
 | --- | --- |
-| Document | `docs/whatsapp/UI.md` v1.4 |
-| Status | v1.4 (2026-12-12) |
+| Document | `docs/whatsapp/UI.md` v1.10 |
+| Status | v1.10 (2026-12-22) |
 | Inherits | `docs/UI_DESIGN.md` §2.8 (responsive) and §8 (tables, sheets, sticky bars). Where this file is silent, `UI_DESIGN.md` wins. |
 
 **One line:** these are admin screens and work first on desktop. The inbox is fully usable at 390 px, because the operator answers from a phone.
@@ -29,11 +29,29 @@ Use the existing primitives in `apps/web/src/components/` (`button`, `logo`, for
 
 ## 3. Specific elements
 
-**WhatsApp bubble preview**
+**Admin header and navigation**
 
-- Background `#E7FFDB` for outbound, white for inbound. Rounded 8 px with a 2 px tail on the top corner.
-- Timestamp and status ticks in a muted 11 px line, aligned right.
-- Ticks: `sent` one check, `delivered` two checks, `read` two checks in blue, `failed` a red exclamation. The error text shows on focus/hover and in a visible line for screen readers.
+- In WhatsApp Marketing the wordmark links to `/admin/whatsapp` (Overview). Email, `Back to Marketplace` and `Sign out` live in the account menu at every width; the non-marketing headers keep their direct controls.
+- Account and (when scoped) Audience selectors sit inline from `sm`, on their own row between `sm` and `lg` and in the top row from `lg`. Below `sm` a single compact context button shows the current values and opens the same searchable selectors in a full-height sheet.
+- The context sheet traps focus, locks page scroll, closes on Escape, overlay click or reaching `sm`, and restores focus to the trigger. The account menu closes on Escape or outside click without trapping focus.
+- The navigation row scrolls horizontally when links do not fit, auto-reveals and centres the active link, marks it with an amber underline, and shows edge fades only in directions with hidden links. All header controls keep 44 by 44 px targets.
+
+**Overview**
+
+- The health strip is the single place for quality, messaging limit, sends today, status, daily usage, last check and sync. Labels use sentence case. Timestamps format in the selected account's timezone. Sending-blocked guidance appears inside the strip, not in a duplicate banner.
+- Metric tiles are compact horizontal rows below `sm` (icon, value, label/detail and chevron), a two-column card grid from `sm` through `lg`, and four columns from `xl`. Pending template review is emphasized in text when above zero. The unread tile distinguishes unread conversations from how many have an open service window.
+- Audience breakdown cards show three labelled stats (Contacts, Running campaigns, Unread) with tabular numerals, an `Inactive` badge where applicable and a chevron. They remain links to Contacts for that audience, preserving both `account` and `audience` in the URL.
+- Audience-scoped query cache keys include both the selected account and selected audience, so visiting one audience through a breakdown link and then another never reuses the first audience's cached lists. Account-level summary, number-health and settings queries stay keyed by account only.
+- Loading skeletons cover the health strip, four metric tiles and the audience breakdown card. Do not add an extra workspace information card or a new primary CTA to Overview.
+
+**WhatsApp message bubbles and inbox chrome**
+
+- Use WhatsApp's chat look for inbox threads: `#EFEAE2` chat background with a subtle white dot pattern, incoming bubbles on the left in white, outgoing bubbles on the right in `#D9FDD3`, 7.5 px radius with a small 2 px top tail and a light `rgba(11,20,26,0.13)` shadow. Message text is 12 px with 17 px line height in `#111B21`; bubbles use compact padding and full-width CTA buttons use 12 px labels while keeping a 44 px target.
+- Template CTA buttons sit below the body as full-width rounded white cards with a light border, shadow, centered `#027EB5` label and type icon. Media corners follow the bubble radius.
+- Timestamp and status ticks use a muted 10 px `#5B6B73` line aligned right. Date chips use compact 10 px text. Ticks: `sent` one check, `delivered` two checks, `read` two checks in `#53BDEB`, `failed` a red exclamation. The error text shows on focus/hover and in a visible line for screen readers.
+- The thread header and composer bar use `#F0F2F5`; the contact avatar uses `#DFE5E7` with `#3B4A54` initials. Selected conversation rows use the header grey, and unread badges use `#008069` with white text for contrast.
+- The reply composer is a white pill-shaped field with `#008069` rounded send buttons and white text (never icon-only). Template fields and preview sit as white cards on `#F0F2F5`.
+- Inbox updates are silent: W41 SSE invalidations refresh lists, badges and the open thread without toasts, skeleton flashes, scroll jumps or moving focus. Polling fallback stays invisible; the connection state is not shown as a banner or badge because the screen stays usable while reconnecting.
 
 **Window countdown**
 

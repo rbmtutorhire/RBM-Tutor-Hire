@@ -5,13 +5,14 @@ import { CheckCircle2, Circle } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import type { ReactNode } from 'react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { useAuth } from '@/components/auth-provider';
 import { Alert } from '@/components/ui/alert';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { PageLoader } from '@/components/ui/page-loader';
 import { api } from '@/lib/api-client';
+import { revealFirstError } from '@/lib/form-feedback';
 import { maskMobile } from '@/lib/routes';
 import {
   previousTeacherOnboardingStep,
@@ -129,6 +130,7 @@ export function ReviewStep() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const [submitted, setSubmitted] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
   const meQuery = useQuery({ queryKey: ['me'], queryFn: api.me.get });
   const documentsQuery = useQuery({
     queryKey: ['teacher', 'documents'],
@@ -148,6 +150,12 @@ export function ReviewStep() {
       await queryClient.invalidateQueries({ queryKey: ['me'] });
     },
   });
+
+  useEffect(() => {
+    if (mutation.isError) {
+      revealFirstError(rootRef.current);
+    }
+  }, [mutation.isError]);
 
   useOnboardingSaveExit(async () => {
     router.push('/teacher');
@@ -213,7 +221,7 @@ export function ReviewStep() {
   const salary = teacher.expected_salary > 0 ? inr.format(teacher.expected_salary) : 'Not set';
 
   return (
-    <div className="space-y-6">
+    <div ref={rootRef} className="space-y-6">
       {teacher.approval_status === 'rejected' ? (
         <Alert variant="warning" title="Changes requested">
           <p>{teacher.rejection_reason ?? 'An admin asked you to correct your profile.'}</p>
@@ -388,20 +396,40 @@ export function ReviewStep() {
       </SummaryCard>
 
       <SummaryCard
-        title="Commute districts"
+        title="Locations"
         editHref={editable ? teacherOnboardingPath('locations') : undefined}
       >
-        {teacher.districts.length === 0 ? (
-          <p className="text-sm text-ink-secondary">No districts selected yet.</p>
-        ) : (
-          <ul className="flex flex-wrap gap-2">
-            {teacher.districts.map((district) => (
-              <li key={district.id} className="rounded-full bg-subtle px-3 py-1.5 text-sm text-ink">
-                {district.name}
-              </li>
-            ))}
-          </ul>
-        )}
+        <dl className="grid gap-4 text-sm sm:grid-cols-2">
+          <div className="sm:col-span-2">
+            <dt className="font-semibold text-ink">Home address</dt>
+            <dd className="whitespace-pre-wrap text-ink-secondary">
+              {teacher.address ?? 'Not set'}
+            </dd>
+          </div>
+          <div>
+            <dt className="font-semibold text-ink">Home PIN</dt>
+            <dd className="text-ink-secondary">{teacher.home_pincode ?? 'Not set'}</dd>
+          </div>
+          <div className="sm:col-span-2">
+            <dt className="font-semibold text-ink">Commute districts</dt>
+            <dd className="mt-2">
+              {teacher.districts.length === 0 ? (
+                <p className="text-ink-secondary">No districts selected yet.</p>
+              ) : (
+                <ul className="flex flex-wrap gap-2">
+                  {teacher.districts.map((district) => (
+                    <li
+                      key={district.id}
+                      className="rounded-full bg-subtle px-3 py-1.5 text-sm text-ink"
+                    >
+                      {district.name}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </dd>
+          </div>
+        </dl>
       </SummaryCard>
 
       <SummaryCard

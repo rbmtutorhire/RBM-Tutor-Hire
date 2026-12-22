@@ -1,8 +1,11 @@
 import express, { Router } from 'express';
 
+import type { wa_accounts } from '../../generated/prisma/client.js';
 import { getDb } from '../../lib/db.js';
 import { ApiError } from '../../lib/errors.js';
 import { verifyMetaSignature } from '../../lib/meta-signature.js';
+import { runWithWhatsappAccount } from '../../services/whatsapp/account-context.js';
+import { getDefaultWhatsappAccount } from '../../services/whatsapp/accounts.js';
 import { getResolvedWhatsappSettings } from '../../services/whatsapp/settings.js';
 import {
   processMetaWebhook,
@@ -24,8 +27,31 @@ function queryString(value: unknown): string | null {
   return null;
 }
 
-whatsappWebhookRouter.get('/', async (request, response) => {
-  const settings = await getResolvedWhatsappSettings(getDb());
+async function resolveWebhookAccount(webhookKey: string | undefined): Promise<wa_accounts> {
+  const db = getDb();
+
+  if (webhookKey === undefined) {
+    return getDefaultWhatsappAccount(db);
+  }
+
+  const account = await db.wa_accounts.findUnique({ where: { webhook_key: webhookKey } });
+
+  if (account === null) {
+    throw new ApiError('ACCOUNT_NOT_FOUND', 'WhatsApp account not found.');
+  }
+
+  return account;
+}
+
+async function verifyWebhook(
+  request: express.Request,
+  response: express.Response,
+  webhookKey: string | undefined,
+): Promise<void> {
+  const account = await resolveWebhookAccount(webhookKey);
+  const settings = await runWithWhatsappAccount(account, () =>
+    getResolvedWhatsappSettings(getDb(), account.id),
+  );
   const verifyToken = settings.whatsapp_verify_token;
   const mode = queryString(request.query['hub.mode']);
   const token = queryString(request.query['hub.verify_token']);
@@ -43,13 +69,29 @@ whatsappWebhookRouter.get('/', async (request, response) => {
   }
 
   response.status(200).type('text/plain').send(challenge);
+}
+
+whatsappWebhookRouter.get('/', async (request, response) => {
+  await verifyWebhook(request, response, undefined);
 });
 
-whatsappWebhookRouter.post(
-  '/',
-  express.raw({ type: 'application/json', limit: '1mb' }),
-  async (request, response) => {
-    const settings = await getResolvedWhatsappSettings(getDb());
+whatsappWebhookRouter.get('/:webhookKey', async (request, response) => {
+  await verifyWebhook(request, response, request.params.webhookKey);
+});
+
+async function receiveWebhook(
+  request: express.Request,
+  response: express.Response,
+  webhookKey: string | undefined,
+): Promise<void> {
+  const account = await resolveWebhookAccount(webhookKey);
+
+  if (!account.is_active) {
+    throw new ApiError('ACCOUNT_INACTIVE', 'This WhatsApp account is inactive.');
+  }
+
+  await runWithWhatsappAccount(account, async () => {
+    const settings = await getResolvedWhatsappSettings(getDb(), account.id);
     const secret = settings.whatsapp_app_secret;
     const signature = request.header('x-hub-signature-256');
     const body = Buffer.isBuffer(request.body) ? request.body : Buffer.from('');
@@ -84,7 +126,23 @@ whatsappWebhookRouter.post(
 
       throw error;
     }
+  });
 
-    response.status(200).json({ received: true });
+  response.status(200).json({ received: true });
+}
+
+whatsappWebhookRouter.post(
+  '/',
+  express.raw({ type: 'application/json', limit: '1mb' }),
+  async (request, response) => {
+    await receiveWebhook(request, response, undefined);
+  },
+);
+
+whatsappWebhookRouter.post(
+  '/:webhookKey',
+  express.raw({ type: 'application/json', limit: '1mb' }),
+  async (request, response) => {
+    await receiveWebhook(request, response, request.params.webhookKey);
   },
 );
