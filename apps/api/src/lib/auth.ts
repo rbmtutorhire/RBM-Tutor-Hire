@@ -38,10 +38,10 @@ export function humanCode(prefix: 'TCH' | 'SCH'): string {
   return `${prefix}-${randomBytes(5).toString('hex').toUpperCase()}`;
 }
 
-export async function signAccessToken(userId: string): Promise<string> {
+export async function signAccessToken(userId: string, accessVersion?: number): Promise<string> {
   const issuedAt = Math.floor(Date.now() / 1000);
 
-  return new SignJWT({})
+  return new SignJWT(accessVersion === undefined ? {} : { av: accessVersion })
     .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
     .setIssuer(config.AUTH_JWT_ISSUER)
     .setAudience(config.AUTH_JWT_AUDIENCE)

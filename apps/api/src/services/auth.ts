@@ -1,5 +1,4 @@
 import type {
-  AcceptInviteRequest,
   ChangePasswordRequest,
   LoginRequest,
   LoginResponse,
@@ -20,7 +19,6 @@ import {
   newFamilyId,
   newOpaqueToken,
   passwordResetUrl,
-  adminInviteUrl,
   refreshSessionExpiry,
   signAccessToken,
   verificationUrl,
@@ -30,10 +28,12 @@ import { getDb } from '../lib/db.js';
 import { ApiError } from '../lib/errors.js';
 import { getCurrentLegalDocuments } from '../lib/legal.js';
 import { consumeRateLimit } from '../lib/rate-limit.js';
+import { markRequestAudited } from '../lib/request-context.js';
+import { loadAdminAccess } from './admin-access.js';
+import { recordAdminAudit } from './audit.js';
 
 const emailVerificationLifetimeMs = 24 * 60 * 60 * 1000;
 const passwordResetLifetimeMs = 60 * 60 * 1000;
-const adminInviteLifetimeMs = 7 * 24 * 60 * 60 * 1000;
 const loginLockoutThreshold = 5;
 const loginLockoutMs = 15 * 60 * 1000;
 const resendVerificationWindowMs = 60 * 60 * 1000;
@@ -91,15 +91,6 @@ async function limitVerifyEmailIp(context: RequestContext): Promise<void> {
 async function limitResetPasswordIp(context: RequestContext): Promise<void> {
   await consumeRateLimit({
     scope: 'auth.reset-password.ip',
-    key: requestIp(context),
-    limit: 10,
-    windowMs: authHourMs,
-  });
-}
-
-async function limitInviteAcceptIp(context: RequestContext): Promise<void> {
-  await consumeRateLimit({
-    scope: 'auth.invite-accept.ip',
     key: requestIp(context),
     limit: 10,
     windowMs: authHourMs,
@@ -400,6 +391,22 @@ export async function loginAccount(
       },
     });
 
+    if (user.role === 'admin') {
+      await recordAdminAudit(db, {
+        action: 'auth.login_failed',
+        category: 'security',
+        entityType: 'admin_user',
+        entityId: user.id,
+        summary: 'Failed admin sign-in attempt',
+        actor: {
+          userId: null,
+          email: user.email,
+          full_name: user.full_name,
+        },
+      });
+      markRequestAudited();
+    }
+
     if (shouldLock && lockedUntil !== null) {
       throw accountLockedError(lockedUntil, now);
     }
@@ -409,6 +416,16 @@ export async function loginAccount(
 
   if (user.account_status === 'suspended') {
     throw new ApiError('ACCOUNT_SUSPENDED', 'This account is suspended.');
+  }
+
+  if (user.role === 'admin') {
+    if (
+      user.member_status !== 'active' ||
+      user.admin_role_id === null ||
+      (await loadAdminAccess(user.id)) === null
+    ) {
+      throw new ApiError('ACCOUNT_SUSPENDED', 'This account is suspended.');
+    }
   }
 
   if (devAuthBypass() && (user.email_verified_at === null || user.account_status !== 'active')) {
@@ -463,7 +480,26 @@ export async function loginAccount(
     });
   });
 
-  const accessToken = await signAccessToken(user.id);
+  const accessToken = await signAccessToken(
+    user.id,
+    user.role === 'admin' ? user.access_version : undefined,
+  );
+
+  if (user.role === 'admin') {
+    await recordAdminAudit(db, {
+      action: 'auth.login',
+      category: 'security',
+      entityType: 'admin_user',
+      entityId: user.id,
+      summary: 'Admin signed in',
+      actor: {
+        userId: user.id,
+        email: user.email,
+        full_name: user.full_name,
+      },
+    });
+    markRequestAudited();
+  }
 
   return {
     response: {
@@ -519,7 +555,8 @@ export async function refreshSession(
   if (
     user.account_status !== 'active' ||
     user.email_verified_at === null ||
-    (user.role !== 'teacher' && user.role !== 'school' && user.role !== 'admin')
+    (user.role !== 'teacher' && user.role !== 'school' && user.role !== 'admin') ||
+    (user.role === 'admin' && user.member_status !== 'active')
   ) {
     await revokeSessionFamily(session.family_id, now);
     throw new ApiError('AUTH_INVALID', 'Authentication is required.');
@@ -581,7 +618,10 @@ export async function refreshSession(
       throw error;
     });
 
-  const accessToken = await signAccessToken(user.id);
+  const accessToken = await signAccessToken(
+    user.id,
+    user.role === 'admin' ? user.access_version : undefined,
+  );
 
   return {
     response: {
@@ -594,19 +634,48 @@ export async function refreshSession(
   };
 }
 
-export async function logoutSession(refreshToken: string | undefined): Promise<void> {
+export type LoggedOutSession = {
+  userId: string;
+  role: string;
+  email: string;
+  full_name: string | null;
+};
+
+export async function logoutSession(
+  refreshToken: string | undefined,
+): Promise<LoggedOutSession | null> {
   if (refreshToken === undefined) {
-    return;
+    return null;
   }
 
-  const session = await getDb().auth_sessions.findUnique({
+  const db = getDb();
+  const session = await db.auth_sessions.findUnique({
     where: { refresh_token_hash: hashToken(refreshToken) },
-    select: { family_id: true },
+    select: {
+      family_id: true,
+      users: {
+        select: {
+          id: true,
+          role: true,
+          email: true,
+          full_name: true,
+        },
+      },
+    },
   });
 
-  if (session !== null) {
-    await revokeSessionFamily(session.family_id);
+  if (session === null) {
+    return null;
   }
+
+  await revokeSessionFamily(session.family_id);
+
+  return {
+    userId: session.users.id,
+    role: session.users.role,
+    email: session.users.email,
+    full_name: session.users.full_name,
+  };
 }
 
 export async function sessionUser(userId: string): Promise<SessionUser> {
@@ -634,6 +703,8 @@ export async function sessionUser(userId: string): Promise<SessionUser> {
     profileCompleted = school?.profile_completed ?? false;
   }
 
+  const adminAccess = role === 'admin' ? await loadAdminAccess(user.id) : null;
+
   return {
     user_id: user.id,
     role,
@@ -643,6 +714,7 @@ export async function sessionUser(userId: string): Promise<SessionUser> {
     email_verified: user.email_verified_at !== null,
     account_status: accountStatus(user.account_status),
     profile_completed: profileCompleted,
+    ...(adminAccess === null ? {} : { admin: adminAccess }),
   };
 }
 
@@ -960,6 +1032,10 @@ export async function resetPassword(
   }
 
   const passwordHash = await hashPassword(input.new_password);
+  const targetUser = await db.users.findUnique({
+    where: { id: existing.user_id },
+    select: { id: true, role: true, email: true, full_name: true },
+  });
 
   await db.$transaction(async (tx) => {
     const authToken = await tx.auth_tokens.findUnique({
@@ -988,6 +1064,8 @@ export async function resetPassword(
       data: {
         password_hash: passwordHash,
         password_changed_at: now,
+        must_change_password: false,
+        ...(targetUser?.role === 'admin' ? { access_version: { increment: 1 } } : {}),
       },
     });
 
@@ -1009,6 +1087,22 @@ export async function resetPassword(
       data: { status: 'cancelled' },
     });
   });
+
+  if (targetUser?.role === 'admin') {
+    await recordAdminAudit(db, {
+      action: 'auth.password_reset_completed',
+      category: 'security',
+      entityType: 'admin_user',
+      entityId: targetUser.id,
+      summary: 'Admin password reset completed',
+      actor: {
+        userId: targetUser.id,
+        email: targetUser.email,
+        full_name: targetUser.full_name,
+      },
+    });
+    markRequestAudited();
+  }
 
   return { password_changed: true };
 }
@@ -1048,6 +1142,8 @@ export async function changePassword(
       data: {
         password_hash: passwordHash,
         password_changed_at: now,
+        must_change_password: false,
+        ...(user.role === 'admin' ? { access_version: { increment: 1 } } : {}),
       },
     });
 
@@ -1057,218 +1153,34 @@ export async function changePassword(
     });
   });
 
+  if (user.role === 'admin') {
+    await recordAdminAudit(db, {
+      action: 'auth.password_changed',
+      category: 'security',
+      entityType: 'admin_user',
+      entityId: user.id,
+      summary: 'Admin changed their password',
+      actor: {
+        userId: user.id,
+        email: user.email,
+        full_name: user.full_name,
+      },
+    });
+    markRequestAudited();
+  }
+
   return { password_changed: true };
 }
 
-export type AdminInviteCreation = {
-  user_id: string;
-  email: string;
-  invite_expires_at: Date;
-  invite_url: string;
-};
 
-type CreateAdminInviteOptions = {
-  allowExistingInactiveAdmin?: boolean;
-};
-
-export async function createAdminInvite(
-  email: string,
-  options: CreateAdminInviteOptions = {},
-): Promise<AdminInviteCreation> {
-  const db = getDb();
-  const existing = await db.users.findFirst({
-    where: { email },
-    select: { id: true, email: true, role: true, account_status: true },
-  });
-
-  if (existing !== null) {
-    const canReissue =
-      options.allowExistingInactiveAdmin === true &&
-      existing.role === 'admin' &&
-      existing.account_status === 'inactive';
-
-    if (!canReissue) {
-      throw new ApiError('ALREADY_EXISTS', 'An account with this email already exists.');
-    }
-  }
-
-  const now = new Date();
-  const token = newOpaqueToken();
-  const tokenHash = hashToken(token);
-  const expiresAt = new Date(now.getTime() + adminInviteLifetimeMs);
-  const inviteUrl = adminInviteUrl(token);
-
-  try {
-    return await db.$transaction(async (tx) => {
-      let user = existing;
-
-      if (user === null) {
-        user = await tx.users.create({
-          data: {
-            email,
-            role: 'admin',
-            account_status: 'inactive',
-            password_hash: null,
-            whatsapp_verified: false,
-          },
-          select: { id: true, email: true, role: true, account_status: true },
-        });
-      } else {
-        await tx.auth_tokens.updateMany({
-          where: { user_id: user.id, kind: 'admin_invite', used_at: null },
-          data: { used_at: now },
-        });
-
-        await tx.notification_logs.updateMany({
-          where: {
-            user_id: user.id,
-            channel: 'email',
-            template_key: 'auth_admin_invite',
-            status: 'pending',
-          },
-          data: { status: 'cancelled' },
-        });
-      }
-
-      const authToken = await tx.auth_tokens.create({
-        data: {
-          user_id: user.id,
-          kind: 'admin_invite',
-          token_hash: tokenHash,
-          expires_at: expiresAt,
-        },
-      });
-
-      await tx.notification_logs.create({
-        data: {
-          user_id: user.id,
-          channel: 'email',
-          template_key: 'auth_admin_invite',
-          to_address: user.email,
-          payload: { invite_url: inviteUrl },
-          status: 'pending',
-          attempts: 0,
-          entity_ref: `${user.id}:${authToken.id}`,
-        },
-      });
-
-      return {
-        user_id: user.id,
-        email: user.email,
-        invite_expires_at: expiresAt,
-        invite_url: inviteUrl,
-      };
-    });
-  } catch (error) {
-    if (isUniqueConstraintError(error)) {
-      throw new ApiError('ALREADY_EXISTS', 'An account with this email already exists.');
-    }
-    throw error;
-  }
-}
-
-export async function bootstrapFirstAdmin(email: string): Promise<AdminInviteCreation> {
-  const activeAdmin = await getDb().users.findFirst({
-    where: { role: 'admin', account_status: 'active' },
-    select: { id: true },
-  });
-
-  if (activeAdmin !== null) {
-    throw new ApiError('ALREADY_EXISTS', 'An active admin already exists.');
-  }
-
-  return createAdminInvite(email, { allowExistingInactiveAdmin: true });
-}
-
-export type AcceptAdminInviteResult = {
-  user_id: string;
-  email: string;
-  role: 'admin';
-  account_status: 'active';
-};
-
-export async function acceptAdminInvite(
-  input: AcceptInviteRequest,
-  context: RequestContext,
-): Promise<AcceptAdminInviteResult> {
-  await limitInviteAcceptIp(context);
-
-  const db = getDb();
-  const tokenHash = hashToken(input.token);
-  const now = new Date();
-  const existing = await db.auth_tokens.findUnique({
-    where: { token_hash: tokenHash },
-    include: { users: true },
-  });
-
-  if (
-    existing === null ||
-    existing.kind !== 'admin_invite' ||
-    existing.used_at !== null ||
-    existing.users.role !== 'admin' ||
-    existing.users.account_status !== 'inactive'
-  ) {
-    throw new ApiError('AUTH_TOKEN_INVALID', 'This invite link is not valid.');
-  }
-
-  if (existing.expires_at.getTime() <= now.getTime()) {
-    throw new ApiError('AUTH_TOKEN_EXPIRED', 'This invite link has expired.');
-  }
-
-  const passwordHash = await hashPassword(input.password);
-
-  return db.$transaction(async (tx) => {
-    const authToken = await tx.auth_tokens.findUnique({
-      where: { token_hash: tokenHash },
-      include: { users: true },
-    });
-
-    if (
-      authToken === null ||
-      authToken.kind !== 'admin_invite' ||
-      authToken.used_at !== null ||
-      authToken.users.role !== 'admin' ||
-      authToken.users.account_status !== 'inactive'
-    ) {
-      throw new ApiError('AUTH_TOKEN_INVALID', 'This invite link is not valid.');
-    }
-
-    if (authToken.expires_at.getTime() <= now.getTime()) {
-      throw new ApiError('AUTH_TOKEN_EXPIRED', 'This invite link has expired.');
-    }
-
-    const consumed = await tx.auth_tokens.updateMany({
-      where: { id: authToken.id, used_at: null },
-      data: { used_at: now },
-    });
-
-    if (consumed.count !== 1) {
-      throw new ApiError('AUTH_TOKEN_INVALID', 'This invite link is not valid.');
-    }
-
-    await tx.users.update({
-      where: { id: authToken.user_id },
-      data: {
-        password_hash: passwordHash,
-        password_changed_at: now,
-        email_verified_at: now,
-        account_status: 'active',
-      },
-    });
-
-    await tx.notification_logs.updateMany({
-      where: {
-        entity_ref: `${authToken.user_id}:${authToken.id}`,
-        status: 'pending',
-      },
-      data: { status: 'cancelled' },
-    });
-
-    return {
-      user_id: authToken.user_id,
-      email: authToken.users.email,
-      role: 'admin' as const,
-      account_status: 'active' as const,
-    };
-  });
-}
+export {
+  acceptAdminInvite,
+  bootstrapFirstAdmin,
+  createAdminInvite,
+  issueAdminInviteEmail,
+} from './admin-invites.js';
+export type {
+  AcceptAdminInviteResult,
+  AdminInviteCreation,
+  CreateAdminInviteInput,
+} from './admin-invites.js';

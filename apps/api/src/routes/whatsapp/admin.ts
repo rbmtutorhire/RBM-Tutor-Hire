@@ -36,7 +36,7 @@ import { z } from 'zod';
 import { getDb } from '../../lib/db.js';
 import { ApiError } from '../../lib/errors.js';
 import { parseBody, parseQuery } from '../../lib/validation.js';
-import { requireAdmin, requireAuth } from '../../middleware/auth.js';
+import { requireAdmin, requireAuth, requirePagePermission } from '../../middleware/auth.js';
 import {
   actOnWhatsappCampaign,
   createWhatsappCampaign,
@@ -108,7 +108,7 @@ import {
 
 export const whatsappAdminRouter: ReturnType<typeof Router> = Router();
 
-whatsappAdminRouter.use(requireAuth, requireAdmin);
+whatsappAdminRouter.use(requireAuth, requireAdmin, requirePagePermission('whatsapp_marketing'));
 whatsappAdminRouter.use(async (request, _response, next) => {
   const rawAccountId = request.query['account_id'];
   let accountId: string | undefined;

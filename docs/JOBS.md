@@ -1,14 +1,14 @@
 # Jobs Specification
 
-Version: Final v1.4 (2026-12-06)
+Version: Final v1.8 (2026-12-26)
 
 | Field | Value |
 | --- | --- |
-| Status | Final v1.4. This document owns recurring jobs, timers, internal job routes, the notification outbox drain, webhook retry behaviour and health signalling. |
-| Scope | Daily and hourly internal jobs, endpoints 90-93, notification delivery processing, WhatsApp webhook processing, process lifecycle and operational schedules. |
+| Status | Final v1.8. This document owns recurring jobs, timers, internal job routes, the notification outbox drain, webhook retry behaviour and health signalling. |
+| Scope | Daily and hourly internal jobs, endpoints 90-93, notification delivery processing, email provider runtime settings, role channel settings gate, WhatsApp webhook processing, process lifecycle and operational schedules. |
 | One line | Postgres rows are the queue; two systemd timers call protected internal endpoints; the API process drains the outbox in-process; no job may invent a business transition or financial action. |
 | Authority | `docs/API.md` owns routes, guards, payloads and errors. `docs/API_ERROR_SPECIFICATION.md` owns the envelope and error registry. This document owns recurring behaviour. |
-| Derived from | `docs/API.md` v1.5; `docs/API_ERROR_SPECIFICATION.md` v2.7; `docs/PRD.md` v1.5; `docs/BUSINESS_RULES.md` v1.2; `docs/PERMISSIONS.md` v1.7; `docs/ADMIN_SOP.md` v1.2; `docs/MESSAGES.md` v1.4; `apps/api/prisma/migrations/0001_baseline/migration.sql` v9; `apps/api/prisma/seed.sql` v8; `docs/TECHNOLOGY.md` v1.0. |
+| Derived from | `docs/API.md` v1.14; `docs/API_ERROR_SPECIFICATION.md` v2.14; `docs/PRD.md` v1.7; `docs/BUSINESS_RULES.md` v1.4; `docs/PERMISSIONS.md` v1.14; `docs/ADMIN_SOP.md` v1.8; `docs/MESSAGES.md` v1.11; `apps/api/prisma/migrations/0001_baseline/migration.sql` v9; `apps/api/prisma/seed.sql` v8; `docs/TECHNOLOGY.md` v1.6. |
 
 ## 0. How to use this document
 
@@ -16,11 +16,11 @@ Version: Final v1.4 (2026-12-06)
 
 1. `docs/API.md` sections 11.1-11.4 own endpoint numbers, guards, success bodies and registered errors for endpoints 90-93.
 2. `docs/API.md` sections 10.1-10.2 own the WhatsApp webhook routes.
-3. `docs/TECHNOLOGY.md` v1.0 owns the scheduler platform, timer names, current frequency, outbox design, observability and launch gates.
-4. `docs/API_ERROR_SPECIFICATION.md` v2.7 owns the response envelope and error codes. `503` from readiness is a health signal, not a registered business error.
+3. `docs/TECHNOLOGY.md` v1.6 owns the scheduler platform, timer names, current frequency, outbox design, observability and launch gates.
+4. `docs/API_ERROR_SPECIFICATION.md` v2.14 owns the response envelope and error codes. `503` from readiness is a health signal, not a registered business error.
 5. `docs/BUSINESS_RULES.md` owns the four canonical job intents. Where the current API is more specific, this document follows the API and records the difference.
-6. `docs/PIPELINE.md` owns pipeline transition legality. The daily job may expire `sent` rows only; it may not create, re-source or reject a candidate.
-7. `docs/SCHEMA.md` owns table shape and S-IDs. v9 has no jobs table, no webhook event table and no outbox processing lock; S-07 and S-08 are launch gates.
+6. `docs/PIPELINE.md` owns pipeline transition legality. The daily job may expire `sent` rows only; it may not create, resend or reject a candidate.
+7. `docs/SCHEMA.md` v1.14 owns table shape and S-IDs (46-table target). v9 has no jobs table, no webhook event table and no outbox processing lock. The notification-management migration adds `notification_logs.locked_until` and the S-08 claim/provider/user/admin indexes; `20261223090000_email_delivery_settings` adds the email provider singleton; later requirement-option, notification-read-state and admin RBAC/audit migrations bring the target to 46 tables; S-07 remains a launch gate.
 8. `docs/MESSAGES.md` will own final copy, channel availability and template governance. This document names events and delivery rules, not wording.
 9. `docs/DECISIONS.md` owns A, D, O and ADR IDs. A new timer, route, error code, table or template requires a contract change.
 10. `SYSTEM_ARCHITECTURE.md` v1.1 is superseded. It may explain old prose, but it never overrides current docs.
@@ -48,9 +48,9 @@ Version: Final v1.4 (2026-12-06)
 | Technology says record job outcome. | v9 has no jobs table. Record outcomes in structured logs and scheduler or metrics state only. Do not add a table by implication. |
 | Superseded architecture truncates OTP rows by `expires_at`. | Follow S-07: after migration, purge by `created_at < now() - interval '48 hours'`. `expires_at` controls code validity; `created_at` controls rate-evidence retention. |
 | v9 `otp_logs` stores plaintext OTP and has no `created_at`. | S-07 is a launch gate. Until it ships, the hourly job is not a rate limiter. |
-| Prose promises an admin failed-notification view and manual redelivery. | No route exists in the 124-live-operation contract. Do not invent one. |
+| Earlier prose promises an admin failed-notification view and manual redelivery. | Superseded by approved admin-only 10.10 redacted delivery log and 10.11 single email retry. No bulk/WhatsApp/in-app retry and no recipient address or payload exposure. |
 | Older `ADMIN_SOP.txt` pointed to a stale `SYSTEM_ARCHITECTURE.md` section for job endpoints. | Resolved in `docs/ADMIN_SOP.md`; current internal job routes are API endpoints 90-93. |
-| SQL comment says all 13 keys are seeded for all channels. | Stale. Baseline counts are 15 template keys / 40 rows; the current target is 22 keys / 50 rows (11 WhatsApp, 21 email, 18 in-app) after 3 auth, 2 approval-result and 2 school-verification keys. |
+| SQL comment says all 13 keys are seeded for all channels. | Stale. Baseline counts are 15 template keys / 40 rows; the current target is 25 keys / 56 rows (11 WhatsApp, 24 email, 21 in-app) after 3 auth, 2 approval-result, 2 school-verification, 1 school-interview-response and 2 pipeline-notification keys. Admin RBAC, audit and inbox add no template rows. |
 | Strict 48-hour request response is prose; expiry is daily. | Follow API: a late response can still be accepted until the job changes the row. Strict gating needs a contract change. |
 
 ## 1. Scope and invariants
@@ -70,16 +70,16 @@ Version: Final v1.4 (2026-12-06)
 13. No job sends a school money reminder.
 14. There is no jobs table in v9. Last-success state comes from scheduler or metrics state.
 15. There is no webhook event table in Phase 1. Webhook dedupe relies on `provider_ref` and monotonic state transitions.
-16. S-07 and S-08 are pre-launch gates. Without S-07, OTP cleanup and rate evidence are not contract-correct. Without S-08, the outbox has no safe multi-drainer claim lock.
-17. Constants not defined in pinned sources are not business rules. This includes drain interval, batch size, provider timeout, retry delay values, `locked_until` duration, CI schedule times and S3 lifecycle duration.
+16. S-07 is a pre-launch gate. S-08 is closed by the notification-management migration adding `locked_until`, claimable-row, provider-ref, user-history and admin-list indexes. Without S-07, OTP cleanup and rate evidence are not contract-correct.
+17. Constants not defined in pinned sources are not business rules. This includes drain interval, batch size, provider timeout, retry delay values, `locked_until` lease duration, CI schedule times and S3 lifecycle duration.
 
 ## 2. Job and process inventory
 
 | ID | Process | Trigger | Route or mechanism | Main effect |
 | --- | --- | --- | --- | --- |
-| J1 | Daily internal job | `rbm-daily.timer`, 02:00 IST | `POST /v1/internal/jobs/daily` | Expire requests, complete 30-day retention flags, queue overdue reminders |
+| J1 | Daily internal job | `rbm-daily.timer`, 02:00 IST | `POST /v1/internal/jobs/daily` | Expire requests, complete 30-day retention flags, queue overdue reminders, purge admin audit rows older than 2 years |
 | J2 | Hourly internal job | `rbm-hourly.timer`, minute 5 | `POST /v1/internal/jobs/hourly` | Purge old OTP evidence after S-07; defensive drain catch-up and outcome logging |
-| W1 | Notification outbox drain | Short in-process interval plus internal trigger | Internal process, no business route | Claim pending notifications and deliver by WhatsApp, email or in-app |
+| W1 | Notification outbox drain | Short in-process interval plus internal trigger | Internal process, no business route | Claim pending notifications, evaluate template activity and role channel settings, cancel disabled rows and deliver by WhatsApp, email or in-app |
 | WH1 | WhatsApp webhook | Meta callback | `GET` and `POST /whatsapp/webhook` | Reply codes, delivery status callbacks, dedupe by provider reference |
 | H1 | Public liveness | External probe | `GET /healthz` | Process liveness only |
 | H2 | Internal readiness | Internal probe | `GET /v1/internal/health` | Database, daily freshness and notification backlog health |
@@ -117,13 +117,14 @@ Success body:
     "counts": {
       "expired_requests": 0,
       "retention_completed": 0,
-      "reminders_enqueued": 0
+      "reminders_enqueued": 0,
+      "audit_logs_purged": 0
     }
   }
 }
 ```
 
-No count field exists for reconciliation or outcome recording. Do not add one without a contract change.
+No count field exists for reconciliation or outcome recording; `audit_logs_purged` is the admin audit-retention count. Do not add another without a contract change.
 
 ### 3.2 Expire unanswered requests
 
@@ -142,7 +143,7 @@ Rules:
 - No reason is written.
 - No strike is issued.
 - No notification is sent.
-- The row remains eligible for manual re-source through 8.1.
+- The row is never eligible for re-send through 8.1; the `(requirement, teacher)` pair is permanently closed and any replacement must use a different teacher.
 - Supporting index is `idx_req_teacher_expires`.
 
 This does not close the requirement and does not change the `sourced` pool concept.
@@ -197,11 +198,17 @@ Rules:
 - Do not report a reconciliation count in the job response.
 - Treat as an open specification gap in section 12.
 
-### 3.6 Daily idempotency and failure behaviour
+### 3.6 Purge expired admin audit logs
+
+- Runs after the reminder transaction and deletes `admin_audit_logs` rows where `created_at < now() - interval '2 years'` (`2 * 365 days`), returning `counts.audit_logs_purged`.
+- Retention is fixed at 2 years; there is no configurable override and no endpoint to delete audit rows manually.
+- The delete is independent of the other daily sub-jobs and is safe to repeat; a second run on the same day deletes only newly eligible rows. A failure returns the job failure (`500 INTERNAL_ERROR`) without exposing SQL.
+
+### 3.7 Daily idempotency and failure behaviour
 
 | Concern | Rule |
 | --- | --- |
-| Repeat run | Safe. Already expired rows keep `expired`; already retained commissions keep the flag; same-day reminders are deduped. |
+| Repeat run | Safe. Already expired rows keep `expired`; already retained commissions keep the flag; same-day reminders and reminder ids are deduped; audit purge deletes only rows past the 2-year cutoff. |
 | Partial failure | Isolate each sub-job in its own transaction so one failed area does not corrupt another. |
 | Generic failure | `500 INTERNAL_ERROR`; no SQL, path, stack, provider body or token in the response. |
 | Failed timer | Log to journald and CloudWatch; last-success timestamp remains stale. |
@@ -294,7 +301,8 @@ Position in this document:
 - Delivery happens inside the API process, outside the business transaction.
 - No Redis, BullMQ or external broker is introduced.
 - The worker must not block a business request on a provider call.
-- S-08 is required before launch for safe claim locks and indexed provider lookup.
+- The outbox worker always starts. Email delivery resolves the global `email_delivery_settings` row (with `EMAIL_FROM`/`RESEND_API_KEY` fallback) at runtime and uses only the active `resend` or `ses` provider; there is no automatic provider fallback.
+- S-08 is satisfied by the notification-management migration adding `locked_until`, claimable-row, provider-ref, user-history and admin-list indexes.
 
 ### 5.2 State machine
 
@@ -303,22 +311,25 @@ Position in this document:
 | `pending` | Business committed; delivery not yet attempted |
 | `sent` | Provider accepted the message |
 | `delivered` | Meta or provider callback confirmed delivery |
-| `failed` | Final delivery failure after retries and fallback rules |
-| `cancelled` | Superseded or intentionally skipped send |
+| `failed` | Final delivery failure after retries |
+| `cancelled` | Superseded, disabled by role channel setting, or intentionally skipped send |
 
 `read` is Phase 2 and is not part of Phase 1 delivery state handling.
 
 ### 5.3 Drain pass
 
-1. Claim a bounded pending batch with `FOR UPDATE SKIP LOCKED`.
-2. Set a short `locked_until` lease and commit the claim.
-3. Render the template.
-4. Decide channel availability.
-5. Send outside the claim transaction.
-6. Update `sent`, `failed` or `cancelled`.
-7. Record the provider reference.
-8. Apply retry or email fallback where allowed.
-9. Clear the lease.
+1. Resolve global email delivery settings and select the active email provider sender (`resend` or `ses`); if unconfigured, email rows cannot be sent in this pass.
+2. Claim a bounded pending batch with `FOR UPDATE SKIP LOCKED`, respecting `locked_until` lease recovery.
+3. Set a short `locked_until` lease and commit the claim.
+4. Render the template.
+5. Check template activity, the recipient role's `notification_channel_settings` and channel-specific approval/verification gates. Protected keys (`otp_verification`, `auth_verify_email`, `auth_reset_password`, `auth_admin_invite`, `school_contact_verify`) bypass the role setting.
+6. If the role/channel setting is disabled, set `status = cancelled`, `error_message = 'Channel disabled for role.'` (truncated to the column limit), clear the lease and make no provider call. Never create an alternate-channel row.
+7. If an email row is claimed while the active email provider is unconfigured, clear the lease and leave the row `pending` without a provider call or attempt increment.
+8. Send the row's existing channel outside the claim transaction using the active provider only.
+9. Update `sent`, `failed` or `cancelled`.
+10. Record `provider_ref` where a provider supplied one.
+11. Apply provider retry policy to the same row and channel; never automatic cross-channel or cross-provider fallback.
+12. Clear the lease.
 
 Unspecified constants:
 
@@ -334,23 +345,28 @@ Do not invent these as contract values.
 
 | Condition | Behaviour |
 | --- | --- |
-| WhatsApp template not approved | Skip WhatsApp before the provider call; use email variant where present |
-| Recipient not WhatsApp verified | Skip WhatsApp; use email |
-| Email provider fails | Mark failed; business action stands |
-| WhatsApp provider fails | Retry with backoff, then email fallback where a variant exists |
-| In-app only | No provider call |
+| Role channel disabled (non-protected key) | Cancel that pending row before provider call with `error_message = 'Channel disabled for role.'`; no alternate channel |
+| Protected key with role channel disabled | Ignore role setting; existing approval/verification gates still apply |
+| WhatsApp template not approved | Skip WhatsApp before provider call; no automatic email fallback |
+| Recipient not WhatsApp verified | Skip WhatsApp; no automatic email fallback |
+| Active email provider unconfigured | No provider call; release lease and leave the email row `pending`; no fallback to the other provider |
+| Email provider fails | Mark failed; business action stands; email-only admin retry may be available through 10.11 |
+| WhatsApp provider fails | Retry with backoff on same row/channel; no automatic email fallback and no admin retry |
+| In-app pending | No provider call; insert/history eligibility follows role `in_app` setting unless protected |
 | Duplicate send key | Ignore; do not send twice |
 | Unknown or malformed WhatsApp reply | Log and ignore with `200`; no auto-reply template exists |
 
-### 5.5 Retries and fallback
+### 5.5 Retries, cancellation and manual retry
 
-- Maximum retry count is 2.
-- Retries use exponential backoff.
-- Retries reuse the same `entity_ref`.
+- Maximum automatic provider retry count is 2, using exponential backoff on the same row/channel.
+- Retrying one send reuses the same `entity_ref`.
 - Provider failure never rolls back the business action.
-- `error_message` records failure or fallback reason.
+- `error_message` records failure or disabled-channel cancellation reason; never OTP/token/provider secret content.
 - `provider_ref` records the provider id.
-- A late provider callback does not overwrite a stronger state.
+- A late provider callback does not overwrite a stronger state, including a cancelled row.
+- Admin manual retry (10.11) is email-only for a failed/cancelled email row when `can_retry` is true. The worker/delivery service resets `status = pending`, `attempts = 0`, `error_message = null`, `provider_ref = null`, `sent_at = null`, `locked_until = null` on the same row/channel/template, never creates a new row and returns `409 NOTIFICATION_NOT_RETRYABLE` if not eligible or already requeued concurrently.
+- Admin delivery log reads (10.10) and retry requests are API routes, not jobs and not internal-token routes.
+- Changing the active email provider (10.13) does not requeue failed rows. Pending rows and manual retries use whichever provider is active when the drain or retry runs.
 
 ### 5.6 Idempotency and dedupe
 
@@ -359,11 +375,11 @@ Do not invent these as contract values.
 - One-shot events use `<entity_id>`.
 - Repeating events use `<invoice_id>:<YYYY-MM-DD>` or per-strike keys.
 - The unique index dedupes retries of one send; it does not enforce one notification per entity forever.
-- S-08 adds `locked_until`, a claimable-row index and a `provider_ref` index.
+- The notification-management migration adds `locked_until`, a claimable pending index, a `provider_ref` index, own-user history and admin-list indexes.
 
 ### 5.7 Observability
 
-- `notification_logs` is the delivery audit.
+- `notification_logs` is the delivery audit. The admin product view is the redacted 10.10 log; never expose `to_address`, `payload`, template body or provider bodies there.
 - Structured logs include route or worker name, status, duration, request or batch id and error code.
 - Never log OTPs, tokens, full mobile numbers, document URLs, terms text or provider bodies.
 - Three or more failures on one template within an hour trigger an admin alert.
@@ -372,8 +388,8 @@ Do not invent these as contract values.
 
 ### 5.8 Gaps
 
-- No route exists for an admin failed-notification view.
-- No route exists for manual redelivery.
+- No bulk redelivery, WhatsApp retry or in-app retry route exists; only row-level email retry 10.11 is approved.
+- No unfiltered all-role notification reader exists; only the redacted 10.10 delivery log and own history 10.1.
 - No explicit drain interval, batch size, provider timeout or lease duration is pinned.
 - WhatsApp template approval is operational, not a job side effect.
 
@@ -426,7 +442,7 @@ The webhook is public at the session level. It has no teacher, school or admin r
 ### 6.6 Gaps
 
 - No dedicated webhook event table.
-- `provider_ref` index is added by S-08, not present in v9.
+- The notification-management migration adds a `provider_ref` index to v9.
 - Unknown or malformed replies have no template.
 - No one-click retry route exists for failed webhook processing.
 
@@ -610,11 +626,11 @@ Webhook routes acknowledge authenticated, well-formed but unresolvable events wi
 | AC-J22 | Hourly job runs before S-07 | Not used as rate limiter; purge contract is not active |
 | AC-J23 | Outbox has pending rows | Drain claims a bounded batch with a lease |
 | AC-J24 | Two drainers claim the same pending rows | `FOR UPDATE SKIP LOCKED` plus lease prevents double send |
-| AC-J25 | WhatsApp template is not approved | WhatsApp skipped; email variant used where present |
-| AC-J26 | Recipient is not WhatsApp verified | WhatsApp skipped; email used |
-| AC-J27 | WhatsApp provider fails | Retry twice, then email fallback where a variant exists |
-| AC-J28 | Email provider fails | Notification marked failed; business action remains committed |
-| AC-J29 | In-app-only notification is pending | No provider call; state moves without external delivery |
+| AC-J25 | WhatsApp template is not approved | WhatsApp skipped; no automatic email fallback |
+| AC-J26 | Recipient is not WhatsApp verified | WhatsApp skipped; no automatic email fallback |
+| AC-J27 | WhatsApp provider fails | Retried twice on same row/channel; no email fallback and no admin retry |
+| AC-J28 | Email provider fails | Notification marked failed; business action remains committed; 10.11 email retry available when prerequisites pass |
+| AC-J29 | In-app pending with role setting enabled | No provider call; state moves without external delivery |
 | AC-J30 | Duplicate send key is seen | Existing delivery is reused; no second send |
 | AC-J31 | Three template failures occur in one hour | Admin alert fires |
 | AC-J32 | Oldest pending notification exceeds 10 minutes | Alarm fires |
@@ -632,6 +648,13 @@ Webhook routes acknowledge authenticated, well-formed but unresolvable events wi
 | AC-J44 | Internal health sees an old pending backlog | `503 degraded` with health body |
 | AC-J45 | Internal health sees a healthy database and fresh daily run | `200` with health body |
 | AC-J46 | `SIGTERM` arrives during a drain batch | New work stops; current batch finishes; Prisma closes; process exits |
+| AC-J47 | Role channel setting is disabled while a row is pending | Row cancelled before provider call with `error_message = 'Channel disabled for role.'`; no alternate-channel row |
+| AC-J48 | Protected key has role setting disabled | Existing approval/verification path proceeds; role setting ignored |
+| AC-J49 | Admin reads 10.10 delivery log | Redacted projection only; no `to_address`, `payload`, template body or provider bodies |
+| AC-J50 | Admin retries eligible failed/cancelled email | Same row reset pending with attempts/error/provider ref/sent/lock cleared; no new row |
+| AC-J51 | Active email provider is unconfigured | No provider call; email row lease released and row stays `pending`; no other provider or channel attempted |
+| AC-J52 | Admin switches email provider while an email row is pending | Next drain uses only the newly active provider; no new row and no fallback to the prior provider |
+| AC-J51 | Admin retries pending, sent, delivered, WhatsApp or in-app row | `409 NOTIFICATION_NOT_RETRYABLE`; row unchanged |
 
 ## 12. Open items and risks
 
@@ -643,17 +666,17 @@ Webhook routes acknowledge authenticated, well-formed but unresolvable events wi
 | 12.4 | Job outcome has no table | Technology says record outcome | Use logs and metrics; no jobs table by implication |
 | 12.5 | Drain interval and batch size undefined | Operational tuning missing | Do not treat as business rule; pin before launch |
 | 12.6 | Provider timeout and retry delay values undefined | Failure behaviour incomplete | Use only API error contract behaviour; pin values before launch |
-| 12.7 | `locked_until` duration undefined | Lease recovery depends on an unstated value | S-08 adds the column; duration still needs configuration |
+| 12.7 | `locked_until` duration undefined | Lease duration is operational configuration | S-08 migration adds the column; duration still needs configuration |
 | 12.8 | S-07 launch gate | OTP rate evidence and purge cannot work on v9 | Complete migration before launch |
-| 12.9 | S-08 launch gate | Outbox has no safe claim lock or provider index on v9 | Complete migration before launch |
-| 12.10 | Admin failed-notification route missing | Prose promises operational view and redelivery | Do not invent route; needs contract change |
+| 12.9 | S-08 migration implementation | v9 has no claim lock or provider index until the notification-management migration is applied | Implement and verify migration before launch |
+| 12.10 | Bulk redelivery and WhatsApp/in-app retry are unsupported | Admin surface is limited to redacted 10.10 log and same-row email 10.11 retry | Keep the approved routes; do not invent bulk or cross-channel retry |
 | 12.11 | Webhook event table absent | Dedupe relies on provider reference and monotonic state | Accept for Phase 1; add by migration only if new events need it |
 | 12.12 | Unknown reply has no template | No auto-reply for malformed code | Log and ignore with `200` |
 | 12.13 | Strict 48h versus daily expiry | Late responses can be accepted before job runs | Accept MVP behaviour or change 8.5 to check `expires_at` |
 | 12.14 | Retention predicate conflict | Older prose adds active-teacher check | Follow API predicate; needs confirmation if active check is required |
 | 12.15 | Reminder invoice wording conflict | Invoiced versus issued | Follow API predicate; needs confirmation |
 | 12.16 | Generated eligibility wording | Prose says re-evaluate generated flag | Write source flags only; generated column derives automatically |
-| 12.17 | Stale SQL comment | SQL says 13 keys for all channels | Authoritative target is 22 keys and 50 rows; baseline is 15/40 |
+| 12.17 | Stale SQL comment | SQL says 13 keys for all channels | Authoritative target is 23 keys and 52 rows; baseline is 15/40 |
 | 12.18 | Stale SOP cross-reference | Points to wrong superseded section | Use current API endpoints 90-93 |
 | 12.19 | CI schedule times undefined | Backup and dependency check times not pinned | Keep as CI configuration, not contract |
 | 12.20 | S3 lifecycle duration undefined | Retention duration not pinned | Keep as provider configuration, not contract |
@@ -672,20 +695,20 @@ Webhook routes acknowledge authenticated, well-formed but unresolvable events wi
 
 | Document | Version | Role |
 | --- | --- | --- |
-| `docs/JOBS.md` | v1.4 | This document |
-| `docs/API.md` | v1.5 | Endpoints 88-93 and error contract |
-| `docs/PIPELINE.md` | v1.2 | Pipeline transitions and expiry boundary |
-| `docs/MESSAGES.md` | v1.4 | Message templates, channel presence and content rules |
-| `docs/SCREENS.md` | v1.7 | Screen inventory, navigation and screen-to-API mapping |
-| `docs/UI_DESIGN.md` | v1.6 | Visual system and component-styling reference |
-| `docs/PERMISSIONS.md` | v1.7 | Internal token boundary and role exclusions |
-| `docs/PRD.md` | v1.5 | Product constraints |
-| `docs/SCHEMA.md` | v1.6 | v9 baseline plus onboarding, verification and admin-master target schema |
-| `docs/TECHNOLOGY.md` | v1.0 | Timers, outbox, observability and launch gates |
-| `docs/DECISIONS.md` | v1.6 | Decision register |
-| `docs/API_ERROR_SPECIFICATION.md` | v2.7 | Envelope and error registry |
-| `docs/BUSINESS_RULES.md` | v1.2 | Canonical job intents |
-| `docs/ADMIN_SOP.md` | v1.2 | Manual remedies |
+| `docs/JOBS.md` | v1.8 | This document |
+| `docs/API.md` | v1.14 | Endpoints 88-93, admin audit 7.16, admin inbox 8.23-8.24, notification log/retry 10.10-10.11, email delivery settings 10.12-10.13 and error contract |
+| `docs/PIPELINE.md` | v1.5 | Pipeline transitions and expiry boundary |
+| `docs/MESSAGES.md` | v1.11 | Message templates, channel presence, role settings and content rules |
+| `docs/SCREENS.md` | v2.6 | Screen inventory, navigation and screen-to-API mapping |
+| `docs/UI_DESIGN.md` | v2.2 | Visual system and component-styling reference |
+| `docs/PERMISSIONS.md` | v1.14 | Internal token boundary, dynamic admin RBAC and role exclusions |
+| `docs/PRD.md` | v1.7 | Product constraints |
+| `docs/SCHEMA.md` | v1.14 | v9 baseline plus verification, admin-master, notification-management, email-delivery, pipeline-gap, requirement-options, notification-read-state and admin-rbac-audit target schema (46 tables) |
+| `docs/TECHNOLOGY.md` | v1.6 | Timers, outbox, observability and launch gates |
+| `docs/DECISIONS.md` | v1.13 | Decision register |
+| `docs/API_ERROR_SPECIFICATION.md` | v2.14 | Envelope and error registry |
+| `docs/BUSINESS_RULES.md` | v1.4 | Canonical job intents |
+| `docs/ADMIN_SOP.md` | v1.8 | Manual remedies |
 | `apps/api/prisma/migrations/0001_baseline/migration.sql` | v9 | Baseline schema |
 | `apps/api/prisma/seed.sql` | v8 | Template keys and seeded rows |
 | `SYSTEM_ARCHITECTURE.md` | v1.1 | Superseded; historical only |
@@ -694,10 +717,15 @@ Webhook routes acknowledge authenticated, well-formed but unresolvable events wi
 
 | Version | Date | Change |
 | --- | --- | --- |
+| v1.8 (admin RBAC and audit retention) | 2026-12-26 | Daily job adds `audit_logs_purged` for purging `admin_audit_logs` older than 2 years; inventory and idempotency updated. No new timer, route or template. Re-pinned API v1.14, SCHEMA v1.14, error spec v2.14, PERMISSIONS v1.14, SCREENS v2.6, MESSAGES v1.11, UI_DESIGN v2.2, TECHNOLOGY v1.6, DECISIONS v1.13 and ADMIN_SOP v1.8. |
+| v1.7 (strict single-request rule) | 2026-12-24 | Documented that an expired `requirement_teachers` row cannot be re-sent through 8.1; the pair is permanently ineligible and replacement requires a different teacher. No job behavior or route changed. |
+| v1.6 (email delivery settings) | 2026-12-23 | Added runtime Resend/SES active-provider resolution from `email_delivery_settings`, unconfigured-provider hold as `pending` with no provider call or fallback, and provider-switch semantics; no timer or job route added. |
+| v1.5 (notification management) | 2026-12-22 | Closed S-08 migration dependency in the target schema; added role channel settings gate, protected-key bypass, cancellation of disabled pending rows and explicit no automatic cross-channel fallback; documented redacted admin log 10.10 and same-row email-only retry 10.11. No job route added. |
 | v1.4 (admin master filters) | 2026-12-06 | Pins aligned to API v1.5 (125 endpoint ids; 124 live), PERMISSIONS v1.7 and error spec v2.7. No job behaviour changed. |
 | v1.3 (admin master data) | 2026-12-06 | Pins aligned to API v1.4 (123 endpoint ids; 122 live) and SCHEMA v1.6 (38 tables). No job behaviour changed. |
 | v1.0 (ui design alignment) | 2026-11-25 | Pinned `docs/UI_DESIGN.md` v1.0 as the visual system and component-styling reference. No job behaviour changed. |
 | v1.0 (screens alignment) | 2026-11-25 | Pinned `docs/SCREENS.md` v1.0 as the screen inventory and navigation reference. No job behaviour changed. |
+| v1.2 (8.6 school interview response) | 2026-12-22 | Pins and template counts aligned to 23/52 after adding `school_interview_response` (email + in-app); no job behaviour changed. |
 | v1.2 (school verification) | 2026-12-06 | Pins and template counts aligned to 22/50 and 120 operations; submission/contact-verification messages use the existing outbox drain. No job behaviour changed. |
 | v1.1 (onboarding alignment) | 2026-12-05 | Pins and template counts aligned to 20/47 and 110 operations; approval-result messages use the existing outbox drain. No job behaviour changed. |
 | v1.1 (custom auth) | 2026-11-30 | Hourly job now also cleans `auth_tokens` and `auth_sessions`; auth email templates raise target to 18/43; RDS backup/restore wording. |

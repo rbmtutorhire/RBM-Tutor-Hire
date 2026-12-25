@@ -1,47 +1,13 @@
 import { z } from 'zod';
 
+import { emailSchema, mobileSchema, passwordSchema } from './primitives.js';
+import { adminAccessSchema } from './rbac.js';
+
+export { emailSchema, mobileSchema, passwordSchema };
+
 export const roleSchema = z.enum(['teacher', 'school', 'admin']);
 export const publicRegistrationRoleSchema = z.enum(['teacher', 'school']);
 export const accountStatusSchema = z.enum(['draft', 'inactive', 'active', 'suspended']);
-
-export const emailSchema = z.string().trim().toLowerCase().pipe(z.email());
-export const mobileSchema = z
-  .string()
-  .trim()
-  .regex(/^[6-9]\d{9}$/, 'must be a 10-digit Indian mobile number');
-
-const commonPasswords = new Set([
-  '12345678',
-  '123456789',
-  '1234567890',
-  '11111111',
-  'password',
-  'password1',
-  'password123',
-  'qwerty123',
-  'qwertyuiop',
-  'admin123',
-  'admin@123',
-  'letmein',
-  'welcome',
-  'welcome1',
-  'iloveyou',
-  'abc12345',
-  'football',
-  'baseball',
-  'sunshine',
-  'princess',
-  'dragon',
-  'monkey',
-  'teacher123',
-  'school123',
-]);
-
-export const passwordSchema = z
-  .string()
-  .min(8)
-  .max(128)
-  .refine((value) => !commonPasswords.has(value.toLowerCase()), 'is too common');
 
 export const legalConsentsRequestSchema = z.object({
   terms_version: z.string().trim().min(1).max(100),
@@ -132,6 +98,7 @@ export const sessionUserSchema = z.object({
   email_verified: z.boolean(),
   account_status: accountStatusSchema,
   profile_completed: z.boolean(),
+  admin: adminAccessSchema.optional(),
 });
 
 export type SessionUser = z.infer<typeof sessionUserSchema>;
@@ -269,12 +236,17 @@ export type PasswordChangedResponse = z.infer<typeof passwordChangedResponseSche
 export const acceptInviteRequestSchema = z.object({
   token: z.string().min(1),
   password: passwordSchema,
+  full_name: z.string().trim().min(1).max(200).optional(),
+  mobile: mobileSchema.optional(),
 });
 
 export type AcceptInviteRequest = z.infer<typeof acceptInviteRequestSchema>;
 
 export const adminInviteRequestSchema = z.object({
   email: emailSchema,
+  full_name: z.string().trim().min(1).max(200),
+  mobile: mobileSchema,
+  admin_role_id: z.uuid(),
 });
 
 export type AdminInviteRequest = z.infer<typeof adminInviteRequestSchema>;
@@ -284,6 +256,9 @@ export const adminInviteResponseSchema = z.object({
   email: z.string().email(),
   role: z.literal('admin'),
   account_status: z.literal('inactive'),
+  full_name: z.string(),
+  mobile: z.string(),
+  admin_role_id: z.uuid(),
   invite_expires_at: z.iso.datetime({ offset: true }),
 });
 

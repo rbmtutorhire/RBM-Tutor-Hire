@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { pipelineStageHistorySchema } from './school.js';
+
 export const pipelineStatusSchema = z.enum([
   'sourced',
   'sent',
@@ -15,6 +17,15 @@ export const pipelineStatusSchema = z.enum([
 ]);
 
 export type PipelineStatus = z.infer<typeof pipelineStatusSchema>;
+
+export const pipelineStatusHistorySchema = z.object({
+  previous_status: pipelineStatusSchema.nullable(),
+  new_status: pipelineStatusSchema,
+  changed_by: z.uuid().nullable(),
+  created_at: z.iso.datetime({ offset: true }),
+});
+
+export type PipelineStatusHistory = z.infer<typeof pipelineStatusHistorySchema>;
 
 export const requestResponseSchema = z.enum(['yes', 'no']);
 export type RequestResponse = z.infer<typeof requestResponseSchema>;
@@ -53,6 +64,14 @@ export const requestRespondRequestSchema = z.object({
 });
 
 export type RequestRespondRequest = z.infer<typeof requestRespondRequestSchema>;
+
+export const teacherInterviewResponseRequestSchema = z.object({
+  accept: z.boolean(),
+});
+
+export type TeacherInterviewResponseRequest = z.infer<
+  typeof teacherInterviewResponseRequestSchema
+>;
 
 export const teacherRequestRequirementSchema = z.object({
   title: z.string().nullable(),
@@ -115,7 +134,11 @@ export const adminRequestCardSchema = z.object({
   reason: z.string().nullable(),
   reason_source: z.enum(['teacher', 'school', 'admin']).nullable(),
   rejected_at: z.iso.datetime({ offset: true }).nullable(),
+  stage_history: z.array(pipelineStageHistorySchema),
+  status_history: z.array(pipelineStatusHistorySchema),
   interview: teacherRequestInterviewSchema.nullable(),
+  interview_notes: z.string().nullable(),
+  interview_feedback: z.string().nullable(),
   joined_on: z.iso.date().nullable(),
   salary_confirmed: z.boolean(),
   salary_amount: z.number().nullable(),
@@ -154,3 +177,9 @@ export const adminRequestCardListResponseSchema = z.object({
 });
 
 export type AdminRequestCardListResponse = z.infer<typeof adminRequestCardListResponseSchema>;
+
+export const adminPipelineResyncRequestSchema = z.object({
+  status: pipelineStatusSchema,
+});
+
+export type AdminPipelineResyncRequest = z.infer<typeof adminPipelineResyncRequestSchema>;

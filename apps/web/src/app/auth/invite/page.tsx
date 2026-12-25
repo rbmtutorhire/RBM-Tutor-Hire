@@ -10,6 +10,7 @@ import { AuthCard } from '@/components/auth-card';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { FormField } from '@/components/ui/form-field';
+import { Input } from '@/components/ui/input';
 import { PageLoader } from '@/components/ui/page-loader';
 import { PasswordInput } from '@/components/ui/password-input';
 import { ApiError, api, fieldErrors } from '@/lib/api-client';
@@ -18,6 +19,8 @@ import { inviteFormSchema, type InviteFormValues } from '@/lib/auth-schemas';
 function InviteContent() {
   const params = useSearchParams();
   const token = params.get('token');
+  const prefilledName = params.get('full_name') ?? '';
+  const prefilledMobile = params.get('mobile') ?? '';
   const [email, setEmail] = useState<string | null>(null);
   const [apiError, setApiError] = useState<ApiError | null>(null);
 
@@ -28,7 +31,12 @@ function InviteContent() {
     formState: { errors, isSubmitting },
   } = useForm<InviteFormValues>({
     resolver: zodResolver(inviteFormSchema),
-    defaultValues: { password: '', confirm_password: '' },
+    defaultValues: {
+      full_name: prefilledName,
+      mobile: prefilledMobile,
+      password: '',
+      confirm_password: '',
+    },
   });
 
   async function onSubmit(values: InviteFormValues): Promise<void> {
@@ -39,7 +47,12 @@ function InviteContent() {
     setApiError(null);
 
     try {
-      const result = await api.auth.acceptInvite({ token, password: values.password });
+      const result = await api.auth.acceptInvite({
+        token,
+        full_name: values.full_name,
+        mobile: values.mobile,
+        password: values.password,
+      });
       setEmail(result.email);
     } catch (error) {
       const failure =
@@ -47,11 +60,33 @@ function InviteContent() {
           ? error
           : new ApiError('UNKNOWN_ERROR', 0, 'We could not accept the invite. Try again.');
 
-      setApiError(failure);
-
       const fields = fieldErrors(failure);
+
+      if (
+        failure.code === 'VALIDATION_ERROR' &&
+        (fields.full_name !== undefined || fields.mobile !== undefined)
+      ) {
+        if (fields.full_name !== undefined) {
+          setError('full_name', { type: 'server', message: fields.full_name });
+        }
+        if (fields.mobile !== undefined) {
+          setError('mobile', { type: 'server', message: fields.mobile });
+        }
+      } else {
+        setApiError(failure);
+      }
+
       if (fields.password !== undefined) {
         setError('password', { type: 'server', message: fields.password });
+      }
+      if (fields.mobile !== undefined && failure.code === 'VALIDATION_ERROR') {
+        setError('mobile', { type: 'server', message: fields.mobile });
+      }
+      if (failure.code === 'ALREADY_EXISTS') {
+        setError('mobile', {
+          type: 'server',
+          message: 'That mobile number is already in use.',
+        });
       }
     }
   }
@@ -92,7 +127,7 @@ function InviteContent() {
   return (
     <AuthCard
       title="Accept admin invite"
-      description="Set a password for your invited admin account."
+      description="Confirm your details and set a password for your invited admin account."
       footer={
         <p>
           <Link className="font-semibold text-primary underline" href="/auth/login">
@@ -103,6 +138,25 @@ function InviteContent() {
     >
       <form className="space-y-5" onSubmit={handleSubmit(onSubmit)} noValidate>
         {apiError !== null ? <InviteAlert error={apiError} /> : null}
+
+        <FormField id="full_name" label="Full name" error={errors.full_name?.message}>
+          <Input autoComplete="name" placeholder="Your full name" {...register('full_name')} />
+        </FormField>
+
+        <FormField
+          id="mobile"
+          label="Mobile number"
+          hint="10-digit Indian mobile number."
+          error={errors.mobile?.message}
+        >
+          <Input
+            autoComplete="tel-national"
+            inputMode="numeric"
+            maxLength={10}
+            placeholder="9876543210"
+            {...register('mobile')}
+          />
+        </FormField>
 
         <FormField
           id="password"
@@ -142,6 +196,14 @@ function InviteAlert({ error }: { error: ApiError }) {
     return (
       <Alert variant="warning" title="Invite already used or invalid">
         Ask an administrator to send a new invite.
+      </Alert>
+    );
+  }
+
+  if (error.code === 'ROLE_ARCHIVED') {
+    return (
+      <Alert variant="warning" title="Role unavailable">
+        The role assigned to this invite is archived. Ask an administrator for a new invite.
       </Alert>
     );
   }

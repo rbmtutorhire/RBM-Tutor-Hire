@@ -10,7 +10,7 @@ import { z } from 'zod';
 
 import { ApiError } from '../lib/errors.js';
 import { parseBody, parseQuery } from '../lib/validation.js';
-import { requireAdmin, requireAuth } from '../middleware/auth.js';
+import { requireAdmin, requireAuth, requirePagePermission } from '../middleware/auth.js';
 import {
   addAdminClassSubject,
   createAdminMaster,
@@ -24,7 +24,7 @@ import {
 
 export const adminMasterRouter: ReturnType<typeof Router> = Router();
 
-adminMasterRouter.use(requireAuth, requireAdmin);
+adminMasterRouter.use(requireAuth, requireAdmin, requirePagePermission('master_data'));
 
 function masterType(value: string) {
   const result = adminMasterTypeSchema.safeParse(value);

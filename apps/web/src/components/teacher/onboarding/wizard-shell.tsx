@@ -46,19 +46,26 @@ function OnboardingHeader() {
 
   return (
     <header className="sticky top-0 z-30 border-b border-line bg-surface/95 backdrop-blur">
-      <div className="mx-auto flex w-full max-w-[45rem] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
+      <div className="mx-auto flex w-full max-w-[45rem] flex-wrap items-center justify-between gap-2 px-4 py-3 sm:gap-3 sm:px-6">
         <Logo href="/onboarding/teacher" className="shrink-0" />
-        <div className="flex items-center gap-2">
+        <div className="ml-auto flex items-center gap-1 sm:gap-2">
           <Button
             variant="ghost"
             size="sm"
+            className="px-2 sm:px-3"
             loading={saving}
             disabled={!hasHandler}
             onClick={() => void saveExit()}
           >
             Save &amp; exit
           </Button>
-          <Button variant="ghost" size="sm" loading={signingOut} onClick={() => void signOut()}>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="px-2 sm:px-3"
+            loading={signingOut}
+            onClick={() => void signOut()}
+          >
             Sign out
           </Button>
         </div>
@@ -192,21 +199,19 @@ export function TeacherOnboardingWizard({
 
   return (
     <OnboardingSaveExitProvider>
-      <div className="min-h-dvh bg-canvas">
+      <div className="teacher-onboarding min-h-dvh bg-canvas">
         <OnboardingHeader />
 
-        <main className="mx-auto w-full max-w-[45rem] px-4 pb-32 pt-6 sm:px-6 sm:pb-12 sm:pt-10">
-          <div className="space-y-6">
-            <header className="space-y-3">
-              {step === teacherOnboardingSteps[0].slug ? (
-                <p className="text-sm font-semibold uppercase tracking-[0.16em] text-accent-text">
-                  Teacher onboarding
-                </p>
-              ) : null}
+        <main className="mx-auto w-full max-w-[45rem] px-4 pb-44 pt-5 sm:px-6 sm:pb-12 sm:pt-8">
+          <div className="space-y-5">
+            <header className="space-y-2">
+              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-accent-text">
+                Teacher onboarding
+              </p>
               <h1
                 ref={headingRef}
                 tabIndex={-1}
-                className="font-serif text-3xl font-semibold leading-tight text-primary focus:outline-none sm:text-4xl"
+                className="break-words font-serif text-3xl font-semibold leading-tight text-primary focus:outline-none sm:text-4xl"
               >
                 {meta.title}
               </h1>
@@ -234,9 +239,9 @@ export function TeacherOnboardingWizard({
 
             <section
               aria-labelledby="onboarding-progress-heading"
-              className="rounded-card border border-line bg-surface p-4 shadow-card sm:p-5"
+              className="rounded-control border border-line bg-surface px-4 py-3 shadow-sm"
             >
-              <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                 <h2 id="onboarding-progress-heading" className="text-sm font-semibold text-ink">
                   Step {stepIndex + 1} of {teacherOnboardingSteps.length}
                   <span className="font-normal text-ink-secondary">
@@ -260,7 +265,7 @@ export function TeacherOnboardingWizard({
               </div>
 
               <div
-                className="mt-3 grid grid-cols-8 gap-1"
+                className="mt-1 grid grid-cols-8 gap-1"
                 role="progressbar"
                 aria-valuemin={0}
                 aria-valuemax={teacherOnboardingSteps.length}
@@ -270,7 +275,7 @@ export function TeacherOnboardingWizard({
                 {teacherOnboardingSteps.map((item) => (
                   <span
                     key={item.slug}
-                    className={`h-2 rounded-full ${
+                    className={`h-1.5 rounded-full ${
                       progress.completed[item.slug]
                         ? 'bg-success'
                         : item.slug === step

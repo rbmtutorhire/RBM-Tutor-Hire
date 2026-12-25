@@ -1,9 +1,17 @@
 'use client';
 
 import { X } from 'lucide-react';
-import { useEffect, useId, useRef, type ReactNode, type RefObject } from 'react';
+import { useMemo, useRef, type ReactNode, type RefObject } from 'react';
 
 import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { cn } from '@/lib/utils';
 
 export function FilterSheet({
   open,
@@ -14,6 +22,8 @@ export function FilterSheet({
   resetLabel = 'Reset',
   submitLoading = false,
   submitDisabled = false,
+  size = 'md',
+  closeLabel = 'Close filters',
   children,
   initialFocusRef,
   onClose,
@@ -28,118 +38,46 @@ export function FilterSheet({
   resetLabel?: string;
   submitLoading?: boolean;
   submitDisabled?: boolean;
+  size?: 'md' | 'wide';
+  closeLabel?: string;
   children: ReactNode;
   initialFocusRef?: RefObject<HTMLElement | null>;
   onClose: () => void;
   onReset: () => void;
   onSubmit: () => void;
 }) {
-  const panelRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
-  const onCloseRef = useRef(onClose);
-  const titleId = useId();
-
-  useEffect(() => {
-    onCloseRef.current = onClose;
-  }, [onClose]);
-
-  useEffect(() => {
-    if (!open) {
-      return;
-    }
-
-    const previouslyFocused =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    const focusTarget = initialFocusRef?.current ?? closeRef.current;
-    const focusTimer = window.setTimeout(() => focusTarget?.focus(), 0);
-
-    function handleKeyDown(event: KeyboardEvent): void {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        onCloseRef.current();
-        return;
-      }
-
-      if (event.key !== 'Tab' || panelRef.current === null) {
-        return;
-      }
-
-      const focusable = Array.from(
-        panelRef.current.querySelectorAll<HTMLElement>(
-          'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-        ),
-      ).filter((element) => element.offsetParent !== null);
-
-      if (focusable.length === 0) {
-        return;
-      }
-
-      const first = focusable[0];
-      const last = focusable[focusable.length - 1];
-
-      if (first === undefined || last === undefined) {
-        return;
-      }
-
-      const active = document.activeElement;
-
-      if (event.shiftKey && (active === first || !panelRef.current.contains(active))) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && (active === last || !panelRef.current.contains(active))) {
-        event.preventDefault();
-        first.focus();
-      }
-    }
-
-    document.addEventListener('keydown', handleKeyDown);
-
-    return () => {
-      window.clearTimeout(focusTimer);
-      document.removeEventListener('keydown', handleKeyDown);
-      document.body.style.overflow = previousOverflow;
-      previouslyFocused?.focus();
-    };
-  }, [initialFocusRef, open]);
-
-  if (!open) {
-    return null;
-  }
+  const initialFocus = useMemo(() => initialFocusRef ?? closeRef, [initialFocusRef]);
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-ink/60 sm:items-center sm:p-4"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) {
+    <Dialog
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) {
           onClose();
         }
       }}
     >
-      <div
-        ref={panelRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        className="flex h-[92dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-card border border-line bg-surface shadow-raised sm:h-auto sm:max-h-[calc(100dvh-2rem)] sm:rounded-card"
+      <DialogContent
+        showCloseButton={false}
+        initialFocus={initialFocus}
+        className={cn(
+          'p-0 max-sm:inset-x-0 max-sm:top-auto max-sm:bottom-0 max-sm:h-dvh max-sm:max-h-none max-sm:w-full max-sm:max-w-none max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-b-none max-sm:rounded-t-card max-sm:border-x-0 max-sm:border-b-0',
+          size === 'wide' ? 'sm:max-w-5xl' : 'sm:max-w-lg',
+        )}
       >
         <div className="flex shrink-0 items-start justify-between gap-4 border-b border-line p-5">
           <div className="space-y-1">
-            <h2 id={titleId} className="text-lg font-semibold text-ink">
-              {title}
-            </h2>
-            <p className="text-sm text-ink-secondary">{description}</p>
+            <DialogTitle>{title}</DialogTitle>
+            <DialogDescription>{description}</DialogDescription>
           </div>
-          <button
+          <DialogClose
             ref={closeRef}
-            type="button"
-            aria-label="Close filters"
+            aria-label={closeLabel}
             className="-m-2 inline-flex size-11 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-subtle hover:text-ink"
-            onClick={onClose}
           >
             <X aria-hidden="true" className="size-4" />
-          </button>
+          </DialogClose>
         </div>
 
         <form
@@ -150,7 +88,7 @@ export function FilterSheet({
           }}
         >
           <div className="min-h-0 flex-1 overflow-y-auto p-5">{children}</div>
-          <div className="shrink-0 flex flex-col-reverse gap-3 border-t border-line p-5 sm:flex-row sm:justify-end">
+          <div className="flex shrink-0 flex-col-reverse gap-3 border-t border-line p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:flex-row sm:justify-end">
             <Button type="button" variant="outline" className="min-h-11" onClick={onReset}>
               {resetLabel}
             </Button>
@@ -165,7 +103,7 @@ export function FilterSheet({
             </Button>
           </div>
         </form>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 }

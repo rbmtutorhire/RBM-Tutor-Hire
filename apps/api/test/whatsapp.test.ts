@@ -69,6 +69,7 @@ beforeAll(async () => {
   });
   defaultAudienceId = generalAudience.id;
   const email = `whatsapp.admin.${Date.now()}@example.com`;
+  const adminRole = await db.admin_roles.findUniqueOrThrow({ where: { builtin_key: 'admin' } });
   const user = await db.users.create({
     data: {
       email,
@@ -79,6 +80,8 @@ beforeAll(async () => {
       email_verified_at: new Date(),
       is_active: true,
       whatsapp_verified: true,
+      admin_role_id: adminRole.id,
+      member_status: 'active',
     },
   });
   adminUserId = user.id;

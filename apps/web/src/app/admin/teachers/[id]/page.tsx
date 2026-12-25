@@ -16,6 +16,7 @@ import { useState } from 'react';
 
 import { AppShell } from '@/components/app-shell';
 import { RoleGuard } from '@/components/auth-guard';
+import { useAuth } from '@/components/auth-provider';
 import {
   RejectDialog,
   teacherRejectConsequences,
@@ -29,6 +30,7 @@ import { PageLoader } from '@/components/ui/page-loader';
 import { Select } from '@/components/ui/select';
 import { useSnackbar } from '@/components/ui/snackbar';
 import { Textarea } from '@/components/ui/textarea';
+import { adminHasPermission } from '@/lib/admin-permissions';
 import { api } from '@/lib/api-client';
 import { formatDistrictState, useLocationNames } from '@/lib/locations';
 
@@ -85,6 +87,10 @@ function AdminTeacherDetailContent() {
   const queryClient = useQueryClient();
   const snackbar = useSnackbar();
   const { stateNameById } = useLocationNames();
+  const { user: currentUser } = useAuth();
+  const admin = currentUser?.role === 'admin' ? currentUser.admin : undefined;
+  const canManageTeachers = adminHasPermission(admin, 'teachers');
+  const backHref = canManageTeachers ? '/admin/teachers' : '/admin/teachers?view=pending';
   const [rejectingOpen, setRejectingOpen] = useState(false);
   const [rejectReason, setRejectReason] = useState('');
   const [strikeType, setStrikeType] = useState<string>('no_show');
@@ -177,7 +183,7 @@ function AdminTeacherDetailContent() {
   if (detailQuery.isError || detailQuery.data === undefined) {
     return (
       <Alert variant="error" title="Could not load this teacher">
-        <Link className="underline" href="/admin/teachers">
+        <Link className="underline" href={backHref}>
           Back to teachers
         </Link>
       </Alert>
@@ -212,7 +218,7 @@ function AdminTeacherDetailContent() {
       >
         <Link
           className="inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-primary underline"
-          href="/admin/teachers"
+          href={backHref}
         >
           <ArrowLeft aria-hidden="true" className="size-4" />
           Back to teachers
@@ -551,53 +557,55 @@ function AdminTeacherDetailContent() {
               onClose={closePreview}
             />
 
-            <Card>
-              <CardHeader>
-                <h2 className="flex items-center gap-2 text-lg font-semibold text-ink">
-                  <ShieldAlert aria-hidden="true" className="size-5" />
-                  Strikes
-                </h2>
-                <p className="text-sm text-ink-secondary">{teacher.strike_count} of 3 recorded.</p>
-              </CardHeader>
-              <CardContent className="space-y-5">
-                <StrikeList strikes={strikes} />
-                <div className="space-y-3 rounded-control border border-line p-3">
-                  <label className="block text-sm font-semibold text-ink" htmlFor="strike-type">
-                    Strike type
-                  </label>
-                  <Select
-                    id="strike-type"
-                    value={strikeType}
-                    onChange={(event) => setStrikeType(event.target.value)}
-                  >
-                    {strikeTypes.map((type) => (
-                      <option key={type.value} value={type.value}>
-                        {type.label}
-                      </option>
-                    ))}
-                  </Select>
-                  <label className="block text-sm font-semibold text-ink" htmlFor="strike-reason">
-                    Reason
-                  </label>
-                  <Textarea
-                    id="strike-reason"
-                    rows={3}
-                    value={strikeReason}
-                    onChange={(event) => setStrikeReason(event.target.value)}
-                    placeholder="Specific reason for this strike."
-                  />
-                  <Button
-                    type="button"
-                    variant="danger"
-                    loading={strikeMutation.isPending}
-                    disabled={strikeReason.trim().length === 0}
-                    onClick={() => strikeMutation.mutate()}
-                  >
-                    Record strike
-                  </Button>
-                </div>
-              </CardContent>
-            </Card>
+            {canManageTeachers ? (
+              <Card>
+                <CardHeader>
+                  <h2 className="flex items-center gap-2 text-lg font-semibold text-ink">
+                    <ShieldAlert aria-hidden="true" className="size-5" />
+                    Strikes
+                  </h2>
+                  <p className="text-sm text-ink-secondary">{teacher.strike_count} of 3 recorded.</p>
+                </CardHeader>
+                <CardContent className="space-y-5">
+                  <StrikeList strikes={strikes} />
+                  <div className="space-y-3 rounded-control border border-line p-3">
+                    <label className="block text-sm font-semibold text-ink" htmlFor="strike-type">
+                      Strike type
+                    </label>
+                    <Select
+                      id="strike-type"
+                      value={strikeType}
+                      onChange={(event) => setStrikeType(event.target.value)}
+                    >
+                      {strikeTypes.map((type) => (
+                        <option key={type.value} value={type.value}>
+                          {type.label}
+                        </option>
+                      ))}
+                    </Select>
+                    <label className="block text-sm font-semibold text-ink" htmlFor="strike-reason">
+                      Reason
+                    </label>
+                    <Textarea
+                      id="strike-reason"
+                      rows={3}
+                      value={strikeReason}
+                      onChange={(event) => setStrikeReason(event.target.value)}
+                      placeholder="Specific reason for this strike."
+                    />
+                    <Button
+                      type="button"
+                      variant="danger"
+                      loading={strikeMutation.isPending}
+                      disabled={strikeReason.trim().length === 0}
+                      onClick={() => strikeMutation.mutate()}
+                    >
+                      Record strike
+                    </Button>
+                  </div>
+                </CardContent>
+              </Card>
+            ) : null}
           </div>
         </div>
 

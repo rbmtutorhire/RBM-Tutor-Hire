@@ -3,6 +3,7 @@ import { closeDb, getDb } from '../lib/db.js';
 import { DEFAULT_WHATSAPP_ACCOUNT_ID } from '../services/whatsapp/account-context.js';
 
 const email = 'e2e-whatsapp@example.com';
+const adminRoleId = '00000000-0000-4000-8000-000000000002';
 const password = 'E2ePassword123!';
 const phone = '+919900009999';
 const closedPhone = '+919900009998';
@@ -56,9 +57,14 @@ async function main(): Promise<void> {
     existingUser === null
       ? await db.users.create({
           data: {
+            full_name: 'E2E WhatsApp Admin',
             email,
             mobile: '9000000099',
             role: 'admin',
+            admin_role_id: adminRoleId,
+            member_status: 'active',
+            must_change_password: false,
+            revoked_at: null,
             password_hash: passwordHash,
             email_verified_at: now,
             whatsapp_verified: true,
@@ -69,8 +75,13 @@ async function main(): Promise<void> {
       : await db.users.update({
           where: { id: existingUser.id },
           data: {
+            full_name: 'E2E WhatsApp Admin',
             mobile: '9000000099',
             role: 'admin',
+            admin_role_id: adminRoleId,
+            member_status: 'active',
+            must_change_password: false,
+            revoked_at: null,
             password_hash: passwordHash,
             email_verified_at: now,
             whatsapp_verified: true,

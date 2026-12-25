@@ -1,22 +1,29 @@
 'use client';
 
 import { X } from 'lucide-react';
-import { useEffect, useId, useRef, type ReactNode, type RefObject } from 'react';
+import { useMemo, useRef } from 'react';
 
 import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
 
 interface ConfirmDialogProps {
   open: boolean;
   title: string;
   description?: string;
-  children?: ReactNode;
+  children?: React.ReactNode;
   confirmLabel: string;
   cancelLabel?: string;
   tone?: 'primary' | 'danger';
   loading?: boolean;
   confirmDisabled?: boolean;
-  initialFocusRef?: RefObject<HTMLElement | null>;
+  initialFocusRef?: React.RefObject<HTMLElement | null>;
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -35,129 +42,58 @@ export function ConfirmDialog({
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
-  const panelRef = useRef<HTMLDivElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
-  const onCancelRef = useRef(onCancel);
-  const titleId = useId();
-  const descriptionId = useId();
-
-  useEffect(() => {
-    onCancelRef.current = onCancel;
-  }, [onCancel]);
-
-  useEffect(() => {
-    if (!open) {
-      return;
-    }
-
-    const previouslyFocused =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    const focusTarget = initialFocusRef?.current ?? cancelRef.current;
-    const focusTimer = window.setTimeout(() => focusTarget?.focus(), 0);
-
-    function handleKeyDown(event: KeyboardEvent): void {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        onCancelRef.current();
-        return;
-      }
-
-      if (event.key !== 'Tab' || panelRef.current === null) {
-        return;
-      }
-
-      const focusable = Array.from(
-        panelRef.current.querySelectorAll<HTMLElement>(
-          'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-        ),
-      ).filter((element) => element.offsetParent !== null);
-
-      if (focusable.length === 0) {
-        return;
-      }
-
-      const first = focusable[0];
-      const last = focusable[focusable.length - 1];
-
-      if (first === undefined || last === undefined) {
-        return;
-      }
-
-      const active = document.activeElement;
-
-      if (event.shiftKey && (active === first || !panelRef.current.contains(active))) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && (active === last || !panelRef.current.contains(active))) {
-        event.preventDefault();
-        first.focus();
-      }
-    }
-
-    document.addEventListener('keydown', handleKeyDown);
-
-    return () => {
-      window.clearTimeout(focusTimer);
-      document.removeEventListener('keydown', handleKeyDown);
-      document.body.style.overflow = previousOverflow;
-      previouslyFocused?.focus();
-    };
-  }, [open, initialFocusRef]);
-
-  if (!open) {
-    return null;
-  }
+  const initialFocus = useMemo(() => initialFocusRef ?? cancelRef, [initialFocusRef]);
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-ink/60 p-0 sm:items-center sm:p-4"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) {
+    <Dialog
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) {
           onCancel();
         }
       }}
     >
-      <div
-        ref={panelRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        aria-describedby={description === undefined ? undefined : descriptionId}
-        className="w-full max-w-lg rounded-t-card border border-line bg-surface p-5 shadow-raised sm:rounded-card sm:p-6"
+      <DialogContent
+        showCloseButton={false}
+        initialFocus={initialFocus}
+        className={cn(
+          'max-sm:inset-x-0 max-sm:top-auto max-sm:bottom-0 max-sm:h-dvh max-sm:max-h-none max-sm:w-full max-sm:max-w-none max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-b-none max-sm:rounded-t-card max-sm:border-x-0 max-sm:border-b-0 max-sm:pb-[max(1.25rem,env(safe-area-inset-bottom))]',
+          'sm:max-w-[480px] sm:p-6',
+        )}
       >
-        <div className="flex items-start justify-between gap-4">
+        <div className="flex shrink-0 items-start justify-between gap-4">
           <div className="space-y-1">
-            <h2 id={titleId} className="text-lg font-semibold text-ink">
-              {title}
-            </h2>
+            <DialogTitle>{title}</DialogTitle>
             {description !== undefined ? (
-              <p id={descriptionId} className="text-sm leading-6 text-ink-secondary">
-                {description}
-              </p>
+              <DialogDescription>{description}</DialogDescription>
             ) : null}
           </div>
-          <button
-            type="button"
+          <DialogClose
             aria-label="Close dialog"
             className="-m-2 inline-flex size-11 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-subtle hover:text-ink"
-            onClick={onCancel}
           >
             <X aria-hidden="true" className="size-4" />
-          </button>
+          </DialogClose>
         </div>
 
         {children !== undefined ? (
-          <div className="mt-4 space-y-3 text-sm leading-6 text-ink-secondary">{children}</div>
+          <div className="mt-4 min-h-0 flex-1 space-y-3 overflow-y-auto text-sm leading-6 text-ink-secondary">
+            {children}
+          </div>
         ) : null}
 
-        <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+        <div
+          className={cn(
+            'flex shrink-0 flex-col-reverse gap-3 pt-6 sm:flex-row sm:justify-end',
+            children === undefined && 'mt-auto',
+          )}
+        >
           <Button
             ref={cancelRef}
             type="button"
             variant="outline"
-            className={cn('min-h-11 w-full sm:w-auto')}
+            className="min-h-11 w-full sm:w-auto"
             onClick={onCancel}
           >
             {cancelLabel}
@@ -173,7 +109,7 @@ export function ConfirmDialog({
             {confirmLabel}
           </Button>
         </div>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 }

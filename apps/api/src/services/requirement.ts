@@ -1,4 +1,5 @@
 import type {
+  ErrorField,
   RequirementCreateRequest,
   RequirementListQuery,
   RequirementListResponse,
@@ -12,6 +13,7 @@ import type { Prisma } from '../generated/prisma/client.js';
 import { webBaseUrl } from '../config.js';
 import { getDb } from '../lib/db.js';
 import { ApiError } from '../lib/errors.js';
+import { notificationChannelAllowed } from './notifications.js';
 import { assertSchoolWritable, assertSchoolVerified, schoolForUser } from './school-access.js';
 
 const emptyUuid = '00000000-0000-0000-0000-000000000000';
@@ -128,6 +130,52 @@ async function validateReferences(input: {
   };
 }
 
+async function validateRequirementOptions(input: {
+  hiring_type: string;
+  experience_required: string;
+}, current?: {
+  hiring_type: string | null;
+  experience_required: string | null;
+}): Promise<void> {
+  const db = getDb();
+  const hiringTypeIsCurrent = input.hiring_type === current?.hiring_type;
+  const experienceIsCurrent = input.experience_required === current?.experience_required;
+  const [hiringType, experience] = await Promise.all([
+    hiringTypeIsCurrent
+      ? Promise.resolve(true)
+      : db.hiring_types
+          .findFirst({
+            where: { name: input.hiring_type, is_active: true },
+            select: { id: true },
+          })
+          .then((row) => row !== null),
+    experienceIsCurrent
+      ? Promise.resolve(true)
+      : db.experience_levels
+          .findFirst({
+            where: { name: input.experience_required, is_active: true },
+            select: { id: true },
+          })
+          .then((row) => row !== null),
+  ]);
+  const fields: ErrorField[] = [];
+
+  if (!hiringType) {
+    fields.push({ field: 'hiring_type', issue: 'Choose a hiring type from the list.' });
+  }
+
+  if (!experience) {
+    fields.push({
+      field: 'experience_required',
+      issue: 'Choose an experience level from the list.',
+    });
+  }
+
+  if (fields.length > 0) {
+    throw ApiError.validation(fields);
+  }
+}
+
 async function enqueueAdminNewRequirement(
   tx: Prisma.TransactionClient,
   input: {
@@ -153,31 +201,47 @@ async function enqueueAdminNewRequirement(
   for (const admin of admins) {
     const entityRef = `${input.requirementId}:${admin.id}`;
 
-    await tx.notification_logs.create({
-      data: {
-        user_id: admin.id,
+    if (
+      await notificationChannelAllowed(tx, {
+        role: 'admin',
         channel: 'email',
-        template_key: 'admin_new_requirement',
-        to_address: admin.email,
-        payload,
-        status: 'pending',
-        entity_ref: entityRef,
-        created_at: input.now,
-      },
-    });
+        templateKey: 'admin_new_requirement',
+      })
+    ) {
+      await tx.notification_logs.create({
+        data: {
+          user_id: admin.id,
+          channel: 'email',
+          template_key: 'admin_new_requirement',
+          to_address: admin.email,
+          payload,
+          status: 'pending',
+          entity_ref: entityRef,
+          created_at: input.now,
+        },
+      });
+    }
 
-    await tx.notification_logs.create({
-      data: {
-        user_id: admin.id,
+    if (
+      await notificationChannelAllowed(tx, {
+        role: 'admin',
         channel: 'in_app',
-        template_key: 'admin_new_requirement',
-        to_address: admin.id,
-        payload,
-        status: 'pending',
-        entity_ref: entityRef,
-        created_at: input.now,
-      },
-    });
+        templateKey: 'admin_new_requirement',
+      })
+    ) {
+      await tx.notification_logs.create({
+        data: {
+          user_id: admin.id,
+          channel: 'in_app',
+          template_key: 'admin_new_requirement',
+          to_address: admin.id,
+          payload,
+          status: 'pending',
+          entity_ref: entityRef,
+          created_at: input.now,
+        },
+      });
+    }
   }
 }
 
@@ -201,6 +265,8 @@ export async function createRequirement(
     );
   }
 
+  await validateRequirementOptions(input);
+
   const now = new Date();
 
   const requirement = await getDb().$transaction(async (tx) => {
@@ -213,10 +279,10 @@ export async function createRequirement(
         district_id: names.district_id,
         pincode: input.pincode,
         address: input.address ?? null,
-        experience_required: input.experience_required ?? null,
+        experience_required: input.experience_required,
         salary_min: input.salary_min,
         salary_max: input.salary_max ?? null,
-        hiring_type: input.hiring_type ?? null,
+        hiring_type: input.hiring_type,
         extra_notes: input.extra_notes ?? null,
         number_of_teachers: input.number_of_teachers,
         status,
@@ -322,10 +388,19 @@ async function requirementForCaller(
   status: string | null;
   schoolId: string | null;
   districtId: string | null;
+  hiringType: string | null;
+  experienceRequired: string | null;
 }> {
   const row = await getDb().requirements.findUnique({
     where: { id },
-    select: { id: true, status: true, school_id: true, district_id: true },
+    select: {
+      id: true,
+      status: true,
+      school_id: true,
+      district_id: true,
+      hiring_type: true,
+      experience_required: true,
+    },
   });
 
   if (row === null) {
@@ -342,7 +417,14 @@ async function requirementForCaller(
     throw ApiError.notFound('Requirement not found.');
   }
 
-  return { id: row.id, status: row.status, schoolId: row.school_id, districtId: row.district_id };
+  return {
+    id: row.id,
+    status: row.status,
+    schoolId: row.school_id,
+    districtId: row.district_id,
+    hiringType: row.hiring_type,
+    experienceRequired: row.experience_required,
+  };
 }
 
 export async function getRequirement(
@@ -393,6 +475,11 @@ export async function updateRequirement(
     );
   }
 
+  await validateRequirementOptions(input, {
+    hiring_type: row.hiringType,
+    experience_required: row.experienceRequired,
+  });
+
   const now = new Date();
 
   await getDb().requirements.update({
@@ -407,8 +494,8 @@ export async function updateRequirement(
       number_of_teachers: input.number_of_teachers,
       salary_min: input.salary_min,
       salary_max: input.salary_max ?? null,
-      experience_required: input.experience_required ?? null,
-      hiring_type: input.hiring_type ?? null,
+      experience_required: input.experience_required,
+      hiring_type: input.hiring_type,
       extra_notes: input.extra_notes ?? null,
       updated_at: now,
     },

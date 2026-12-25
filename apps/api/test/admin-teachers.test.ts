@@ -37,6 +37,10 @@ async function createUser(
 ): Promise<{ id: string; email: string; mobile: string }> {
   const email = uniqueEmail(role);
   const mobile = overrides.mobile ?? uniqueMobile();
+  const adminRole =
+    role === 'admin'
+      ? await db.admin_roles.findUniqueOrThrow({ where: { builtin_key: 'admin' } })
+      : null;
   const user = await db.users.create({
     data: {
       email,
@@ -47,6 +51,9 @@ async function createUser(
       email_verified_at: new Date(),
       is_active: true,
       whatsapp_verified: true,
+      ...(adminRole === null
+        ? {}
+        : { admin_role_id: adminRole.id, member_status: 'active' }),
     },
   });
   remember(user.id);
@@ -69,6 +76,8 @@ async function createTeacher(
   overrides: {
     approvalStatus?: string;
     accountStatus?: string;
+    districtIds?: string[];
+    experienceMonths?: number | null;
     fullName?: string;
     isDeleted?: boolean;
     mobile?: string;
@@ -80,15 +89,26 @@ async function createTeacher(
     mobile: overrides.mobile,
   });
   const fullName = overrides.fullName ?? `Teacher ${counter}`;
+  counter += 1;
   const teacher = await db.teachers.create({
     data: {
       user_id: user.id,
       teacher_code: `T${Date.now()}${counter}`,
       full_name: fullName,
+      ...(overrides.experienceMonths === undefined
+        ? {}
+        : { experience_months: overrides.experienceMonths }),
       approval_status: overrides.approvalStatus ?? 'pending',
       account_status: overrides.accountStatus ?? 'active',
       profile_completed: overrides.profileCompleted ?? true,
       is_deleted: overrides.isDeleted ?? false,
+      ...(overrides.districtIds === undefined
+        ? {}
+        : {
+            teacher_districts: {
+              create: overrides.districtIds.map((districtId) => ({ district_id: districtId })),
+            },
+          }),
     },
   });
 
@@ -219,6 +239,206 @@ describe.runIf(config.DATABASE_URL !== undefined)('admin teacher management', ()
 
     expect(ids).toContain(exact.teacherId);
     expect(ids).not.toContain(independent.teacherId);
+  });
+
+  it('filters teachers by active experience bands using stored months', async () => {
+    const bands = await db.experience_levels.findMany({
+      where: { is_active: true, min_months: { in: [12, 60] } },
+      select: { id: true, min_months: true },
+    });
+    const bandOneToTwo = bands.find((band) => band.min_months === 12);
+    const bandFivePlus = bands.find((band) => band.min_months === 60);
+
+    if (bandOneToTwo === undefined || bandFivePlus === undefined) {
+      throw new Error('Seeded experience bands are missing.');
+    }
+
+    const prefix = `Experience Band ${crypto.randomUUID()}`;
+    const [months11, months12, months23, months24, months59, months60, months120, noMonths] =
+      await Promise.all([
+        createTeacher({ fullName: `${prefix} 11`, experienceMonths: 11 }),
+        createTeacher({ fullName: `${prefix} 12`, experienceMonths: 12 }),
+        createTeacher({ fullName: `${prefix} 23`, experienceMonths: 23 }),
+        createTeacher({ fullName: `${prefix} 24`, experienceMonths: 24 }),
+        createTeacher({ fullName: `${prefix} 59`, experienceMonths: 59 }),
+        createTeacher({ fullName: `${prefix} 60`, experienceMonths: 60 }),
+        createTeacher({ fullName: `${prefix} 120`, experienceMonths: 120 }),
+        createTeacher({ fullName: `${prefix} none`, experienceMonths: null }),
+      ]);
+
+    const oneToTwo = await supertest(app)
+      .get('/v1/admin/teachers')
+      .query({ name: prefix, experience_level_id: bandOneToTwo.id, limit: 200 })
+      .set('Authorization', `Bearer ${admin.accessToken}`)
+      .expect(200);
+    const oneToTwoIds = oneToTwo.body.data.items
+      .map((item: { teacher_id: string }) => item.teacher_id)
+      .sort();
+
+    expect(oneToTwoIds).toEqual([months12.teacherId, months23.teacherId].sort());
+    expect(oneToTwoIds).not.toContain(months11.teacherId);
+    expect(oneToTwoIds).not.toContain(months24.teacherId);
+    expect(oneToTwoIds).not.toContain(noMonths.teacherId);
+
+    const fivePlus = await supertest(app)
+      .get('/v1/admin/teachers')
+      .query({ name: prefix, experience_level_id: bandFivePlus.id, limit: 200 })
+      .set('Authorization', `Bearer ${admin.accessToken}`)
+      .expect(200);
+    const fivePlusIds = fivePlus.body.data.items
+      .map((item: { teacher_id: string }) => item.teacher_id)
+      .sort();
+
+    expect(fivePlusIds).toEqual([months60.teacherId, months120.teacherId].sort());
+    expect(fivePlusIds).not.toContain(months24.teacherId);
+    expect(fivePlusIds).not.toContain(months59.teacherId);
+    expect(fivePlusIds).not.toContain(noMonths.teacherId);
+  });
+
+  it('rejects inactive, unconfigured and unknown experience filters', async () => {
+    const legacy = await db.experience_levels.findFirst({
+      where: { name: '2–5 years' },
+      select: { id: true },
+    });
+
+    if (legacy === null) {
+      throw new Error('Legacy experience level is missing.');
+    }
+
+    await supertest(app)
+      .get('/v1/admin/teachers')
+      .query({ experience_level_id: legacy.id })
+      .set('Authorization', `Bearer ${admin.accessToken}`)
+      .expect(400);
+
+    await supertest(app)
+      .get('/v1/admin/teachers')
+      .query({ experience_level_id: crypto.randomUUID() })
+      .set('Authorization', `Bearer ${admin.accessToken}`)
+      .expect(400);
+
+    const inactive = await db.experience_levels.create({
+      data: {
+        name: `Inactive Experience ${crypto.randomUUID()}`,
+        min_months: 9000,
+        is_active: false,
+      },
+    });
+
+    try {
+      const response = await supertest(app)
+        .get('/v1/admin/teachers')
+        .query({ experience_level_id: inactive.id })
+        .set('Authorization', `Bearer ${admin.accessToken}`)
+        .expect(400);
+
+      expect(response.body.error).toMatchObject({
+        code: 'VALIDATION_ERROR',
+        fields: [expect.objectContaining({ field: 'experience_level_id' })],
+      });
+    } finally {
+      await db.experience_levels.delete({ where: { id: inactive.id } });
+    }
+  });
+
+  it('filters teachers by multiple districts within one state', async () => {
+    const states = await db.states.findMany({
+      select: {
+        id: true,
+        districts: { select: { id: true }, take: 2 },
+      },
+      take: 50,
+    });
+    const state = states.find((candidate) => candidate.districts.length === 2);
+    const firstDistrict = state?.districts[0];
+    const secondDistrict = state?.districts[1];
+
+    if (state === undefined || firstDistrict === undefined || secondDistrict === undefined) {
+      throw new Error('Seed needs a state with at least two districts.');
+    }
+
+    const otherDistrict = await db.districts.findFirstOrThrow({
+      where: { state_id: { not: state.id } },
+      select: { id: true },
+    });
+    const prefix = `District Filter ${crypto.randomUUID()}`;
+    const [inFirst, inSecond, inOtherState, inBoth] = await Promise.all([
+      createTeacher({
+        fullName: `${prefix} first`,
+        districtIds: [firstDistrict.id],
+      }),
+      createTeacher({
+        fullName: `${prefix} second`,
+        districtIds: [secondDistrict.id],
+      }),
+      createTeacher({
+        fullName: `${prefix} other state`,
+        districtIds: [otherDistrict.id],
+      }),
+      createTeacher({
+        fullName: `${prefix} both`,
+        districtIds: [firstDistrict.id, otherDistrict.id],
+      }),
+    ]);
+
+    const multiParams = new URLSearchParams({
+      name: prefix,
+      limit: '200',
+    });
+    multiParams.append('district_ids', firstDistrict.id);
+    multiParams.append('district_ids', secondDistrict.id);
+
+    const multiple = await supertest(app)
+      .get(`/v1/admin/teachers?${multiParams.toString()}`)
+      .set('Authorization', `Bearer ${admin.accessToken}`)
+      .expect(200);
+    const multipleIds = multiple.body.data.items
+      .map((item: { teacher_id: string }) => item.teacher_id)
+      .sort();
+
+    expect(multipleIds).toEqual([inFirst.teacherId, inSecond.teacherId, inBoth.teacherId].sort());
+    expect(multipleIds).not.toContain(inOtherState.teacherId);
+
+    const crossStateParams = new URLSearchParams({
+      name: prefix,
+      state_id: state.id,
+      limit: '200',
+    });
+    crossStateParams.append('district_ids', otherDistrict.id);
+
+    const crossState = await supertest(app)
+      .get(`/v1/admin/teachers?${crossStateParams.toString()}`)
+      .set('Authorization', `Bearer ${admin.accessToken}`)
+      .expect(200);
+
+    expect(crossState.body.data.items).toEqual([]);
+
+    const single = await supertest(app)
+      .get('/v1/admin/teachers')
+      .query({ name: prefix, district_id: firstDistrict.id, limit: 200 })
+      .set('Authorization', `Bearer ${admin.accessToken}`)
+      .expect(200);
+    const singleIds = single.body.data.items
+      .map((item: { teacher_id: string }) => item.teacher_id)
+      .sort();
+
+    expect(singleIds).toEqual([inFirst.teacherId, inBoth.teacherId].sort());
+
+    const invalidParams = new URLSearchParams({ name: prefix });
+    invalidParams.append('district_ids', firstDistrict.id);
+    invalidParams.append('district_ids', 'not-a-uuid');
+
+    const invalid = await supertest(app)
+      .get(`/v1/admin/teachers?${invalidParams.toString()}`)
+      .set('Authorization', `Bearer ${admin.accessToken}`)
+      .expect(400);
+
+    expect(invalid.body.error.code).toBe('VALIDATION_ERROR');
+    expect(invalid.body.error.fields).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ field: expect.stringMatching(/^district_ids/) }),
+      ]),
+    );
   });
 
   it('filters the pending queue and returns contact fields', async () => {

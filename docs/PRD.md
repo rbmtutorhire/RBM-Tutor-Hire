@@ -4,11 +4,11 @@
 | --- | --- |
 | Product | RBMTutorHire — managed teacher-hiring marketplace, Delhi NCR |
 | Doc set | `docs/` v1.1 |
-| Derived from | `docs/API.md` v1.5, `docs/BUSINESS_RULES.md` v1.2, `docs/PERMISSIONS.md` v1.7, `docs/ADMIN_SOP.md` v1.2, `docs/MESSAGES.md` v1.4, `apps/api/prisma/migrations/0001_baseline/migration.sql` v9, `apps/api/prisma/seed.sql` v8, `docs/API_ERROR_SPECIFICATION.md` v2.7, `docs/TECHNOLOGY.md` v1.0 |
-| Status | Final v1.5 (school verification gate 2026-12-06; onboarding review loop 2026-12-05; signup/legal 2026-12-01) — product source of truth for scope, personas and rules. Contract truth lives in `SCHEMA.md`, `API.md` and `PERMISSIONS.md`; technology truth lives in `docs/TECHNOLOGY.md`. |
-| Owner | [owner — fill at sign-off] |
-| Reviewers | [team — fill at sign-off] |
-| Last change | 2026-12-06 - school onboarding and verification gate: verified contacts, optional documents, draft/publish requirements and critical-edit re-review |
+| Derived from | `docs/API.md` v1.14, `docs/BUSINESS_RULES.md` v1.4, `docs/PERMISSIONS.md` v1.14, `docs/ADMIN_SOP.md` v1.8, `docs/MESSAGES.md` v1.11, `apps/api/prisma/migrations/0001_baseline/migration.sql` v9, `apps/api/prisma/seed.sql` v8, `docs/API_ERROR_SPECIFICATION.md` v2.14, `docs/TECHNOLOGY.md` v1.6, `docs/SCHEMA.md` v1.14, `docs/SCREENS.md` v2.6, `docs/DECISIONS.md` v1.13 (A25) |
+| Status | Final v1.7 (dynamic admin RBAC, Team & Access, audit and admin inbox 2026-12-26; notification management 2026-12-22; school verification gate 2026-12-06; onboarding review loop 2026-12-05; signup/legal 2026-12-01) - product source of truth for scope, personas and rules. Contract truth lives in `SCHEMA.md`, `API.md` and `PERMISSIONS.md`; technology truth lives in `docs/TECHNOLOGY.md`. |
+| Owner | [owner - fill at sign-off] |
+| Reviewers | [team - fill at sign-off] |
+| Last change | 2026-12-26 - admins have dynamic page-level roles (built-in Owner/Admin plus custom roles), Team & Access member/role lifecycle, append-only admin audit log with 2-year retention, and a shared-unread admin messages inbox; 25 notification template keys / 56 rows |
 
 **One line:** approved schools publish a requirement; we send 2-4 verified, interested teachers within 48 hours; the teacher pays the placement commission and the school pays nothing.
 
@@ -23,7 +23,7 @@ This is a matrix, not a single ladder. Each domain has one truth:
 | Product scope, personas, rules, metrics | **this file** |
 | Tables, enums, constraints, indexes | `SCHEMA.md` + v9 baseline + committed Prisma migrations |
 | Routes, guards, request/response, error codes | `API.md` + `docs/API_ERROR_SPECIFICATION.md` |
-| Technology, stack, topology and operations | `docs/TECHNOLOGY.md` v1.0 |
+| Technology, stack, topology and operations | `docs/TECHNOLOGY.md` v1.6 |
 | Roles and projections | `PERMISSIONS.md` |
 | Pipeline, sourcing, commission lifecycle | `PIPELINE.md` |
 | Notification keys, copy, channels | `MESSAGES.md` |
@@ -54,7 +54,7 @@ Rules:
 | --- | --- | --- |
 | `PRD_MVP` §9 lists "abuse" as a strike reason; `BUSINESS_RULES` §4.1 and the SQL CHECK allow four types: `no_show`, `direct_to_school`, `fake_documents`, `left_within_30_days`. | "Abuse" is **not** a strike type. It is handled by an admin ban with a reason. Flagged for owner confirmation in `docs/DECISIONS.md`. | `BUSINESS_RULES` + SQL |
 | `PRD_MVP` F1.3 says a teacher is not requestable until admin approval; The retired teacher sketch said "there is no teacher approval gate". | The teacher account is usable after email confirmation, but the teacher is not requestable and not in the admin pool until `teachers.approval_status = 'approved'`. | `PRD_MVP` F1.3 + `BUSINESS_RULES` 4.2 |
-| `PRD_MVP` §3.2 says "no job queue" while §10 requires a pending-row worker. | No Redis, BullMQ or broker. The notification outbox is a Postgres table drained by a worker; scheduled jobs run from systemd timers on the API host. | `PRD_MVP` §10 + `docs/TECHNOLOGY.md` v1.0 |
+| `PRD_MVP` §3.2 says "no job queue" while §10 requires a pending-row worker. | No Redis, BullMQ or broker. The notification outbox is a Postgres table drained by a worker; scheduled jobs run from systemd timers on the API host. | `PRD_MVP` §10 + `docs/TECHNOLOGY.md` v1.6 |
 | `PRD_MVP` §3.2 says "scheduler daily"; §10 requires daily and hourly. | Both: daily business jobs plus hourly OTP cleanup. | `PRD_MVP` §10 + API 14 |
 | The retired stack summary said "Express or NestJS" (open D1). | Express is the Phase 1 backend framework (owner decision in this rewrite, 2026-11-23). | Owner decision |
 
@@ -139,13 +139,14 @@ RBMTutorHire is a managed marketplace for teacher hiring. The platform team is t
 
 1. Auth is custom-owned on AWS RDS. Passwords are Argon2id; access tokens are 15-minute HS256 JWTs; refresh tokens are 30-day opaque secrets stored as SHA-256 hashes in `auth_sessions` and rotated on every refresh. There is no Supabase Auth.
 2. Login is email + password only. The email must be verified before login; an unverified account gets `403 EMAIL_NOT_VERIFIED`.
-3. The password is set at registration, never as a trailing in-app step. An invited admin sets it when accepting the invite.
+3. The password is set at registration, never as a trailing in-app step. An invited admin sets it when accepting the invite; a directly created admin, a password-reset admin or a revoked-then-reactivated admin signs in with a temporary password and must change it before using admin APIs.
 4. Mobile is verified by our WhatsApp OTP before any WhatsApp send. Mobile OTP is not a login channel.
-5. A user self-selects `teacher` or `school` at registration. `admin` is never self-selectable (`403 ADMIN_SELF_REGISTRATION`); it is written only by the invite flow or the one-time operator bootstrap.
+5. A user self-selects `teacher` or `school` at registration. `admin` is never self-selectable (`403 ADMIN_SELF_REGISTRATION`); admins are provisioned only through Team & Access invite/direct-create flows (or legacy admin invite) and the migration-seeded Owner bootstrap/recovery path.
 6. Role selection is not approval: a self-selected teacher is not requestable and not in the admin pool until an admin approves them. A self-selected school may complete onboarding and prepare draft requirements, but cannot publish or receive candidates until an admin approves it.
 7. A ban is local: `users.account_status = 'suspended'`, `teachers.is_banned`, `teachers.account_status = 'suspended'`, plus revocation of every `auth_sessions` row for the user. There is no provider ban and no `users.is_banned`.
 8. There is one ban route: `POST /v1/admin/users/{id}/ban` with `{ ban: true | false, reason }`. Unban is `ban: false`. The 3-strike automatic ban uses the same service. Unban does not restore sessions.
 9. Mobile change re-verifies the new number; email change re-verifies the new address. (P1)
+10. Admin access is dynamic and page-level: one role per admin from 18 page permissions plus fixed `team_access` and `audit_log` capabilities. Built-in Owner has full access and is permanent; built-in Admin gets all pages plus fixed capabilities; custom roles select at least one page. Only an Owner can assign/manage Owners or edit built-in Admin permissions. At least one active Owner must always remain, and no one may change their own role or suspend/reactivate/revoke/reset themselves. Access-affecting changes revoke sessions and invalidate stale tokens (`access_version`); email is fixed after admin creation.
 
 ### 2.2 School trust and data scope
 
@@ -185,7 +186,7 @@ RBMTutorHire is a managed marketplace for teacher hiring. The platform team is t
 4. The admin is always the bridge. Teacher and school never communicate outside the platform channels.
 5. PII-light: no ID numbers, no full bank details, no password or OTP in logs.
 6. Signup requires acceptance of the current terms and privacy versions. `user_consents` stores immutable per-user evidence; publishing a new version never rewrites an old acceptance.
-7. Soft-delete teachers (`teachers.is_deleted` + `deleted_at`); audit via `teacher_verification_history` and `notification_logs`.
+7. Soft-delete teachers (`teachers.is_deleted` + `deleted_at`); audit via `teacher_verification_history`, `notification_logs` and the admin audit log (`admin_audit_logs`, 2-year retention, secrets redacted).
 
 ### 2.5 Money
 
@@ -220,7 +221,7 @@ The WhatsApp Business account and business number are owned and controlled by th
 
 **Company owner responsibilities:** own the business account, own the number, own the templates, submit templates for Meta approval and record the resulting `approval_status`, and administer billing and the account.
 
-**Developer responsibilities:** build the backend integration and API calls, enqueue messages, handle delivery and status callbacks, and implement retries and the email fallback. The developer never assumes a template is approved.
+**Developer responsibilities:** build the backend integration and API calls, enqueue messages, handle delivery and status callbacks, and implement the approved admin email retry and role channel settings. There is no automatic cross-channel fallback. The developer never assumes a template is approved.
 
 ## 3. Requirements
 
@@ -233,7 +234,7 @@ P0 = pilot must; P1 = should; P2 = later.
 | AUTH-1 | Register as teacher or school: email, password, mobile and role; teacher adds full name; school adds school name and contact person; both accept the current terms and privacy versions. Registration creates the local account, role profile and consent evidence. Email verification activates the account and signs the user in; mobile is verified later via WhatsApp OTP. | P0 |
 | AUTH-2 | Login with email + password, rotate a 30-day refresh session and issue a 15-minute access token. OTP is never a login channel. | P0 |
 | AUTH-3 | Password reset by single-use email token; reset revokes all sessions. Change-password requires the current password. | P0 |
-| AUTH-4 | Admin accounts are invite-only; admin is never self-selectable. Accepting a 7-day invite sets the password and activates the account. | P0 |
+| AUTH-4 | Admin accounts are never self-selectable. Team & Access creates an admin by invite (7-day single-use email link; accepting sets password, requires full name + unique mobile and activates the account) or directly (temporary password, forced first-login change, no email). Email is read-only after creation; duplicate email/mobile returns `409 ALREADY_EXISTS`; pending invites can be resent or cancelled. | P0 |
 | AUTH-5 | Ban/unban is local through one route and revokes all sessions; 3-strike auto-ban uses the same service. | P0 |
 | AUTH-6 | Mobile change re-verifies the new number; email change re-verifies the new address. | P1 |
 | AUTH-7 | WhatsApp OTP limits: 3/hour and 5/day per mobile, 60s resend. Login locks after five failures in 15 minutes for 15 minutes; auth/general limits per `API.md` §15.4. | P0 |
@@ -266,7 +267,7 @@ P0 = pilot must; P1 = should; P2 = later.
 | TCH-5 | Dashboard: new requests, awaiting reply, interviews, commission pending. | P0 |
 | TCH-6 | Request detail: subject, class, district, salary range, experience, seats, 48h expiry, short code. No school name. | P0 |
 | TCH-7 | Reply YES/NO on the website, or by WhatsApp reply `YES <code>` / `NO <code>`. | P0 |
-| TCH-8 | My Responses: Interested / Not Interested / Waiting labels mapped to real statuses; later stages shown as the stage. | P0 |
+| TCH-8 | My Responses: answered requests only, filtered as Interested / Not interested / Later (later stages shown as the stage); waiting requests stay in Teaching Requests. | P0 |
 | TCH-9 | Interview page visible only at `interview_scheduled`; accept or decline. No school name. | P0 |
 | TCH-10 | My Jobs: joined placements; school name revealed here for the first time. | P0 |
 | TCH-11 | Own commission, invoice and payment status; accepted terms version and rate. | P0 |
@@ -286,10 +287,17 @@ P0 = pilot must; P1 = should; P2 = later.
 | ADM-8 | Commissions: list/detail, record first salary, set 30-day retention flag, confirm, issue invoice, record verified payment. | P0 |
 | ADM-9 | Departure and replacement: mark teacher inactive with reason; cancel or preserve commission per §2.5; re-source manually. | P0 |
 | ADM-10 | Master data: states, districts, subjects, classes, class-subject mapping, qualifications. Managed via API, not SQL edits. Duplicate mappings rejected. | P0 |
-| ADM-11 | Settings: notification templates, site config, published commission terms. Publishing a new terms version never rewrites a past acceptance. | P0 |
+| ADM-11 | Settings: notification templates, notification channel settings per role, site config and published commission terms. Publishing a new terms version never rewrites a past acceptance. | P0 |
 | ADM-12 | School management: approve, reject, block, unblock; block and verify are separate levers. | P0 |
 | ADM-13 | Teacher decisions: approve or reject with one reason; bulk approve/reject with per-item results; every decision logged and notified. | P0 |
 | ADM-14 | Onboarding funnel: aggregate counts by step and status. No teacher PII and no named drill-down. | P1 |
+| ADM-15 | Notification management: read role-level channel settings for `admin`, `teacher` and `school` across `email`, `in_app` and `whatsapp`; view redacted delivery failures; manually retry a retryable email row on the same log row. Protected verification keys ignore settings. No bulk, WhatsApp or in-app retry and no automatic fallback. | P0 |
+| ADM-16 | Dynamic admin roles: list, create, edit, archive and restore custom roles with 18 page permissions; fixed `team_access` and `audit_log` badges are not selectable; built-in Owner is immutable; built-in Admin name/description locked and permissions editable only by Owner; custom role requires at least one page; archive only when member count is zero (including revoked members); archived roles cannot be assigned. | P0 |
+| ADM-17 | Team & Access member management: search/list/filter/paginate; invite or direct-create; edit name/mobile/role; suspend, reactivate, revoke with role + temporary password, reset password; resend/cancel pending invites; self-action, last-active-Owner, archived-role and invalid-transition guards; forced password change for invited, directly created, reset and reactivated-from-revoked admins. Requires Owner or fixed `team_access`. | P0 |
+| ADM-18 | Admin audit log: every admin write/change plus sensitive admin reads is recorded with actor, action, category, entity, before/after redacted metadata, IP, user agent and request id; no secrets/tokens/passwords in audit data; read-only paginated log with filters/detail; retained 2 years and purged by the daily job. Requires Owner or fixed `audit_log`. | P0 |
+| ADM-19 | Admin messages inbox: list existing requirement/candidate message threads with search/filter/pagination, open a thread and explicitly mark it seen; admin recipients share unread state (`messages.seen_at` for `to_role = 'admin'`); new threads start only from requirement/candidate screens; inbox never changes pipeline stage. Requires Owner or `admin_messages`. | P0 |
+| ADM-20 | Owner bootstrap and recovery: migration seeds Owner and Admin roles and backfills existing admins to Admin; API startup ensures an active Owner via existing active admin named by `ADMIN_OWNER_EMAIL`, failing loudly if none exists; operator command `admin:assign-owner` performs the same audited assignment. | P0 |
+| ADM-21 | Permission-aware admin UI: navigation, dashboard and actions follow live `admin.permissions`/`admin.capabilities` from session; direct forbidden routes show permission-denied without data; pending-only admins see only pending teachers (`teachers_pending`), full teacher access requires `teachers`; WhatsApp Marketing is gated by `whatsapp_marketing`. | P0 |
 
 ### 3.5 Pipeline
 
@@ -323,13 +331,14 @@ P0 = pilot must; P1 = should; P2 = later.
 
 | ID | Requirement | P |
 | --- | --- | --- |
-| NOTIF-1 | 18 template keys after the auth migration (15 baseline), each with its defined channels; in-app delivery is unconditional except OTP. | P0 |
+| NOTIF-1 | 25 template keys / 56 channel rows: 11 WhatsApp, 24 email and 21 in-app. Delivery obeys the template/channel gates, recipient verification and admin role settings; protected keys (`otp_verification`, `auth_verify_email`, `auth_reset_password`, `auth_admin_invite`, `school_contact_verify`) ignore settings. Admin RBAC, audit and inbox add no template rows. | P0 |
 | NOTIF-2 | Sending is asynchronous: a pipeline action inserts a `notification_logs` row in `pending` and returns; a worker delivers it. A notification failure never fails the business action. | P0 |
 | NOTIF-3 | WhatsApp template approval state is tracked in `notification_templates.approval_status`; an unapproved template is skipped, not attempted. | P0 |
-| NOTIF-4 | Email fallback is best-effort where an email variant exists. | P0 |
+| NOTIF-4 | Channels are independent: no automatic cross-channel fallback. Disabled pending rows are cancelled before provider calls. Admin-only log 10.10 is redacted; same-row email retry 10.11 is allowed only when `can_retry` is true. | P0 |
 | NOTIF-5 | Inbound WhatsApp maps `YES <code>` / `NO <code>` to the request via `requirement_teachers.short_code`, generated at send time. | P0 |
 | NOTIF-6 | `notification_logs` records status (`pending`, `sent`, `delivered`, `failed`, `cancelled`), provider reference, attempts and a per-send `entity_ref` so daily reminders and repeat strike warnings are not deduplicated away. | P0 |
 | NOTIF-7 | Daily reminders, 48-hour expiry, 30-day retention flag and overdue reminders run on the scheduler; OTP cleanup runs hourly. | P0 |
+| NOTIF-8 | Admin-only role channel settings control `email`, `in_app` and `whatsapp` for `admin`, `teacher` and `school` (nine seeded enabled rows); no per-user or per-template override exists. | P0 |
 
 ### 3.8 Data, operations and non-functional
 
@@ -439,10 +448,14 @@ Full definitions and constraints: `SCHEMA.md`.
 | Event | Key | Channels | Recipient |
 | --- | --- | --- | --- |
 | New requirement | `admin_new_requirement` | Email + InApp | Admin |
+| School submitted | `admin_school_submitted` | Email + InApp | Admin |
 | School account reviewed | `school_verification_result` | Email + InApp | School |
+| School contact verify | `school_contact_verify` | Email | Saved school contact |
+| School interview response | `school_interview_response` | Email + InApp | School |
 | Teacher receives request | `teacher_new_request` | WhatsApp + Email + InApp | Teacher |
 | Teacher replies YES/NO | `admin_teacher_response` | WhatsApp + InApp | Admin |
 | Sent to school | `school_candidate_sent` | Email + InApp | School |
+| Teacher approved/rejected | `teacher_approved`, `teacher_rejected` | Email + InApp | Teacher |
 | Interview scheduled | `teacher_interview_scheduled` | WhatsApp + Email + InApp | Teacher |
 | Interview result | `teacher_interview_result` | WhatsApp + Email + InApp | Teacher |
 | Interview no-show (system strike) | `strike_warning` | WhatsApp + Email + InApp | Teacher |
@@ -457,7 +470,7 @@ Full definitions and constraints: `SCHEMA.md`.
 | Reset password | `auth_reset_password` | Email | User |
 | Admin invite | `auth_admin_invite` | Email | Invited admin |
 
-`admin_teacher_response` is the only key with no email variant. All teacher- and school-facing keys have an email fallback. Full copy and placeholders: `MESSAGES.md`.
+The 25 keys / 56 rows are 11 WhatsApp, 24 email and 21 in-app. `admin_teacher_response` is the only key with no email variant. Delivery has no automatic cross-channel fallback and obeys the admin role channel settings; protected verification keys ignore those settings. Full copy, channel matrix and placeholders: `MESSAGES.md`.
 
 ## 7. Success metrics (track from day 1)
 
@@ -532,22 +545,22 @@ Open:
 
 Derived from:
 
-- `docs/API.md` v1.5
-- `docs/BUSINESS_RULES.md` v1.2
-- `docs/PERMISSIONS.md` v1.7
-- `docs/ADMIN_SOP.md` v1.2
-- `docs/MESSAGES.md` v1.4
+- `docs/API.md` v1.14 (157 endpoint ids; 156 live)
+- `docs/BUSINESS_RULES.md` v1.4
+- `docs/PERMISSIONS.md` v1.14
+- `docs/ADMIN_SOP.md` v1.8
+- `docs/MESSAGES.md` v1.11
 - `apps/api/prisma/migrations/0001_baseline/migration.sql` v9
 - `apps/api/prisma/seed.sql` v8
-- `docs/API_ERROR_SPECIFICATION.md` v2.7
-- `docs/TECHNOLOGY.md` v1.0 (approved build blueprint and technology authority)
-- `docs/DECISIONS.md` v1.6 (decision register)
-- `docs/PERMISSIONS.md` v1.7 (access-control reference)
-- `docs/PIPELINE.md` v1.2 (pipeline state and transition reference)
-- `docs/JOBS.md` v1.4 (scheduled jobs and recurring process reference)
-- `docs/MESSAGES.md` v1.4 (message templates and channel reference)
-- `docs/SCREENS.md` v1.7 (screen inventory and navigation reference)
-- `docs/UI_DESIGN.md` v1.6 (visual system and component-styling reference)
+- `apps/api/prisma/migrations/20261226100000_admin_rbac_audit/migration.sql` (applied)
+- `docs/API_ERROR_SPECIFICATION.md` v2.14 (101 codes: 97 active, 4 inactive)
+- `docs/TECHNOLOGY.md` v1.6 (approved build blueprint and technology authority)
+- `docs/DECISIONS.md` v1.13 (decision register, including A25)
+- `docs/PIPELINE.md` v1.5 (pipeline state and transition reference)
+- `docs/JOBS.md` v1.8 (scheduled jobs and recurring process reference)
+- `docs/SCREENS.md` v2.6 (screen inventory and navigation reference)
+- `docs/UI_DESIGN.md` v2.2 (visual system and component-styling reference)
+- `docs/SCHEMA.md` v1.14 (46-table target schema)
 - `SYSTEM_ARCHITECTURE.md` v1.1 (superseded 2026-11-24; historical)
 
 Sign-off:
@@ -562,6 +575,8 @@ Sign-off:
 
 | Version | Date | Change |
 | --- | --- | --- |
+| v1.7 (dynamic admin RBAC, Team & Access, audit and inbox) | 2026-12-26 | Added dynamic admin roles (built-in Owner/Admin + custom page-level roles), fixed `team_access`/`audit_log` capabilities, Team & Access invite/direct-create and member/role lifecycle, forced first-login password change, Owner bootstrap/recovery, append-only admin audit log with 2-year retention, shared-unread admin messages inbox and permission-aware admin UI. Updated AUTH-4 and admin rules; aligned notification inventory to 25 keys / 56 rows (11 WhatsApp, 24 email, 21 in-app); re-pinned all sources. |
+| v1.6 (notification management) | 2026-12-22 | Added admin role channel settings, redacted delivery log and same-row email-only retry; no automatic cross-channel fallback; template inventory aligned to 23 keys / 52 rows. |
 | v1.5 (school verification gate) | 2026-12-06 | School onboarding v2, verified contacts, optional documents, draft/publish requirements, approved-only sourcing and critical-edit re-review. |
 | v1.4 (onboarding review loop) | 2026-12-05 | Guided resumable teacher wizard, document manager with preview, verified mobile change, bulk review decisions, approval/rejection notifications, 24-business-hour target and aggregate funnel. |
 | v1.3 (signup/legal) | 2026-12-01 | Role-specific signup with school contact, required terms/privacy consent, activation and auto-login on email verification; mobile verification moved after onboarding. Updates AUTH-1, SCH-1, W1/W2 and data privacy. |

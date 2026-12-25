@@ -14,7 +14,6 @@ export function LocationStep({ school }: { school: SchoolSummary }) {
       school={school}
       section="location"
       submitLabel="Save and continue"
-      stickyActions
       hideHeading
       onBack={() => navigate(schoolOnboardingPath('identity'))}
       onSaved={() => navigate(schoolOnboardingPath('contact'), { force: true })}

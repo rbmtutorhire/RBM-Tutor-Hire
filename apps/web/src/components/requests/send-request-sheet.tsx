@@ -1,19 +1,22 @@
 'use client';
 
 import type { RequestCreateRequest, RequestCreateResponse, RequirementSummary, TeacherSummary } from '@rbm/contracts';
-import { useMutation } from '@tanstack/react-query';
-import { useEffect, useRef, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { Alert } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
 import { FilterSheet } from '@/components/ui/filter-sheet';
 import { FormField } from '@/components/ui/form-field';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { ApiError, api, fieldErrors } from '@/lib/api-client';
 import { revealFirstError } from '@/lib/form-feedback';
+import { fetchRequirementHistory, requirementHistoryKey } from '@/lib/request-history';
 import { formatSalaryRange } from '@/lib/requests';
 
 interface SendRequestSheetProps {
   open: boolean;
+  initialRequirementId?: string;
   requirements: RequirementSummary[];
   teachers: TeacherSummary[];
   optionsLoading: boolean;
@@ -68,8 +71,9 @@ function sendErrorFrom(error: unknown): SendError {
       };
     case 'ALREADY_REQUESTED':
       return {
-        title: 'Teacher already has a live request',
-        description: 'Wait for the current request to finish before sending this teacher again.',
+        title: 'Teacher already requested',
+        description:
+          'This teacher already has a request for this requirement. They are not sent again.',
       };
     case 'NOT_FOUND':
       return {
@@ -88,6 +92,7 @@ function sendErrorFrom(error: unknown): SendError {
 
 export function SendRequestSheet({
   open,
+  initialRequirementId = '',
   requirements,
   teachers,
   optionsLoading,
@@ -96,16 +101,59 @@ export function SendRequestSheet({
   onSent,
 }: SendRequestSheetProps) {
   const contentRef = useRef<HTMLDivElement>(null);
+  const queryClient = useQueryClient();
   const [requirementId, setRequirementId] = useState('');
   const [teacherId, setTeacherId] = useState('');
   const [errors, setErrors] = useState<FormErrors>({});
   const [sendError, setSendError] = useState<SendError | null>(null);
 
   const openRequirements = requirements.filter((requirement) => requirement.status === 'open');
+  const initialOpenRequirementId = openRequirements.some(
+    (requirement) => requirement.id === initialRequirementId,
+  )
+    ? initialRequirementId
+    : '';
   const approvedTeachers = teachers;
 
+  const historyQuery = useQuery({
+    queryKey: requirementHistoryKey(requirementId),
+    queryFn: () => fetchRequirementHistory(requirementId),
+    enabled: open && requirementId !== '',
+  });
+  const historyReady = historyQuery.isSuccess && !historyQuery.isFetching;
+  const waitingForHistory = requirementId !== '' && !historyReady;
+  const existingTeacherIds = useMemo(
+    () => new Set((historyQuery.data ?? []).map((request) => request.teacher.id)),
+    [historyQuery.data],
+  );
+  const eligibleTeachers = approvedTeachers.filter(
+    (teacher) => !existingTeacherIds.has(teacher.teacher_id),
+  );
+
   const sendMutation = useMutation({
-    mutationFn: (variables: { requirementId: string; teacherId: string }) => {
+    mutationFn: async (variables: { requirementId: string; teacherId: string }) => {
+      let history: Awaited<ReturnType<typeof fetchRequirementHistory>>;
+
+      try {
+        history = await fetchRequirementHistory(variables.requirementId);
+      } catch {
+        throw new ApiError(
+          'NETWORK_ERROR',
+          0,
+          'Could not verify previous requests. Try again before sending.',
+        );
+      }
+
+      queryClient.setQueryData(requirementHistoryKey(variables.requirementId), history);
+
+      if (history.some((request) => request.teacher.id === variables.teacherId)) {
+        throw new ApiError(
+          'ALREADY_REQUESTED',
+          409,
+          'This teacher already has a request for this requirement.',
+        );
+      }
+
       const body: RequestCreateRequest = {
         requirement_id: variables.requirementId,
         teacher_id: variables.teacherId,
@@ -139,12 +187,22 @@ export function SendRequestSheet({
 
   useEffect(() => {
     if (!open) return;
-    setRequirementId('');
+    setRequirementId(initialOpenRequirementId);
     setTeacherId('');
     setErrors({});
     setSendError(null);
     resetMutation();
-  }, [open, resetMutation]);
+  }, [open, initialOpenRequirementId, resetMutation]);
+
+  useEffect(() => {
+    if (!historyReady || teacherId === '' || !existingTeacherIds.has(teacherId)) return;
+
+    setTeacherId('');
+    setErrors((current) => ({
+      ...current,
+      teacher_id: 'This teacher has already been requested for this requirement.',
+    }));
+  }, [existingTeacherIds, historyReady, teacherId]);
 
   useEffect(() => {
     if (Object.keys(errors).length > 0 || sendError !== null) {
@@ -190,6 +248,12 @@ export function SendRequestSheet({
     }
     if (teacherId === '') {
       nextErrors.teacher_id = 'Choose a teacher.';
+    } else if (requirementId !== '' && !historyReady) {
+      nextErrors.teacher_id = historyQuery.isError
+        ? 'Could not check previous requests. Try again.'
+        : 'Checking previous requests. Wait a moment.';
+    } else if (existingTeacherIds.has(teacherId)) {
+      nextErrors.teacher_id = 'This teacher has already been requested for this requirement.';
     }
 
     setSendError(null);
@@ -204,6 +268,13 @@ export function SendRequestSheet({
 
   const noOpenRequirements = !optionsLoading && !optionsError && openRequirements.length === 0;
   const noApprovedTeachers = !optionsLoading && !optionsError && approvedTeachers.length === 0;
+  const noEligibleTeachers =
+    !optionsLoading &&
+    !optionsError &&
+    !waitingForHistory &&
+    requirementId !== '' &&
+    approvedTeachers.length > 0 &&
+    eligibleTeachers.length === 0;
 
   return (
     <FilterSheet
@@ -213,7 +284,13 @@ export function SendRequestSheet({
       submitLabel="Send request"
       resetLabel="Clear"
       submitLoading={sendMutation.isPending}
-      submitDisabled={optionsLoading || optionsError || noOpenRequirements || noApprovedTeachers}
+      submitDisabled={
+        optionsLoading ||
+        optionsError ||
+        noOpenRequirements ||
+        noApprovedTeachers ||
+        waitingForHistory
+      }
       onClose={handleClose}
       onReset={handleReset}
       onSubmit={handleSubmit}
@@ -243,6 +320,35 @@ export function SendRequestSheet({
           </Alert>
         ) : null}
 
+        {noEligibleTeachers ? (
+          <Alert variant="warning" title="No available teachers">
+            Every approved teacher in the loaded list already has a request for this requirement.
+          </Alert>
+        ) : null}
+
+        {requirementId !== '' && historyQuery.isError ? (
+          <div className="space-y-3">
+            <Alert variant="error" title="Could not check previous requests">
+              Sending is disabled until previous requests for this requirement are loaded.
+            </Alert>
+            <Button
+              type="button"
+              variant="outline"
+              className="min-h-11"
+              loading={historyQuery.isFetching}
+              onClick={() => void historyQuery.refetch()}
+            >
+              Try again
+            </Button>
+          </div>
+        ) : null}
+
+        {requirementId !== '' && waitingForHistory && !historyQuery.isError ? (
+          <Alert variant="info" title="Checking previous requests">
+            Teachers already requested for this requirement will be hidden.
+          </Alert>
+        ) : null}
+
         {sendError !== null ? (
           <Alert variant="error" title={sendError.title}>
             {sendError.description}
@@ -254,7 +360,8 @@ export function SendRequestSheet({
             value={requirementId}
             onChange={(value) => {
               setRequirementId(value);
-              clearFieldError('requirement_id');
+              setTeacherId('');
+              setErrors({});
               clearFailure();
             }}
             options={openRequirements.map((requirement) => ({
@@ -269,7 +376,16 @@ export function SendRequestSheet({
           />
         </FormField>
 
-        <FormField id="send-request-teacher" label="Teacher" error={errors.teacher_id}>
+        <FormField
+          id="send-request-teacher"
+          label="Teacher"
+          error={errors.teacher_id}
+          hint={
+            requirementId !== '' && historyReady && existingTeacherIds.size > 0
+              ? `${existingTeacherIds.size} teacher(s) with an existing request for this requirement are hidden.`
+              : undefined
+          }
+        >
           <SearchableSelect
             value={teacherId}
             onChange={(value) => {
@@ -277,14 +393,36 @@ export function SendRequestSheet({
               clearFieldError('teacher_id');
               clearFailure();
             }}
-            options={approvedTeachers.map((teacher) => ({
+            options={eligibleTeachers.map((teacher) => ({
               value: teacher.teacher_id,
               label: `${teacher.full_name} (${teacher.teacher_code})`,
             }))}
-            placeholder="Choose an approved teacher"
+            placeholder={
+              requirementId === ''
+                ? 'Choose a requirement first'
+                : waitingForHistory
+                  ? historyQuery.isError
+                    ? 'Could not check previous requests'
+                    : 'Checking previous requests'
+                  : eligibleTeachers.length === 0
+                    ? 'No available teachers'
+                    : 'Choose an approved teacher'
+            }
             searchPlaceholder="Search teachers"
-            emptyMessage="No approved teachers match your search."
-            disabled={optionsLoading || optionsError || sendMutation.isPending}
+            emptyMessage={
+              requirementId === ''
+                ? 'Choose a requirement first.'
+                : waitingForHistory
+                  ? 'Checking previous requests...'
+                  : 'No available approved teachers match your search.'
+            }
+            disabled={
+              optionsLoading ||
+              optionsError ||
+              sendMutation.isPending ||
+              requirementId === '' ||
+              !historyReady
+            }
             aria-invalid={errors.teacher_id === undefined ? undefined : true}
           />
         </FormField>

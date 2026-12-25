@@ -9,6 +9,7 @@ import { config, internalJobToken, jwtSigningKey } from '../src/config.js';
 import { hashToken, verifyPassword } from '../src/lib/auth.js';
 import { closeDb, getDb, type Db } from '../src/lib/db.js';
 import { bootstrapFirstAdmin } from '../src/services/auth.js';
+import type { ResolvedEmailDeliverySettings } from '../src/services/email-delivery-settings.js';
 import { drainOutbox, type OutboxEmail } from '../src/services/outbox.js';
 
 const logger = pino({ level: 'silent' });
@@ -25,6 +26,7 @@ function request(sourceApp: Parameters<typeof supertest>[0]) {
   return {
     get: (url: string) => agent.get(url).set('X-Forwarded-For', sourceIp),
     post: (url: string) => agent.post(url).set('X-Forwarded-For', sourceIp),
+    put: (url: string) => agent.put(url).set('X-Forwarded-For', sourceIp),
   };
 }
 
@@ -224,7 +226,12 @@ async function createActiveAdmin(): Promise<{
   const token = await adminInviteTokenFor(invite.user_id);
   await request(app)
     .post('/v1/auth/invite/accept')
-    .send({ token, password: adminPassword })
+    .send({
+      token,
+      password: adminPassword,
+      full_name: 'Bootstrap Admin',
+      mobile: uniqueMobile(),
+    })
     .expect(200);
 
   const login = await request(app)
@@ -942,25 +949,34 @@ describe.runIf(config.DATABASE_URL !== undefined)('auth and legal routes', () =>
 
   it('invites an admin, rejects duplicates and non-admins, and accepts the invite once', async () => {
     const teacher = await registerVerifiedTeacher();
+    const role = await db.admin_roles.findUniqueOrThrow({ where: { builtin_key: 'admin' } });
+    const inviteBody = {
+      email: uniqueEmail('invitee'),
+      full_name: 'Invited Admin',
+      mobile: uniqueMobile(),
+      admin_role_id: role.id,
+    };
 
     const forbidden = await request(app)
       .post('/v1/admin/invites')
       .set('Authorization', `Bearer ${teacher.accessToken}`)
-      .send({ email: uniqueEmail('invitee') })
+      .send(inviteBody)
       .expect(403);
     expect(forbidden.body.error.code).toBe('FORBIDDEN');
 
-    const email = uniqueEmail('invitee');
+    const email = inviteBody.email;
     const created = await request(app)
       .post('/v1/admin/invites')
       .set('Authorization', `Bearer ${admin.accessToken}`)
-      .send({ email })
+      .send(inviteBody)
       .expect(201);
 
     expect(created.body.data).toMatchObject({
       email,
       role: 'admin',
       account_status: 'inactive',
+      full_name: 'Invited Admin',
+      admin_role_id: role.id,
     });
     const inviteUserId = created.body.data.user_id as string;
     remember(inviteUserId);
@@ -975,7 +991,7 @@ describe.runIf(config.DATABASE_URL !== undefined)('auth and legal routes', () =>
     const duplicate = await request(app)
       .post('/v1/admin/invites')
       .set('Authorization', `Bearer ${admin.accessToken}`)
-      .send({ email })
+      .send({ ...inviteBody, mobile: uniqueMobile() })
       .expect(409);
     expect(duplicate.body.error.code).toBe('ALREADY_EXISTS');
 
@@ -1010,10 +1026,16 @@ describe.runIf(config.DATABASE_URL !== undefined)('auth and legal routes', () =>
 
   it('rejects an expired admin invite token', async () => {
     const email = uniqueEmail('invitee');
+    const role = await db.admin_roles.findUniqueOrThrow({ where: { builtin_key: 'admin' } });
     const created = await request(app)
       .post('/v1/admin/invites')
       .set('Authorization', `Bearer ${admin.accessToken}`)
-      .send({ email })
+      .send({
+        email,
+        full_name: 'Expired Invite Admin',
+        mobile: uniqueMobile(),
+        admin_role_id: role.id,
+      })
       .expect(201);
     const inviteUserId = created.body.data.user_id as string;
     remember(inviteUserId);
@@ -1160,6 +1182,1137 @@ describe.runIf(config.DATABASE_URL !== undefined)('auth and legal routes', () =>
     expect(delivery?.html).toContain('/auth/verify-email?token=');
     expect(delivery?.html).not.toContain('{{');
     expect(delivery?.idempotencyKey).toBe(notification.id);
+  });
+
+  it('manages admin-only global email delivery settings and encrypts credentials', async () => {
+    const authorization = `Bearer ${admin.accessToken}`;
+    const previousSettings = await db.email_delivery_settings.findUnique({
+      where: { id: 1 },
+    });
+    const previousResendKey = config.RESEND_API_KEY;
+    const previousFrom = config.EMAIL_FROM;
+
+    try {
+      config.RESEND_API_KEY = undefined;
+      config.EMAIL_FROM = undefined;
+      await db.email_delivery_settings.deleteMany({ where: { id: 1 } });
+      const teacher = await registerVerifiedTeacher();
+
+      await request(app)
+        .get('/v1/admin/email-delivery-settings')
+        .set('Authorization', `Bearer ${teacher.accessToken}`)
+        .expect(403);
+      await request(app)
+        .put('/v1/admin/email-delivery-settings')
+        .set('Authorization', `Bearer ${teacher.accessToken}`)
+        .send({ provider: 'resend' })
+        .expect(403);
+
+      const initial = await request(app)
+        .get('/v1/admin/email-delivery-settings')
+        .set('Authorization', authorization)
+        .expect(200);
+      expect(initial.body.data).toEqual({
+        provider: 'resend',
+        from_address: null,
+        resend_api_key: { configured: false, masked: null },
+        ses_region: null,
+        ses_access_key_id: { configured: false, masked: null },
+        ses_secret_access_key: { configured: false, masked: null },
+        is_configured: false,
+        sources: {
+          provider: 'default',
+          from_address: 'default',
+          resend_api_key: 'default',
+          ses_region: 'default',
+          ses_access_key_id: 'default',
+          ses_secret_access_key: 'default',
+        },
+        updated_at: null,
+      });
+
+      const invalidProvider = await request(app)
+        .put('/v1/admin/email-delivery-settings')
+        .set('Authorization', authorization)
+        .send({ provider: 'postmark' })
+        .expect(400);
+      expect(invalidProvider.body.error.code).toBe('VALIDATION_ERROR');
+
+      const invalidKey = await request(app)
+        .put('/v1/admin/email-delivery-settings')
+        .set('Authorization', authorization)
+        .send({ provider: 'resend', resend_api_key: '   ' })
+        .expect(400);
+      expect(invalidKey.body.error.code).toBe('VALIDATION_ERROR');
+
+      const resendKey = 're_test_secret_1234';
+      const sesAccessKey = 'AKIAEXAMPLE1234';
+      const sesSecret = 'ses-secret-5678';
+      const updated = await request(app)
+        .put('/v1/admin/email-delivery-settings')
+        .set('Authorization', authorization)
+        .send({
+          provider: 'resend',
+          from_address: '  RBMTutorHire <mail@example.com>  ',
+          resend_api_key: resendKey,
+          ses_region: ' ap-south-1 ',
+          ses_access_key_id: sesAccessKey,
+          ses_secret_access_key: sesSecret,
+        })
+        .expect(200);
+
+      expect(updated.body.data).toMatchObject({
+        provider: 'resend',
+        from_address: 'RBMTutorHire <mail@example.com>',
+        resend_api_key: { configured: true, masked: '.1234' },
+        ses_region: 'ap-south-1',
+        ses_access_key_id: { configured: true, masked: '.1234' },
+        ses_secret_access_key: { configured: true, masked: '.5678' },
+        is_configured: true,
+        sources: {
+          provider: 'settings',
+          from_address: 'settings',
+          resend_api_key: 'settings',
+          ses_region: 'settings',
+          ses_access_key_id: 'settings',
+          ses_secret_access_key: 'settings',
+        },
+      });
+      expect(updated.body.data.updated_at).toEqual(expect.any(String));
+      expect(JSON.stringify(updated.body)).not.toContain(resendKey);
+      expect(JSON.stringify(updated.body)).not.toContain(sesAccessKey);
+      expect(JSON.stringify(updated.body)).not.toContain(sesSecret);
+
+      const row = await db.email_delivery_settings.findUniqueOrThrow({ where: { id: 1 } });
+      expect(row.updated_by).toBe(admin.userId);
+      for (const value of [
+        row.resend_api_key,
+        row.ses_access_key_id,
+        row.ses_secret_access_key,
+      ]) {
+        expect(value).not.toBeNull();
+        expect(value).toMatch(/^enc:v1:/);
+      }
+      expect(row.resend_api_key).not.toContain(resendKey);
+      expect(row.ses_access_key_id).not.toContain(sesAccessKey);
+      expect(row.ses_secret_access_key).not.toContain(sesSecret);
+
+      const switched = await request(app)
+        .put('/v1/admin/email-delivery-settings')
+        .set('Authorization', authorization)
+        .send({ provider: 'ses' })
+        .expect(200);
+      expect(switched.body.data).toMatchObject({
+        provider: 'ses',
+        from_address: 'RBMTutorHire <mail@example.com>',
+        resend_api_key: { configured: true, masked: '.1234' },
+        ses_region: 'ap-south-1',
+        ses_access_key_id: { configured: true, masked: '.1234' },
+        ses_secret_access_key: { configured: true, masked: '.5678' },
+        is_configured: true,
+      });
+
+      const cleared = await request(app)
+        .put('/v1/admin/email-delivery-settings')
+        .set('Authorization', authorization)
+        .send({ provider: 'ses', resend_api_key: null })
+        .expect(200);
+      expect(cleared.body.data.resend_api_key).toEqual({ configured: false, masked: null });
+      expect(cleared.body.data.is_configured).toBe(true);
+
+      const unconfigured = await request(app)
+        .put('/v1/admin/email-delivery-settings')
+        .set('Authorization', authorization)
+        .send({ provider: 'resend' })
+        .expect(200);
+      expect(unconfigured.body.data.is_configured).toBe(false);
+      expect(unconfigured.body.data.sources.resend_api_key).toBe('default');
+
+      config.RESEND_API_KEY = 're_env_fallback_9999';
+      const envFallback = await request(app)
+        .get('/v1/admin/email-delivery-settings')
+        .set('Authorization', authorization)
+        .expect(200);
+      expect(envFallback.body.data).toMatchObject({
+        provider: 'resend',
+        resend_api_key: { configured: true, masked: '.9999' },
+        is_configured: true,
+        sources: { resend_api_key: 'env', from_address: 'settings' },
+      });
+    } finally {
+      config.RESEND_API_KEY = previousResendKey;
+      config.EMAIL_FROM = previousFrom;
+      await db.email_delivery_settings.deleteMany({ where: { id: 1 } });
+      if (previousSettings !== null) {
+        await db.email_delivery_settings.create({ data: previousSettings });
+      }
+    }
+  });
+
+  it('selects the active configured email provider without fallback or unconfigured calls', async () => {
+    const authorization = `Bearer ${admin.accessToken}`;
+    const previousSettings = await db.email_delivery_settings.findUnique({
+      where: { id: 1 },
+    });
+    const previousResendKey = config.RESEND_API_KEY;
+    const previousFrom = config.EMAIL_FROM;
+    const resendCalls: Array<{
+      idempotencyKey: string;
+      provider: string;
+      from: string | null;
+      apiKey: string | null;
+    }> = [];
+    const sesCalls: Array<{
+      idempotencyKey: string;
+      provider: string;
+      region: string | null;
+      accessKeyId: string | null;
+      secretAccessKey: string | null;
+    }> = [];
+
+    const providerSenders = {
+      resend: async (email: OutboxEmail, settings: ResolvedEmailDeliverySettings) => {
+        resendCalls.push({
+          idempotencyKey: email.idempotencyKey,
+          provider: settings.provider,
+          from: settings.from_address,
+          apiKey: settings.resend_api_key,
+        });
+        return { id: `resend-${email.idempotencyKey}` };
+      },
+      ses: async (email: OutboxEmail, settings: ResolvedEmailDeliverySettings) => {
+        sesCalls.push({
+          idempotencyKey: email.idempotencyKey,
+          provider: settings.provider,
+          region: settings.ses_region,
+          accessKeyId: settings.ses_access_key_id,
+          secretAccessKey: settings.ses_secret_access_key,
+        });
+        return { id: `ses-${email.idempotencyKey}` };
+      },
+    };
+
+    async function pendingVerificationNotification(userId: string) {
+      return db.notification_logs.findFirstOrThrow({
+        where: {
+          user_id: userId,
+          template_key: 'auth_verify_email',
+          channel: 'email',
+          status: 'pending',
+        },
+        orderBy: { created_at: 'desc' },
+      });
+    }
+
+    try {
+      config.RESEND_API_KEY = undefined;
+      config.EMAIL_FROM = undefined;
+      await db.email_delivery_settings.deleteMany({ where: { id: 1 } });
+
+      const firstRegistration = await request(app)
+        .post('/v1/auth/register')
+        .send(teacherBody())
+        .expect(201);
+      const firstUserId = firstRegistration.body.data.user_id as string;
+      remember(firstUserId);
+      const firstNotification = await pendingVerificationNotification(firstUserId);
+
+      await drainOutbox({ batchSize: 1000, providerSenders });
+      expect(resendCalls).toHaveLength(0);
+      expect(sesCalls).toHaveLength(0);
+      const firstStillPending = await db.notification_logs.findUniqueOrThrow({
+        where: { id: firstNotification.id },
+      });
+      expect(firstStillPending.status).toBe('pending');
+      expect(firstStillPending.attempts ?? 0).toBe(0);
+      expect(firstStillPending.locked_until).toBeNull();
+
+      await request(app)
+        .put('/v1/admin/email-delivery-settings')
+        .set('Authorization', authorization)
+        .send({
+          provider: 'resend',
+          from_address: 'RBMTutorHire <mail@example.com>',
+          resend_api_key: 're_switch_secret',
+          ses_region: 'ap-south-1',
+          ses_access_key_id: 'AKIA-SWITCH-KEY',
+          ses_secret_access_key: 'ses-switch-secret',
+        })
+        .expect(200);
+
+      await drainOutbox({ batchSize: 1000, providerSenders });
+      const firstSent = await db.notification_logs.findUniqueOrThrow({
+        where: { id: firstNotification.id },
+      });
+      expect(firstSent.status).toBe('sent');
+      expect(firstSent.provider_ref).toBe(`resend-${firstNotification.id}`);
+      expect(resendCalls.some((call) => call.idempotencyKey === firstNotification.id)).toBe(
+        true,
+      );
+      expect(
+        resendCalls.find((call) => call.idempotencyKey === firstNotification.id),
+      ).toMatchObject({
+        provider: 'resend',
+        apiKey: 're_switch_secret',
+        from: 'RBMTutorHire <mail@example.com>',
+      });
+      expect(sesCalls).toHaveLength(0);
+
+      const secondRegistration = await request(app)
+        .post('/v1/auth/register')
+        .send(teacherBody())
+        .expect(201);
+      const secondUserId = secondRegistration.body.data.user_id as string;
+      remember(secondUserId);
+      const secondNotification = await pendingVerificationNotification(secondUserId);
+
+      resendCalls.length = 0;
+      const failingProviderSenders = {
+        ...providerSenders,
+        resend: async (email: OutboxEmail) => {
+          resendCalls.push({
+            idempotencyKey: email.idempotencyKey,
+            provider: 'resend',
+            from: null,
+            apiKey: null,
+          });
+          throw new Error('resend down');
+        },
+      };
+
+      await drainOutbox({ batchSize: 1000, providerSenders: failingProviderSenders });
+      const failedAttempt = await db.notification_logs.findUniqueOrThrow({
+        where: { id: secondNotification.id },
+      });
+      expect(failedAttempt.status).toBe('pending');
+      expect(failedAttempt.attempts).toBe(1);
+      expect(failedAttempt.error_message).toBe('resend down');
+      expect(failedAttempt.locked_until).toBeNull();
+      expect(resendCalls.some((call) => call.idempotencyKey === secondNotification.id)).toBe(
+        true,
+      );
+      expect(sesCalls).toHaveLength(0);
+
+      await request(app)
+        .put('/v1/admin/email-delivery-settings')
+        .set('Authorization', authorization)
+        .send({ provider: 'ses' })
+        .expect(200);
+
+      resendCalls.length = 0;
+      await drainOutbox({ batchSize: 1000, providerSenders });
+      const secondSent = await db.notification_logs.findUniqueOrThrow({
+        where: { id: secondNotification.id },
+      });
+      expect(secondSent.status).toBe('sent');
+      expect(secondSent.attempts).toBe(2);
+      expect(secondSent.provider_ref).toBe(`ses-${secondNotification.id}`);
+      expect(
+        sesCalls.find((call) => call.idempotencyKey === secondNotification.id),
+      ).toMatchObject({
+        provider: 'ses',
+        region: 'ap-south-1',
+        accessKeyId: 'AKIA-SWITCH-KEY',
+        secretAccessKey: 'ses-switch-secret',
+      });
+      expect(resendCalls).toHaveLength(0);
+
+      await request(app)
+        .put('/v1/admin/email-delivery-settings')
+        .set('Authorization', authorization)
+        .send({ provider: 'resend', resend_api_key: null })
+        .expect(200);
+
+      const thirdRegistration = await request(app)
+        .post('/v1/auth/register')
+        .send(teacherBody())
+        .expect(201);
+      const thirdUserId = thirdRegistration.body.data.user_id as string;
+      remember(thirdUserId);
+      const thirdNotification = await pendingVerificationNotification(thirdUserId);
+      resendCalls.length = 0;
+      sesCalls.length = 0;
+
+      await drainOutbox({ batchSize: 1000, providerSenders });
+      expect(resendCalls).toHaveLength(0);
+      expect(sesCalls).toHaveLength(0);
+      const thirdStillPending = await db.notification_logs.findUniqueOrThrow({
+        where: { id: thirdNotification.id },
+      });
+      expect(thirdStillPending.status).toBe('pending');
+      expect(thirdStillPending.attempts ?? 0).toBe(0);
+      expect(thirdStillPending.locked_until).toBeNull();
+    } finally {
+      config.RESEND_API_KEY = previousResendKey;
+      config.EMAIL_FROM = previousFrom;
+      await db.email_delivery_settings.deleteMany({ where: { id: 1 } });
+      if (previousSettings !== null) {
+        await db.email_delivery_settings.create({ data: previousSettings });
+      }
+    }
+  });
+
+  it('manages admin-only role channel settings and validates complete updates', async () => {
+    const authorization = `Bearer ${admin.accessToken}`;
+    const teacher = await registerVerifiedTeacher();
+    const teacherAuthorization = `Bearer ${teacher.accessToken}`;
+    const original = await request(app)
+      .get('/v1/admin/notification-settings')
+      .set('Authorization', authorization)
+      .expect(200);
+
+    expect(original.body.data.items.map((item: { role: string }) => item.role)).toEqual([
+      'admin',
+      'teacher',
+      'school',
+    ]);
+
+    try {
+      const forbidden = await request(app)
+        .get('/v1/admin/notification-settings')
+        .set('Authorization', teacherAuthorization)
+        .expect(403);
+      expect(forbidden.body.error.code).toBe('FORBIDDEN');
+
+      const invalid = await request(app)
+        .put('/v1/admin/notification-settings/teacher')
+        .set('Authorization', authorization)
+        .send({
+          channels: [
+            { channel: 'email', is_enabled: false },
+            { channel: 'email', is_enabled: true },
+            { channel: 'in_app', is_enabled: true },
+          ],
+        })
+        .expect(400);
+      expect(invalid.body.error.code).toBe('VALIDATION_ERROR');
+
+      const updated = await request(app)
+        .put('/v1/admin/notification-settings/teacher')
+        .set('Authorization', authorization)
+        .send({
+          channels: [
+            { channel: 'whatsapp', is_enabled: true },
+            { channel: 'email', is_enabled: false },
+            { channel: 'in_app', is_enabled: true },
+          ],
+        })
+        .expect(200);
+
+      expect(updated.body.data).toMatchObject({
+        role: 'teacher',
+        channels: [
+          { channel: 'email', is_enabled: false },
+          { channel: 'in_app', is_enabled: true },
+          { channel: 'whatsapp', is_enabled: true },
+        ],
+      });
+    } finally {
+      await db.notification_channel_settings.updateMany({
+        where: { role: 'teacher' },
+        data: { is_enabled: true, updated_at: new Date() },
+      });
+    }
+  });
+
+  it('returns per-role notification types and updates one type independently', async () => {
+    const authorization = `Bearer ${admin.accessToken}`;
+
+    try {
+      const original = await request(app)
+        .get('/v1/admin/notification-settings')
+        .set('Authorization', authorization)
+        .expect(200);
+      const teacher = original.body.data.items.find(
+        (item: { role: string }) => item.role === 'teacher',
+      ) as {
+        types: Array<{
+          template_key: string;
+          is_protected: boolean;
+          channels: Array<{ channel: string; is_enabled: boolean }>;
+        }>;
+      };
+      expect(teacher.types.map((item) => item.template_key)).toContain('teacher_new_request');
+      expect(teacher.types.map((item) => item.template_key)).not.toContain(
+        'admin_new_requirement',
+      );
+      expect(teacher.types).toContainEqual(
+        expect.objectContaining({
+          template_key: 'otp_verification',
+          is_protected: true,
+        }),
+      );
+      const approved = teacher.types.find(
+        (item) => item.template_key === 'teacher_approved',
+      ) as {
+        channels: Array<{
+          channel: string;
+          is_available: boolean;
+          is_template_approved: boolean;
+        }>;
+      };
+      expect(approved.channels).toContainEqual(
+        expect.objectContaining({ channel: 'whatsapp', is_available: false }),
+      );
+      expect(approved.channels).toContainEqual(
+        expect.objectContaining({
+          channel: 'email',
+          is_available: true,
+          is_template_approved: true,
+        }),
+      );
+      const newRequestOriginal = teacher.types.find(
+        (item) => item.template_key === 'teacher_new_request',
+      ) as {
+        channels: Array<{
+          channel: string;
+          is_available: boolean;
+          is_template_approved: boolean;
+        }>;
+      };
+      expect(newRequestOriginal.channels.every((channel) => channel.is_available)).toBe(true);
+      expect(newRequestOriginal.channels).toContainEqual(
+        expect.objectContaining({
+          channel: 'whatsapp',
+          is_available: true,
+          is_template_approved: false,
+        }),
+      );
+      const otp = teacher.types.find((item) => item.template_key === 'otp_verification') as {
+        channels: Array<{
+          channel: string;
+          is_enabled: boolean;
+          is_template_approved: boolean;
+        }>;
+      };
+      expect(otp.channels).toContainEqual(
+        expect.objectContaining({
+          channel: 'whatsapp',
+          is_enabled: true,
+          is_template_approved: false,
+        }),
+      );
+
+      const unavailable = await request(app)
+        .put('/v1/admin/notification-settings/teacher')
+        .set('Authorization', authorization)
+        .send({
+          items: [
+            {
+              template_key: 'teacher_approved',
+              channels: [
+                { channel: 'email', is_enabled: true },
+                { channel: 'in_app', is_enabled: true },
+                { channel: 'whatsapp', is_enabled: true },
+              ],
+            },
+          ],
+        })
+        .expect(400);
+      expect(unavailable.body.error.code).toBe('VALIDATION_ERROR');
+
+      const updated = await request(app)
+        .put('/v1/admin/notification-settings/teacher')
+        .set('Authorization', authorization)
+        .send({
+          items: [
+            {
+              template_key: 'teacher_new_request',
+              channels: [
+                { channel: 'email', is_enabled: false },
+                { channel: 'in_app', is_enabled: true },
+                { channel: 'whatsapp', is_enabled: false },
+              ],
+            },
+          ],
+        })
+        .expect(200);
+      const teacherUpdated = updated.body.data as {
+        types: Array<{
+          template_key: string;
+          channels: Array<{
+            channel: string;
+            is_enabled: boolean;
+            is_available: boolean;
+            is_template_approved: boolean;
+          }>;
+        }>;
+      };
+      const newRequest = teacherUpdated.types.find(
+        (item) => item.template_key === 'teacher_new_request',
+      );
+      const otherType = teacherUpdated.types.find(
+        (item) => item.template_key === 'teacher_approved',
+      );
+      expect(newRequest?.channels).toMatchObject([
+        { channel: 'email', is_enabled: false, is_template_approved: true },
+        { channel: 'in_app', is_enabled: true, is_template_approved: true },
+        { channel: 'whatsapp', is_enabled: false, is_template_approved: false },
+      ]);
+      expect(otherType?.channels).toMatchObject([
+        { channel: 'email', is_enabled: true, is_available: true, is_template_approved: true },
+        { channel: 'in_app', is_enabled: true, is_available: true, is_template_approved: true },
+        {
+          channel: 'whatsapp',
+          is_enabled: false,
+          is_available: false,
+          is_template_approved: false,
+        },
+      ]);
+
+      const wrongRole = await request(app)
+        .put('/v1/admin/notification-settings/teacher')
+        .set('Authorization', authorization)
+        .send({
+          items: [
+            {
+              template_key: 'admin_new_requirement',
+              channels: [
+                { channel: 'email', is_enabled: false },
+                { channel: 'in_app', is_enabled: true },
+                { channel: 'whatsapp', is_enabled: true },
+              ],
+            },
+          ],
+        })
+        .expect(400);
+      expect(wrongRole.body.error.code).toBe('VALIDATION_ERROR');
+
+      const protectedKey = await request(app)
+        .put('/v1/admin/notification-settings/teacher')
+        .set('Authorization', authorization)
+        .send({
+          items: [
+            {
+              template_key: 'otp_verification',
+              channels: [
+                { channel: 'email', is_enabled: false },
+                { channel: 'in_app', is_enabled: false },
+                { channel: 'whatsapp', is_enabled: false },
+              ],
+            },
+          ],
+        })
+        .expect(400);
+      expect(protectedKey.body.error.code).toBe('VALIDATION_ERROR');
+    } finally {
+      await db.notification_channel_settings.updateMany({
+        where: { role: 'teacher', template_key: { not: '' } },
+        data: { is_enabled: true, updated_at: new Date() },
+      });
+    }
+  });
+
+  it('projects and updates pipeline notification templates without WhatsApp', async () => {
+    const authorization = `Bearer ${admin.accessToken}`;
+
+    try {
+      const original = await request(app)
+        .get('/v1/admin/notification-settings')
+        .set('Authorization', authorization)
+        .expect(200);
+      const roles = original.body.data.items as Array<{
+        role: string;
+        types: Array<{
+          template_key: string;
+          is_protected: boolean;
+          channels: Array<{
+            channel: string;
+            is_enabled: boolean;
+            is_available: boolean;
+            is_template_approved: boolean;
+          }>;
+        }>;
+      }>;
+      const teacherSelected = roles
+        .find((item) => item.role === 'teacher')
+        ?.types.find((item) => item.template_key === 'teacher_selected');
+      const adminNoShow = roles
+        .find((item) => item.role === 'admin')
+        ?.types.find((item) => item.template_key === 'admin_interview_no_show');
+
+      for (const [definition, expectedKey] of [
+        [teacherSelected, 'teacher_selected'],
+        [adminNoShow, 'admin_interview_no_show'],
+      ] as const) {
+        expect(definition).toMatchObject({
+          template_key: expectedKey,
+          is_protected: false,
+        });
+        expect(definition?.channels).toMatchObject([
+          {
+            channel: 'email',
+            is_enabled: true,
+            is_available: true,
+            is_template_approved: true,
+          },
+          {
+            channel: 'in_app',
+            is_enabled: true,
+            is_available: true,
+            is_template_approved: true,
+          },
+          {
+            channel: 'whatsapp',
+            is_enabled: false,
+            is_available: false,
+            is_template_approved: false,
+          },
+        ]);
+      }
+
+      const updated = await request(app)
+        .put('/v1/admin/notification-settings/admin')
+        .set('Authorization', authorization)
+        .send({
+          items: [
+            {
+              template_key: 'admin_interview_no_show',
+              channels: [
+                { channel: 'email', is_enabled: false },
+                { channel: 'in_app', is_enabled: true },
+                { channel: 'whatsapp', is_enabled: false },
+              ],
+            },
+          ],
+        })
+        .expect(200);
+      const updatedTypes = updated.body.data.types as Array<{
+        template_key: string;
+        channels: Array<{
+          channel: string;
+          is_enabled: boolean;
+          is_available: boolean;
+          is_template_approved: boolean;
+        }>;
+      }>;
+      expect(
+        updatedTypes.find((item) => item.template_key === 'admin_interview_no_show')?.channels,
+      ).toMatchObject([
+        { channel: 'email', is_enabled: false, is_available: true, is_template_approved: true },
+        { channel: 'in_app', is_enabled: true, is_available: true, is_template_approved: true },
+        {
+          channel: 'whatsapp',
+          is_enabled: false,
+          is_available: false,
+          is_template_approved: false,
+        },
+      ]);
+
+      const unavailable = await request(app)
+        .put('/v1/admin/notification-settings/admin')
+        .set('Authorization', authorization)
+        .send({
+          items: [
+            {
+              template_key: 'admin_interview_no_show',
+              channels: [
+                { channel: 'email', is_enabled: true },
+                { channel: 'in_app', is_enabled: true },
+                { channel: 'whatsapp', is_enabled: true },
+              ],
+            },
+          ],
+        })
+        .expect(400);
+      expect(unavailable.body.error.code).toBe('VALIDATION_ERROR');
+    } finally {
+      await db.notification_channel_settings.updateMany({
+        where: {
+          OR: [
+            { role: 'teacher', template_key: 'teacher_selected' },
+            { role: 'admin', template_key: 'admin_interview_no_show' },
+          ],
+        },
+        data: { is_enabled: true, updated_at: new Date() },
+      });
+    }
+  });
+
+  it('creates and updates WhatsApp notification templates with approval rules', async () => {
+    const authorization = `Bearer ${admin.accessToken}`;
+    const existing = await db.notification_templates.findUnique({
+      where: { key_channel: { key: 'teacher_approved', channel: 'whatsapp' } },
+    });
+    expect(existing).toBeNull();
+
+    const missingSubject = await request(app)
+      .post('/v1/admin/notification-templates')
+      .set('Authorization', authorization)
+      .send({ key: 'teacher_rejected', channel: 'email', body: 'Hello' })
+      .expect(400);
+    expect(missingSubject.body.error.code).toBe('VALIDATION_ERROR');
+    expect(missingSubject.body.error.fields).toContainEqual(
+      expect.objectContaining({ field: 'subject' }),
+    );
+
+    const unknownKey = await request(app)
+      .post('/v1/admin/notification-templates')
+      .set('Authorization', authorization)
+      .send({ key: 'not_a_notification', channel: 'in_app', body: 'Hello' })
+      .expect(400);
+    expect(unknownKey.body.error.code).toBe('VALIDATION_ERROR');
+
+    const invalidWhatsappStatus = await request(app)
+      .post('/v1/admin/notification-templates')
+      .set('Authorization', authorization)
+      .send({
+        key: 'teacher_approved',
+        channel: 'whatsapp',
+        body: 'Hello',
+        approval_status: 'not_required',
+      })
+      .expect(400);
+    expect(invalidWhatsappStatus.body.error.code).toBe('VALIDATION_ERROR');
+
+    let templateId: string | null = null;
+
+    try {
+      const created = await request(app)
+        .post('/v1/admin/notification-templates')
+        .set('Authorization', authorization)
+        .send({
+          key: 'teacher_approved',
+          channel: 'whatsapp',
+          subject: null,
+          body: 'Hello {{teacher_name}}',
+        })
+        .expect(201);
+      templateId = created.body.data.id as string;
+      expect(created.body.data).toMatchObject({
+        id: templateId,
+        key: 'teacher_approved',
+        channel: 'whatsapp',
+        subject: null,
+        body: 'Hello {{teacher_name}}',
+        is_active: true,
+        provider: 'meta',
+        provider_ref: null,
+        approval_status: 'draft',
+        rejection_reason: null,
+        reviewed_at: null,
+      });
+
+      const duplicate = await request(app)
+        .post('/v1/admin/notification-templates')
+        .set('Authorization', authorization)
+        .send({
+          key: 'teacher_approved',
+          channel: 'whatsapp',
+          body: 'Another body',
+        })
+        .expect(409);
+      expect(duplicate.body.error.code).toBe('ALREADY_EXISTS');
+
+      const approved = await request(app)
+        .put(`/v1/admin/notification-templates/${templateId}`)
+        .set('Authorization', authorization)
+        .send({ approval_status: 'approved' })
+        .expect(200);
+      expect(approved.body.data.approval_status).toBe('approved');
+      expect(approved.body.data.reviewed_at).toEqual(expect.any(String));
+
+      const rejectedWithoutReason = await request(app)
+        .put(`/v1/admin/notification-templates/${templateId}`)
+        .set('Authorization', authorization)
+        .send({ approval_status: 'rejected' })
+        .expect(400);
+      expect(rejectedWithoutReason.body.error.code).toBe('VALIDATION_ERROR');
+
+      const rejected = await request(app)
+        .put(`/v1/admin/notification-templates/${templateId}`)
+        .set('Authorization', authorization)
+        .send({ approval_status: 'rejected', rejection_reason: 'Needs clearer wording.' })
+        .expect(200);
+      expect(rejected.body.data).toMatchObject({
+        approval_status: 'rejected',
+        rejection_reason: 'Needs clearer wording.',
+      });
+
+      const subjectNotAllowed = await request(app)
+        .put(`/v1/admin/notification-templates/${templateId}`)
+        .set('Authorization', authorization)
+        .send({ subject: 'Not allowed' })
+        .expect(400);
+      expect(subjectNotAllowed.body.error.code).toBe('VALIDATION_ERROR');
+
+      const deactivated = await request(app)
+        .put(`/v1/admin/notification-templates/${templateId}`)
+        .set('Authorization', authorization)
+        .send({ is_active: false })
+        .expect(200);
+      expect(deactivated.body.data.is_active).toBe(false);
+
+      const missingId = await request(app)
+        .put('/v1/admin/notification-templates/00000000-0000-4000-8000-000000000000')
+        .set('Authorization', authorization)
+        .send({ is_active: true })
+        .expect(404);
+      expect(missingId.body.error.code).toBe('NOT_FOUND');
+    } finally {
+      if (templateId !== null) {
+        await db.notification_templates.deleteMany({ where: { id: templateId } });
+      }
+    }
+  });
+
+  it('marks email templates unavailable when subject or body is blank', async () => {
+    const authorization = `Bearer ${admin.accessToken}`;
+    const template = await db.notification_templates.findFirstOrThrow({
+      where: { key: 'teacher_new_request', channel: 'email' },
+    });
+
+    async function emailChannelSetting(): Promise<{
+      is_available: boolean;
+      is_template_approved: boolean;
+      is_enabled: boolean;
+    }> {
+      const response = await request(app)
+        .get('/v1/admin/notification-settings')
+        .set('Authorization', authorization)
+        .expect(200);
+      const teacher = response.body.data.items.find(
+        (item: { role: string }) => item.role === 'teacher',
+      ) as {
+        types: Array<{
+          template_key: string;
+          channels: Array<{
+            channel: string;
+            is_available: boolean;
+            is_template_approved: boolean;
+            is_enabled: boolean;
+          }>;
+        }>;
+      };
+      const type = teacher.types.find((item) => item.template_key === 'teacher_new_request');
+      const channel = type?.channels.find((item) => item.channel === 'email');
+      if (channel === undefined) {
+        throw new Error('Teacher email notification setting was not returned.');
+      }
+      return channel;
+    }
+
+    try {
+      await db.notification_templates.update({
+        where: { id: template.id },
+        data: { subject: '' },
+      });
+      expect(await emailChannelSetting()).toMatchObject({
+        is_available: false,
+        is_template_approved: false,
+        is_enabled: false,
+      });
+
+      await db.notification_templates.update({
+        where: { id: template.id },
+        data: { subject: template.subject, body: '' },
+      });
+      expect(await emailChannelSetting()).toMatchObject({
+        is_available: false,
+        is_template_approved: false,
+        is_enabled: false,
+      });
+    } finally {
+      await db.notification_templates.update({
+        where: { id: template.id },
+        data: { subject: template.subject, body: template.body },
+      });
+    }
+  });
+
+  it('returns the redacted delivery log and retries the same eligible email row', async () => {
+    const authorization = `Bearer ${admin.accessToken}`;
+    const teacher = await registerVerifiedTeacher();
+    const entityRef = `notification-retry-${teacher.userId}-${Date.now()}`;
+    const failed = await db.notification_logs.create({
+      data: {
+        user_id: teacher.userId,
+        channel: 'email',
+        template_key: 'auth_verify_email',
+        to_address: teacher.body.email,
+        payload: { verification_url: 'https://example.test/private' },
+        status: 'failed',
+        attempts: 3,
+        error_message: 'Provider failed',
+        entity_ref: entityRef,
+        created_at: new Date(),
+      },
+    });
+
+    const listed = await request(app)
+      .get(
+        '/v1/admin/notifications?status=failed&channel=email&role=teacher&template_key=auth_verify_email&limit=200',
+      )
+      .set('Authorization', authorization)
+      .expect(200);
+    const item = listed.body.data.items.find(
+      (entry: { id: string }) => entry.id === failed.id,
+    ) as Record<string, unknown>;
+
+    expect(item).toBeDefined();
+    expect(item).toMatchObject({
+      id: failed.id,
+      user_id: teacher.userId,
+      role: 'teacher',
+      template_key: 'auth_verify_email',
+      channel: 'email',
+      status: 'failed',
+      attempts: 3,
+      can_retry: true,
+    });
+    expect(item).not.toHaveProperty('to_address');
+    expect(item).not.toHaveProperty('payload');
+    expect(item).not.toHaveProperty('body');
+
+    const retried = await request(app)
+      .post(`/v1/admin/notifications/${failed.id}/retry`)
+      .set('Authorization', authorization)
+      .expect(200);
+
+    expect(retried.body.data).toMatchObject({
+      id: failed.id,
+      user_id: teacher.userId,
+      status: 'pending',
+      attempts: 0,
+      error_message: null,
+      sent_at: null,
+      can_retry: false,
+    });
+
+    const stored = await db.notification_logs.findUniqueOrThrow({ where: { id: failed.id } });
+    expect(stored.entity_ref).toBe(entityRef);
+    expect(stored.provider_ref).toBeNull();
+    expect(stored.locked_until).toBeNull();
+    expect(stored.created_at?.getTime()).toBe(failed.created_at?.getTime());
+
+    const duplicateRetry = await request(app)
+      .post(`/v1/admin/notifications/${failed.id}/retry`)
+      .set('Authorization', authorization)
+      .expect(409);
+    expect(duplicateRetry.body.error.code).toBe('NOTIFICATION_NOT_RETRYABLE');
+
+    const teacherRetry = await request(app)
+      .post(`/v1/admin/notifications/${failed.id}/retry`)
+      .set(
+        'Authorization',
+        `Bearer ${(await registerVerifiedTeacher()).accessToken}`,
+      )
+      .expect(403);
+    expect(teacherRetry.body.error.code).toBe('FORBIDDEN');
+  });
+
+  it('cancels disabled pending rows and marks enabled in-app rows without provider calls', async () => {
+    const authorization = `Bearer ${admin.accessToken}`;
+    const teacher = await registerVerifiedTeacher();
+    const suffix = `${teacher.userId}-${Date.now()}`;
+
+    try {
+      await request(app)
+        .put('/v1/admin/notification-settings/teacher')
+        .set('Authorization', authorization)
+        .send({
+          items: [
+            {
+              template_key: 'teacher_new_request',
+              channels: [
+                { channel: 'email', is_enabled: false },
+                { channel: 'in_app', is_enabled: true },
+                { channel: 'whatsapp', is_enabled: true },
+              ],
+            },
+          ],
+        })
+        .expect(200);
+
+      const disabled = await db.notification_logs.create({
+        data: {
+          user_id: teacher.userId,
+          channel: 'email',
+          template_key: 'teacher_new_request',
+          to_address: teacher.body.email,
+          payload: {},
+          status: 'pending',
+          attempts: 0,
+          entity_ref: `${suffix}:disabled`,
+          created_at: new Date(),
+        },
+      });
+      const protectedRow = await db.notification_logs.create({
+        data: {
+          user_id: teacher.userId,
+          channel: 'email',
+          template_key: 'auth_verify_email',
+          to_address: teacher.body.email,
+          payload: { verification_url: 'https://example.test/verify?token=hidden' },
+          status: 'pending',
+          attempts: 0,
+          entity_ref: `${suffix}:protected`,
+          created_at: new Date(),
+        },
+      });
+      const inApp = await db.notification_logs.create({
+        data: {
+          user_id: teacher.userId,
+          channel: 'in_app',
+          template_key: 'teacher_new_request',
+          to_address: teacher.userId,
+          payload: {},
+          status: 'pending',
+          attempts: 0,
+          entity_ref: `${suffix}:in-app`,
+          created_at: new Date(),
+        },
+      });
+      const deliveries: OutboxEmail[] = [];
+      await drainOutbox({
+        batchSize: 500,
+        sender: async (email) => {
+          deliveries.push(email);
+          return { id: `outbox-${suffix}` };
+        },
+      });
+
+      const cancelled = await db.notification_logs.findUniqueOrThrow({
+        where: { id: disabled.id },
+      });
+      expect(cancelled.status).toBe('cancelled');
+      expect(cancelled.error_message).toBe('Channel disabled for role.');
+      expect(cancelled.locked_until).toBeNull();
+
+      const protectedSent = await db.notification_logs.findUniqueOrThrow({
+        where: { id: protectedRow.id },
+      });
+      expect(protectedSent.status).toBe('sent');
+      expect(protectedSent.locked_until).toBeNull();
+      expect(deliveries.some((email) => email.to === teacher.body.email)).toBe(true);
+
+      const inAppSent = await db.notification_logs.findUniqueOrThrow({
+        where: { id: inApp.id },
+      });
+      expect(inAppSent.status).toBe('sent');
+      expect(inAppSent.provider_ref).toBeNull();
+      expect(inAppSent.locked_until).toBeNull();
+
+      const listed = await request(app)
+        .get('/v1/admin/notifications?status=cancelled&channel=email&role=teacher&limit=200')
+        .set('Authorization', authorization)
+        .expect(200);
+      const cancelledItem = listed.body.data.items.find(
+        (entry: { id: string }) => entry.id === disabled.id,
+      );
+      expect(cancelledItem).toMatchObject({ can_retry: false });
+
+      const refusedRetry = await request(app)
+        .post(`/v1/admin/notifications/${disabled.id}/retry`)
+        .set('Authorization', authorization)
+        .expect(409);
+      expect(refusedRetry.body.error.code).toBe('NOTIFICATION_NOT_RETRYABLE');
+    } finally {
+      await db.notification_channel_settings.updateMany({
+        where: { role: 'teacher' },
+        data: { is_enabled: true, updated_at: new Date() },
+      });
+    }
   });
 
   it('enqueues a WhatsApp OTP and enforces the resend cooldown', async () => {

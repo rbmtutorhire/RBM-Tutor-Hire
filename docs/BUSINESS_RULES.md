@@ -3,11 +3,11 @@
 | Item | Details |
 | --- | --- |
 | Product | RBMTutorHire - managed teacher-hiring marketplace, Delhi NCR |
-| Version | v1.2 (school verification gate, 2026-12-06) |
+| Version | v1.4 (strict single-request rule, 2026-12-24) |
 | Status | Draft - blocked on accountant review (D2) |
-| Contract sources | `docs/API.md` v1.5 (125 endpoint ids; 124 live), `docs/SCHEMA.md` v1.6, `docs/PRD.md` v1.5, `docs/ADMIN_SOP.md` v1.2, `docs/PERMISSIONS.md` v1.7, `docs/MESSAGES.md` v1.4, `docs/JOBS.md` v1.4, `docs/PIPELINE.md` v1.2, `docs/DECISIONS.md` v1.6 |
+| Contract sources | `docs/API.md` v1.14 (157 endpoint ids; 156 live), `docs/SCHEMA.md` v1.14, `docs/PRD.md` v1.7, `docs/ADMIN_SOP.md` v1.8, `docs/PERMISSIONS.md` v1.14, `docs/MESSAGES.md` v1.11, `docs/JOBS.md` v1.8, `docs/PIPELINE.md` v1.5, `docs/DECISIONS.md` v1.13 |
 | Data sources | `apps/api/prisma/migrations/0001_baseline/migration.sql` v9, `apps/api/prisma/seed.sql` v8 |
-| Error source | `docs/API_ERROR_SPECIFICATION.md` v2.7 |
+| Error source | `docs/API_ERROR_SPECIFICATION.md` v2.14 (101 codes: 97 active, 4 inactive) |
 
 This is the canonical business-rule reference. `docs/API.md` and `docs/SCHEMA.md` remain authoritative for endpoint contracts and database shape. When this file and a contract document disagree, the contract wins.
 
@@ -66,7 +66,7 @@ Notes:
 - Contract gap: API v2.9 send-to-school (endpoint 57) does not re-check `requirements.status = 'open'`. The product rule still requires an open requirement.
 - Joined is the only point where the school identity is revealed to the teacher.
 - A teacher appears once per requirement: `UNIQUE (requirement_id, teacher_id)`.
-- Re-inviting a teacher whose row is `rejected` or `expired` reuses that row and clears the prior response, reason, `rejected_at` and `expires_at`. A row in any other live state returns `409 ALREADY_REQUESTED`; a `joined` row is never reused.
+- One `(requirement, teacher)` row is allowed for the row's lifetime. 8.1 never reuses or updates an existing row, including `rejected`, `expired` or `joined`; any repeat returns `409 ALREADY_REQUESTED`. A replacement must be a different teacher with no existing row for the requirement.
 - A commission is created once per `(requirement, teacher)`.
 - The commission state machine has exactly five states: `pending`, `confirmed`, `invoiced`, `paid`, `cancelled`.
 - `eligible` is not a commission status. `commission_eligible` is a generated flag: `first_salary_received AND retention_period_completed`.
@@ -232,7 +232,7 @@ Rules:
 - Verification is light-touch and batched: working phone, district, board, spot check. It is separate from the teacher evidence queue and keeps `school_verification_history`.
 - Block (`schools.is_active`) and verification (`schools.approval_status`) are independent. Unblocking does not approve; approving does not unblock.
 - A blocked school keeps reads and evidence writes (profile, contact, documents) and is refused marketplace writes with `409 SCHOOL_BLOCKED`.
-- `docs/API.md` v1.5 does not assign `SCHOOL_BLOCKED` to admin sends: an approved but blocked school can still be sent a candidate. Do not invent a block gate; treat this as a source gap.
+- `docs/API.md` v1.14 does not assign `SCHOOL_BLOCKED` to admin sends: an approved but blocked school can still be sent a candidate. Do not invent a block gate; treat this as a source gap.
 
 ### 4.3 Role selection and school data scope
 
@@ -259,16 +259,21 @@ Rules:
 Every pipeline action enqueues a notification for the affected role.
 
 - Delivery is asynchronous through the Postgres outbox. A provider failure never rolls back or fails the business action.
-- WhatsApp is used only when `whatsapp_verified = true` and the template is approved in Meta. An unapproved template is skipped, not attempted, and email is used where available.
-- Email is the fallback. `admin_teacher_response` has no email row; admin-only failure remains visible in-app.
-- Every business template key is also in-app. The three email-only auth keys are not.
-- Current inventory is 22 template keys / 50 channel rows: 11 WhatsApp, 21 email, 18 in-app.
-- `{{school_name}}` appears in exactly three of the 22 keys:
+- WhatsApp is used only when `whatsapp_verified = true` and the template is approved in Meta. An unapproved template is skipped, not attempted.
+- There is no automatic cross-channel fallback. A failed, skipped or cancelled channel is never replaced by another channel.
+- Delivery also obeys the admin-only per-role channel settings (`email`, `in_app`, `whatsapp`) in 10.8-10.9. The protected keys `otp_verification`, `auth_verify_email`, `auth_reset_password`, `auth_admin_invite` and `school_contact_verify` ignore those settings.
+- Disabled pending rows are cancelled by the worker before any provider call with `status = cancelled` and truncated `error_message = 'Channel disabled for role.'`; no alternate channel row is created.
+- Admin-only manual retry (10.11) applies to the same failed/cancelled email row, channel and template only when `can_retry` is true; WhatsApp and in-app rows are read-only. The redacted delivery log is 10.10.
+- Every business template key is also in-app. The three email-only auth keys are not. `admin_teacher_response` has no email row.
+- Current inventory is 25 template keys / 56 channel rows: 11 WhatsApp, 24 email, 21 in-app (admin RBAC, audit and inbox add no template rows).
+- `{{school_name}}` appears in exactly four of the 23 keys:
   - `admin_new_requirement`
   - `admin_teacher_response`
   - `teacher_joined_reveal`
+  - `school_interview_response` (to the school's own user only)
 - `teacher_joined` is the admin-facing notice and carries no school name. Do not confuse it with `teacher_joined_reveal`.
-- Inbound WhatsApp teacher replies use `YES <code>` / `NO <code>` mapped through `requirement_teachers.short_code`. A re-sourced request gets a fresh code.
+- School interview accept/decline (8.6) notifies only the school user on email + in-app, with `entity_ref = <requirement_teacher_id>:interview:<accepted|declined>`. No admin row is created; repeating the same response is idempotent and the opposite later response creates distinct rows.
+- Inbound WhatsApp teacher replies use `YES <code>` / `NO <code>` mapped through `requirement_teachers.short_code`. Each new request row gets its own code; an existing `(requirement, teacher)` row is never re-sent.
 - Unknown or malformed WhatsApp text is acknowledged with `200`, logged and ignored. No auto-reply template exists; do not send one.
 - Repeating notifications are idempotent per send, not per entity. `notification_logs.entity_ref` is scoped to the send, for example `<invoice_id>:<date>` for a daily reminder or `<strike_id>` for a strike.
 - The OTP verification message remains a P0 contradiction: the intended recipient is not yet WhatsApp-verified, and the worker gate skips it. No exception is defined; do not bypass the gate silently.
@@ -336,7 +341,7 @@ The INR 8,000 example means the teacher pays 75% of first salary. The floor is r
 
 ## 11. Resolved decisions
 
-- Departure/replacement: no auto-pick; admin restarts on the same requirement; free re-source; replacement carries no new commission; re-invited rejected/expired rows are reused.
+- Departure/replacement: no auto-pick; admin restarts on the same requirement; free re-source; replacement carries no new commission; the replacement teacher must have no existing row on that requirement, and rejected/expired rows are never reused.
 - Strike warnings: warning after strikes 1 and 2; third strike bans instantly with no grace period.
 - Late fee: none. The school payout guard is removed.
 - Commission payer: teacher.
@@ -371,7 +376,7 @@ Do not add speculative items here.
 | Author | owner (unnamed - fill at sign-off) |
 | Reviewers | team (unnamed - fill at sign-off) |
 | Status | Draft - blocked on accountant review (D2) |
-| References | `docs/PRD.md` v1.5, `docs/API.md` v1.5, `docs/SCHEMA.md` v1.6, `docs/ADMIN_SOP.md` v1.2, `docs/PERMISSIONS.md` v1.7, `docs/MESSAGES.md` v1.4, `docs/JOBS.md` v1.4, `docs/PIPELINE.md` v1.2, `docs/DECISIONS.md` v1.6, `docs/API_ERROR_SPECIFICATION.md` v2.7, `apps/api/prisma/migrations/0001_baseline/migration.sql` v9, `apps/api/prisma/seed.sql` v8 |
+| References | `docs/PRD.md` v1.7, `docs/API.md` v1.14 (157 endpoint ids; 156 live), `docs/SCHEMA.md` v1.14 (46 tables), `docs/ADMIN_SOP.md` v1.8, `docs/PERMISSIONS.md` v1.14, `docs/MESSAGES.md` v1.11 (25 keys / 56 rows), `docs/JOBS.md` v1.8, `docs/PIPELINE.md` v1.5, `docs/DECISIONS.md` v1.13 (A25), `docs/API_ERROR_SPECIFICATION.md` v2.14 (101 codes: 97 active, 4 inactive), `apps/api/prisma/migrations/0001_baseline/migration.sql` v9, `apps/api/prisma/seed.sql` v8 |
 
 ### 13.1 Conversion reconciliation
 
@@ -379,9 +384,9 @@ The Markdown was converted from the BUSINESS_RULES v2.8 source and reconciled to
 
 - Supabase auth rules were replaced with the custom email/password, JWT and `auth_sessions` model.
 - The stale "admin enters invoice number" line was corrected to the system-generated `RBM-INV-{YYYY}-{6-digit}` rule.
-- Notification counts moved to 22 keys / 50 rows, including school submission and contact-email verification, with unknown WhatsApp replies logged and ignored.
+- Notification counts aligned to the current inventories (now 25 keys / 56 rows), including school submission, contact-email verification, school interview response and pipeline notifications, with unknown WhatsApp replies logged and ignored; admin RBAC, audit and inbox add no template rows.
 - Old API section numbers were replaced with current endpoint numbers.
-- Blocked-school behavior was aligned to API v2.9: block stops enumerated school writes but does not gate admin sends.
+- Blocked-school behavior is aligned to the current contract: block stops enumerated school writes but does not gate admin sends.
 - The retention job no longer claims a separate active check.
 - Matching is labelled an admin judgement because the API does not enforce subject/class/experience overlap.
 
@@ -389,6 +394,9 @@ The Markdown was converted from the BUSINESS_RULES v2.8 source and reconciled to
 
 | Version | Date | Change |
 | --- | --- | --- |
+| v1.4 (strict single-request rule) | 2026-12-24 | 8.1 rejects every existing `(requirement, teacher)` row with `ALREADY_REQUESTED`, including rejected and expired rows; no row reuse or re-send ever; replacement must be a different teacher. |
+| v1.3 (notification management) | 2026-12-22 | Added role-level channel settings, protected keys, disabled-row cancellation, explicit no automatic fallback, redacted admin log and same-row email-only retry; no template or business rule change beyond notification delivery. |
+| v1.2 (8.6 school interview response) | 2026-12-22 | School-only `school_interview_response` (email + in-app) added for 8.6 accept/decline; counts to 23/52; school-name exception extended for the school's own user. |
 | v1.2 | 2026-12-06 | School verification gate: approved-only publishing/sourcing, verified contacts, optional documents, draft requirements, critical-edit re-review and verification history; counts to 120 operations and 22/50 templates. |
 | v1.1 | 2026-12-05 | Onboarding review loop: approval/rejection notifications, bulk decisions, 24-business-hour target; counts to 110 operations and 20/47 templates. |
 | v1.0 | 2026-11-30 | Markdown conversion of the BUSINESS_RULES v2.8 source; custom auth, current endpoints, invoice numbering, 18/43 notifications and API v2.9 behavior reconciled |

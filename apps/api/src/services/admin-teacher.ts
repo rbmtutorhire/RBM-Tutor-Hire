@@ -18,6 +18,7 @@ import { webBaseUrl } from '../config.js';
 import { getDb } from '../lib/db.js';
 import { ApiError } from '../lib/errors.js';
 import { setTeacherBan } from './admin.js';
+import { notificationChannelAllowed } from './notifications.js';
 import { createAdminDocumentPreviewUrl, serializeTeacherDocument } from './documents.js';
 import {
   loadTeacherSummaryById,
@@ -32,10 +33,23 @@ function stateConflict(message: string): ApiError {
   return new ApiError('ALREADY_EXISTS', message);
 }
 
-async function teacherForAdmin(teacherId: string) {
+type AdminTeacherScope = {
+  pendingOnly?: boolean;
+};
+
+function assertTeacherScope(
+  teacher: { approval_status: string | null },
+  options: AdminTeacherScope,
+): void {
+  if (options.pendingOnly === true && teacher.approval_status !== 'pending') {
+    throw ApiError.notFound('Teacher not found.');
+  }
+}
+
+async function teacherForAdmin(teacherId: string, options: AdminTeacherScope = {}) {
   const teacher = await getDb().teachers.findUnique({
     where: { id: teacherId },
-    select: { id: true, is_deleted: true },
+    select: { id: true, is_deleted: true, approval_status: true },
   });
 
   if (teacher === null) {
@@ -46,6 +60,7 @@ async function teacherForAdmin(teacherId: string) {
     throw new ApiError('TEACHER_DELETED', 'This teacher profile has been deleted.');
   }
 
+  assertTeacherScope(teacher, options);
   return teacher;
 }
 
@@ -109,7 +124,15 @@ async function enqueueDecisionNotifications(
           url: `${webBaseUrl()}/teacher/profile`,
         };
 
-  if (input.email !== null && input.email.length > 0) {
+  if (
+    input.email !== null &&
+    input.email.length > 0 &&
+    (await notificationChannelAllowed(tx, {
+      role: 'teacher',
+      channel: 'email',
+      templateKey,
+    }))
+  ) {
     await tx.notification_logs.create({
       data: {
         user_id: input.userId,
@@ -124,7 +147,14 @@ async function enqueueDecisionNotifications(
     });
   }
 
-  if (input.userId !== null) {
+  if (
+    input.userId !== null &&
+    (await notificationChannelAllowed(tx, {
+      role: 'teacher',
+      channel: 'in_app',
+      templateKey,
+    }))
+  ) {
     await tx.notification_logs.create({
       data: {
         user_id: input.userId,
@@ -142,9 +172,14 @@ async function enqueueDecisionNotifications(
 
 export async function listAdminTeachers(
   query: AdminTeacherListQuery,
+  options: AdminTeacherScope = {},
 ): Promise<AdminTeacherListResponse> {
   const db = getDb();
   const where: Prisma.teachersWhereInput = { is_deleted: false };
+
+  if (options.pendingOnly === true) {
+    where.approval_status = 'pending';
+  }
 
   if (query.name !== undefined) {
     where.full_name = { contains: query.name, mode: 'insensitive' };
@@ -158,10 +193,13 @@ export async function listAdminTeachers(
     where.user_id = { in: users.map((user) => user.id) };
   }
 
-  if (query.district_id !== undefined || query.state_id !== undefined) {
+  const districtIds =
+    query.district_ids ?? (query.district_id === undefined ? undefined : [query.district_id]);
+
+  if (districtIds !== undefined || query.state_id !== undefined) {
     where.teacher_districts = {
       some: {
-        ...(query.district_id === undefined ? {} : { district_id: query.district_id }),
+        ...(districtIds === undefined ? {} : { district_id: { in: districtIds } }),
         ...(query.state_id === undefined ? {} : { districts: { state_id: query.state_id } }),
       },
     };
@@ -181,17 +219,45 @@ export async function listAdminTeachers(
     where.teacher_classes = { some: { class_id: query.class_id } };
   }
 
+  if (query.experience_level_id !== undefined) {
+    const level = await db.experience_levels.findUnique({
+      where: { id: query.experience_level_id },
+      select: { min_months: true, is_active: true },
+    });
+
+    if (level === null || !level.is_active || level.min_months === null) {
+      throw ApiError.validation([
+        {
+          field: 'experience_level_id',
+          issue: 'Choose an active experience level with a starting month.',
+        },
+      ]);
+    }
+
+    const nextLevel = await db.experience_levels.findFirst({
+      where: { min_months: { gt: level.min_months } },
+      orderBy: { min_months: 'asc' },
+      select: { min_months: true },
+    });
+    const upperBound = nextLevel?.min_months ?? null;
+
+    where.experience_months = {
+      gte: level.min_months,
+      ...(upperBound === null ? {} : { lt: upperBound }),
+    };
+  }
+
   if (query.status !== undefined) {
     where.account_status = query.status;
   }
 
-  if (query.approved === 'true') {
+  if (options.pendingOnly !== true && query.approved === 'true') {
     where.approval_status = 'approved';
-  } else if (query.approved === 'false') {
+  } else if (options.pendingOnly !== true && query.approved === 'false') {
     where.approval_status = { not: 'approved' };
   }
 
-  if (query.approval_status !== undefined) {
+  if (options.pendingOnly !== true && query.approval_status !== undefined) {
     where.approval_status = query.approval_status;
   }
 
@@ -227,7 +293,10 @@ export async function listAdminTeachers(
   };
 }
 
-export async function getAdminTeacher(teacherId: string): Promise<AdminTeacherDetail> {
+export async function getAdminTeacher(
+  teacherId: string,
+  options: AdminTeacherScope = {},
+): Promise<AdminTeacherDetail> {
   const db = getDb();
   const teacher = await db.teachers.findUnique({
     where: { id: teacherId },
@@ -237,6 +306,8 @@ export async function getAdminTeacher(teacherId: string): Promise<AdminTeacherDe
   if (teacher === null) {
     throw ApiError.notFound('Teacher not found.');
   }
+
+  assertTeacherScope(teacher, options);
 
   const [documents, strikes, verificationHistory] = await Promise.all([
     db.teacher_documents.findMany({
@@ -276,6 +347,7 @@ export async function getAdminTeacher(teacherId: string): Promise<AdminTeacherDe
 export async function approveAdminTeacher(
   teacherId: string,
   adminId: string,
+  options: AdminTeacherScope = {},
 ): Promise<TeacherSummary> {
   const db = getDb();
   const now = new Date();
@@ -299,6 +371,10 @@ export async function approveAdminTeacher(
 
     if (teacher.is_deleted === true) {
       throw new ApiError('TEACHER_DELETED', 'This teacher profile has been deleted.');
+    }
+
+    if (options.pendingOnly === true && teacher.approval_status !== 'pending') {
+      throw ApiError.notFound('Teacher not found.');
     }
 
     if (teacher.approval_status === 'approved') {
@@ -365,6 +441,7 @@ export async function rejectAdminTeacher(
   teacherId: string,
   adminId: string,
   reason: string,
+  options: AdminTeacherScope = {},
 ): Promise<TeacherSummary> {
   const db = getDb();
   const now = new Date();
@@ -388,6 +465,10 @@ export async function rejectAdminTeacher(
 
     if (teacher.is_deleted === true) {
       throw new ApiError('TEACHER_DELETED', 'This teacher profile has been deleted.');
+    }
+
+    if (options.pendingOnly === true && teacher.approval_status !== 'pending') {
+      throw ApiError.notFound('Teacher not found.');
     }
 
     if (teacher.approval_status !== 'pending') {
@@ -449,16 +530,17 @@ export async function rejectAdminTeacher(
 export async function bulkAdminTeachers(
   adminId: string,
   input: AdminTeacherBulkRequest,
+  options: AdminTeacherScope = {},
 ): Promise<AdminTeacherBulkResponse> {
   const results: AdminTeacherBulkResult[] = [];
 
   for (const teacherId of input.teacher_ids) {
     try {
       if (input.action === 'approve') {
-        await approveAdminTeacher(teacherId, adminId);
+        await approveAdminTeacher(teacherId, adminId, options);
         results.push({ teacher_id: teacherId, status: 'approved' });
       } else {
-        await rejectAdminTeacher(teacherId, adminId, input.reason ?? '');
+        await rejectAdminTeacher(teacherId, adminId, input.reason ?? '', options);
         results.push({ teacher_id: teacherId, status: 'rejected' });
       }
     } catch (error) {
@@ -481,8 +563,9 @@ export async function bulkAdminTeachers(
 export async function previewAdminTeacherDocument(
   teacherId: string,
   documentId: string,
+  options: AdminTeacherScope = {},
 ): Promise<{ preview_url: string; expires_in: number }> {
-  await teacherForAdmin(teacherId);
+  await teacherForAdmin(teacherId, options);
   return createAdminDocumentPreviewUrl(teacherId, documentId);
 }
 

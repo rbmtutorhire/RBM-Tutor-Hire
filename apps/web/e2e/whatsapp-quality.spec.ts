@@ -38,6 +38,7 @@ async function openCampaign(page: Page, name: string): Promise<void> {
   await expect(link).toBeVisible();
   await link.click();
   await expect(page.getByRole('heading', { name })).toBeVisible();
+  await expect(page).toHaveTitle(/Campaign/);
 }
 
 async function expectNoHorizontalScroll(page: Page, label: string): Promise<void> {
@@ -48,6 +49,12 @@ async function expectNoHorizontalScroll(page: Page, label: string): Promise<void
 }
 
 async function expectNoAccessibilityViolations(page: Page, label: string): Promise<void> {
+  await page.evaluate(async () => {
+    const animations = document
+      .getAnimations()
+      .filter((animation) => animation.effect?.getTiming().iterations !== Infinity);
+    await Promise.all(animations.map((animation) => animation.finished.catch(() => undefined)));
+  });
   const result = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).analyze();
   expect(
     result.violations,
@@ -63,7 +70,7 @@ test('inbox collects dynamic URL button values for templates', async ({ page }) 
   await page.getByRole('button', { name: /Open conversation with E2E WhatsApp Closed/ }).click();
   await expect(page.getByRole('heading', { name: 'E2E WhatsApp Closed' })).toBeVisible();
 
-  const picker = page.getByLabel('Approved template');
+  const picker = page.getByRole('combobox', { name: 'Approved template' });
   await picker.scrollIntoViewIfNeeded();
   await picker.click();
   await expect(page.getByText(/e2e_inbox_plain/)).toBeVisible();
@@ -229,7 +236,7 @@ test('campaign builder preview syncs samples and shows readiness', async ({ page
   await expect(page.getByRole('heading', { name: 'New broadcast', level: 1 })).toBeVisible();
 
   await page.getByLabel('Campaign name').fill(`E2E Preview ${test.info().project.name}`);
-  const templatePicker = page.getByLabel('Approved template');
+  const templatePicker = page.getByRole('combobox', { name: 'Approved template' });
   await templatePicker.click();
   await templatePicker.fill('e2e_campaign_preview');
   await page.getByRole('option', { name: /e2e_campaign_preview/ }).click();
@@ -337,7 +344,7 @@ test('campaign preview error blocks review until retry succeeds', async ({ page 
 
   await page.goto('/admin/whatsapp/campaigns/new');
   await page.getByLabel('Campaign name').fill('E2E Preview Retry');
-  const templatePicker = page.getByLabel('Approved template');
+  const templatePicker = page.getByRole('combobox', { name: 'Approved template' });
   await templatePicker.click();
   await templatePicker.fill('e2e_inbox_plain');
   await page.getByRole('option', { name: /e2e_inbox_plain/ }).click();

@@ -17,9 +17,12 @@ let adminToken: string;
 let teacherToken: string;
 let counter = 0;
 const createdUserIds = new Set<string>();
+const createdRequirementIds = new Set<string>();
 const createdIds = {
   board: new Set<string>(),
   school_type: new Set<string>(),
+  hiring_type: new Set<string>(),
+  experience_level: new Set<string>(),
   state: new Set<string>(),
   district: new Set<string>(),
   class: new Set<string>(),
@@ -44,6 +47,10 @@ function uniqueMobile(): string {
 
 async function createUser(role: 'teacher' | 'admin'): Promise<{ email: string }> {
   const email = uniqueEmail(role);
+  const adminRole =
+    role === 'admin'
+      ? await db.admin_roles.findUniqueOrThrow({ where: { builtin_key: 'admin' } })
+      : null;
   const user = await db.users.create({
     data: {
       email,
@@ -54,6 +61,9 @@ async function createUser(role: 'teacher' | 'admin'): Promise<{ email: string }>
       email_verified_at: new Date(),
       is_active: true,
       whatsapp_verified: true,
+      ...(adminRole === null
+        ? {}
+        : { admin_role_id: adminRole.id, member_status: 'active' }),
     },
   });
   createdUserIds.add(user.id);
@@ -86,6 +96,7 @@ describe.runIf(config.DATABASE_URL !== undefined)('admin master data', () => {
   });
 
   afterAll(async () => {
+    await db.requirements.deleteMany({ where: { id: { in: [...createdRequirementIds] } } });
     await db.class_subjects.deleteMany({
       where: {
         OR: [
@@ -101,6 +112,10 @@ describe.runIf(config.DATABASE_URL !== undefined)('admin master data', () => {
     await db.states.deleteMany({ where: { id: { in: [...createdIds.state] } } });
     await db.school_types.deleteMany({ where: { id: { in: [...createdIds.school_type] } } });
     await db.boards.deleteMany({ where: { id: { in: [...createdIds.board] } } });
+    await db.hiring_types.deleteMany({ where: { id: { in: [...createdIds.hiring_type] } } });
+    await db.experience_levels.deleteMany({
+      where: { id: { in: [...createdIds.experience_level] } },
+    });
     await db.auth_rate_events.deleteMany({});
     for (const userId of createdUserIds) {
       await db.onboarding_events.deleteMany({ where: { user_id: userId } });
@@ -118,12 +133,203 @@ describe.runIf(config.DATABASE_URL !== undefined)('admin master data', () => {
     expect(listed.body.data.school_types.length).toBeGreaterThan(0);
     expect(listed.body.data.class_subjects.length).toBeGreaterThan(0);
     expect(listed.body.data).toHaveProperty('qualifications');
+    expect(listed.body.data.hiring_types.length).toBeGreaterThan(0);
+    expect(listed.body.data.experience_levels.length).toBeGreaterThan(0);
 
     const forbidden = await supertest(app)
       .get('/v1/admin/master')
       .set(auth(teacherToken))
       .expect(403);
     expect(forbidden.body.error.code).toBe('FORBIDDEN');
+  });
+
+  it('seeds yearly experience bands and keeps legacy options inactive', async () => {
+    const expected = [
+      ['Fresher (less than 1 year)', 0],
+      ['1–2 years', 12],
+      ['2–3 years', 24],
+      ['3–4 years', 36],
+      ['4–5 years', 48],
+      ['5+ years', 60],
+    ] as const;
+    const page = await supertest(app)
+      .get('/v1/admin/master/experience_level')
+      .query({ status: 'active', page_size: 100 })
+      .set(auth(adminToken))
+      .expect(200);
+
+    expect(page.body.data.items).toEqual(
+      expect.arrayContaining(
+        expected.map(([name, minMonths]) =>
+          expect.objectContaining({ name, min_months: minMonths, is_active: true }),
+        ),
+      ),
+    );
+
+    const publicLevels = await supertest(app)
+      .get('/v1/master/experience-levels')
+      .set(auth(teacherToken))
+      .expect(200);
+    const publicNames = publicLevels.body.data.items.map((item: { name: string }) => item.name);
+
+    for (const [name] of expected) {
+      expect(publicNames).toContain(name);
+    }
+
+    const legacy = await supertest(app)
+      .get('/v1/admin/master/experience_level')
+      .query({ status: 'inactive', q: '2–5 years' })
+      .set(auth(adminToken))
+      .expect(200);
+    expect(legacy.body.data.items).toEqual([
+      expect.objectContaining({ name: '2–5 years', min_months: null, is_active: false }),
+    ]);
+
+    const missingStartOnReactivate = await supertest(app)
+      .put(`/v1/admin/master/experience_level/${legacy.body.data.items[0].id}`)
+      .set(auth(adminToken))
+      .send({ is_active: true })
+      .expect(400);
+    expect(missingStartOnReactivate.body.error).toMatchObject({
+      code: 'VALIDATION_ERROR',
+      fields: [expect.objectContaining({ field: 'min_months' })],
+    });
+  });
+
+  it('manages hiring types and experience levels and keeps requirement values in sync', async () => {
+    const hiringName = unique('Test Hiring');
+    const hiring = await supertest(app)
+      .post('/v1/admin/master/hiring_type')
+      .set(auth(adminToken))
+      .send({ name: hiringName, display_order: 60 })
+      .expect(201);
+    const hiringId = hiring.body.data.id as string;
+    createdIds.hiring_type.add(hiringId);
+
+    const experienceName = unique('Test Experience');
+    const experience = await supertest(app)
+      .post('/v1/admin/master/experience_level')
+      .set(auth(adminToken))
+      .send({ name: experienceName, display_order: 60, min_months: 720 })
+      .expect(201);
+    const experienceId = experience.body.data.id as string;
+    createdIds.experience_level.add(experienceId);
+
+    const missingStart = await supertest(app)
+      .post('/v1/admin/master/experience_level')
+      .set(auth(adminToken))
+      .send({ name: unique('Missing Start'), display_order: 70 })
+      .expect(400);
+    expect(missingStart.body.error).toMatchObject({
+      code: 'VALIDATION_ERROR',
+      fields: [expect.objectContaining({ field: 'min_months' })],
+    });
+
+    const duplicateStart = await supertest(app)
+      .post('/v1/admin/master/experience_level')
+      .set(auth(adminToken))
+      .send({ name: unique('Duplicate Start'), display_order: 70, min_months: 720 })
+      .expect(400);
+    expect(duplicateStart.body.error).toMatchObject({
+      code: 'VALIDATION_ERROR',
+      fields: [expect.objectContaining({ field: 'min_months' })],
+    });
+
+    const duplicateUpdate = await supertest(app)
+      .put(`/v1/admin/master/experience_level/${experienceId}`)
+      .set(auth(adminToken))
+      .send({ min_months: 0 })
+      .expect(400);
+    expect(duplicateUpdate.body.error).toMatchObject({
+      code: 'VALIDATION_ERROR',
+      fields: [expect.objectContaining({ field: 'min_months' })],
+    });
+
+    const publicHiring = await supertest(app)
+      .get('/v1/master/hiring-types')
+      .set(auth(teacherToken))
+      .expect(200);
+    expect(publicHiring.body.data.items).toContainEqual({ id: hiringId, name: hiringName });
+
+    const publicExperience = await supertest(app)
+      .get('/v1/master/experience-levels')
+      .set(auth(teacherToken))
+      .expect(200);
+    expect(publicExperience.body.data.items).toContainEqual({
+      id: experienceId,
+      name: experienceName,
+    });
+
+    const requirement = await db.requirements.create({
+      data: {
+        title: 'Master rename sync',
+        hiring_type: hiringName,
+        experience_required: experienceName,
+      },
+    });
+    createdRequirementIds.add(requirement.id);
+
+    const renamedHiring = `${hiringName} Renamed`;
+    await supertest(app)
+      .put(`/v1/admin/master/hiring_type/${hiringId}`)
+      .set(auth(adminToken))
+      .send({ name: renamedHiring, is_active: false })
+      .expect(200);
+
+    const renamedExperience = `${experienceName} Renamed`;
+    await supertest(app)
+      .put(`/v1/admin/master/experience_level/${experienceId}`)
+      .set(auth(adminToken))
+      .send({ name: renamedExperience, is_active: false })
+      .expect(200);
+
+    const stored = await db.requirements.findUniqueOrThrow({
+      where: { id: requirement.id },
+      select: { hiring_type: true, experience_required: true },
+    });
+    expect(stored).toEqual({
+      hiring_type: renamedHiring,
+      experience_required: renamedExperience,
+    });
+
+    const hiddenHiring = await supertest(app)
+      .get('/v1/master/hiring-types')
+      .set(auth(teacherToken))
+      .expect(200);
+    expect(hiddenHiring.body.data.items.some((item: { id: string }) => item.id === hiringId)).toBe(
+      false,
+    );
+
+    const hiddenExperience = await supertest(app)
+      .get('/v1/master/experience-levels')
+      .set(auth(teacherToken))
+      .expect(200);
+    expect(
+      hiddenExperience.body.data.items.some((item: { id: string }) => item.id === experienceId),
+    ).toBe(false);
+
+    const adminPage = await supertest(app)
+      .get('/v1/admin/master/hiring_type')
+      .query({ status: 'inactive', q: renamedHiring })
+      .set(auth(adminToken))
+      .expect(200);
+    expect(adminPage.body.data.items).toEqual([
+      expect.objectContaining({ id: hiringId, name: renamedHiring, is_active: false }),
+    ]);
+
+    const adminExperiencePage = await supertest(app)
+      .get('/v1/admin/master/experience_level')
+      .query({ status: 'inactive', q: renamedExperience })
+      .set(auth(adminToken))
+      .expect(200);
+    expect(adminExperiencePage.body.data.items).toEqual([
+      expect.objectContaining({
+        id: experienceId,
+        name: renamedExperience,
+        min_months: 720,
+        is_active: false,
+      }),
+    ]);
   });
 
   it('creates, updates, deactivates and hides a master value', async () => {

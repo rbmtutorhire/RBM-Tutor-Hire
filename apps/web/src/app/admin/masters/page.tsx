@@ -49,6 +49,7 @@ interface FormSnapshot {
   isActive: boolean;
   stateId: string;
   category: string;
+  minMonths: string;
   isLaunched: boolean;
 }
 
@@ -58,6 +59,8 @@ const PAGE_SIZES = [25, 50, 100] as const;
 const tabs: { key: MasterTab; label: string }[] = [
   { key: 'board', label: 'Boards' },
   { key: 'school_type', label: 'School types' },
+  { key: 'hiring_type', label: 'Hiring types' },
+  { key: 'experience_level', label: 'Experience levels' },
   { key: 'state', label: 'States' },
   { key: 'district', label: 'Districts' },
   { key: 'class', label: 'Classes' },
@@ -69,6 +72,8 @@ const tabs: { key: MasterTab; label: string }[] = [
 const tabLabels: Record<MasterTab, string> = {
   board: 'board',
   school_type: 'school type',
+  hiring_type: 'hiring type',
+  experience_level: 'experience level',
   state: 'state',
   district: 'district',
   class: 'class',
@@ -88,6 +93,8 @@ const statusOptions: { value: AdminMasterStatus; label: string }[] = [
 const nameExamples: Record<MasterTab, string> = {
   board: 'e.g. Central Board',
   school_type: 'e.g. CBSE',
+  hiring_type: 'e.g. Full time',
+  experience_level: 'e.g. 2–3 years',
   state: 'e.g. Delhi',
   district: 'e.g. New Delhi',
   class: 'e.g. Class 10',
@@ -543,7 +550,7 @@ function MasterList({
   onToggle: (item: AdminMasterItem) => void;
   onToggleLaunched?: (item: AdminMasterItem) => void;
 }) {
-  const hasContext = activeType === 'district' || activeType === 'qualification';
+  const hasContext = activeType === 'district' || activeType === 'qualification' || activeType === 'experience_level';
 
   if (items.length === 0) {
     if (isBeyondLast) {
@@ -631,6 +638,10 @@ function MasterList({
                           <div>{stateNames.get(item.state_id ?? '') ?? 'Unknown state'}</div>
                           <LaunchedBadge launched={item.is_launched === true} />
                         </div>
+                      ) : activeType === 'experience_level' ? (
+                        item.min_months === null || item.min_months === undefined
+                          ? 'No starting month'
+                          : `Starts at ${item.min_months} months`
                       ) : (
                         (item.category ?? 'No category')
                       )}
@@ -661,7 +672,12 @@ function MasterList({
       <div className="space-y-2 lg:hidden">
         {items.map((item) => {
           const busy = busyItemId === item.id;
-          const context = item.category ?? 'No category';
+          const context =
+            activeType === 'qualification'
+              ? (item.category ?? 'No category')
+              : item.min_months === null || item.min_months === undefined
+                ? 'No starting month'
+                : `Starts at ${item.min_months} months`;
 
           return (
             <div
@@ -1051,6 +1067,7 @@ function AdminMastersContent() {
   const [isActive, setIsActive] = useState(true);
   const [formStateId, setFormStateId] = useState('');
   const [formCategory, setFormCategory] = useState('');
+  const [formMinMonths, setFormMinMonths] = useState('');
   const [formLaunched, setFormLaunched] = useState(false);
   const [mappingClassId, setMappingClassId] = useState('');
   const [mappingSubjectId, setMappingSubjectId] = useState('');
@@ -1064,6 +1081,7 @@ function AdminMastersContent() {
       isActive !== formBaseline.isActive ||
       formStateId !== formBaseline.stateId ||
       formCategory !== formBaseline.category ||
+      formMinMonths !== formBaseline.minMonths ||
       formLaunched !== formBaseline.isLaunched);
 
   useEffect(() => {
@@ -1171,6 +1189,7 @@ function AdminMastersContent() {
     setIsActive(true);
     setFormStateId('');
     setFormCategory('');
+    setFormMinMonths('');
     setMappingClassId('');
     setMappingSubjectId('');
     setFormErrors({});
@@ -1462,6 +1481,7 @@ function AdminMastersContent() {
       isActive: true,
       stateId: '',
       category: '',
+      minMonths: '',
       isLaunched: false,
     };
 
@@ -1471,6 +1491,7 @@ function AdminMastersContent() {
     setIsActive(snapshot.isActive);
     setFormStateId(snapshot.stateId);
     setFormCategory(snapshot.category);
+    setFormMinMonths(snapshot.minMonths);
     setFormLaunched(snapshot.isLaunched);
     setFormErrors({});
     setFormBaseline(snapshot);
@@ -1485,6 +1506,8 @@ function AdminMastersContent() {
       isActive: item.is_active,
       stateId: item.state_id ?? '',
       category: item.category ?? '',
+      minMonths:
+        item.min_months === null || item.min_months === undefined ? '' : String(item.min_months),
       isLaunched: item.is_launched ?? false,
     };
 
@@ -1494,6 +1517,7 @@ function AdminMastersContent() {
     setIsActive(snapshot.isActive);
     setFormStateId(snapshot.stateId);
     setFormCategory(snapshot.category);
+    setFormMinMonths(snapshot.minMonths);
     setFormLaunched(snapshot.isLaunched);
     setFormErrors({});
     setFormBaseline(snapshot);
@@ -1508,6 +1532,7 @@ function AdminMastersContent() {
     setIsActive(true);
     setFormStateId('');
     setFormCategory('');
+    setFormMinMonths('');
     setFormLaunched(false);
     setFormErrors({});
     setFormBaseline(null);
@@ -1579,6 +1604,30 @@ function AdminMastersContent() {
       next.category = 'Enter the qualification category.';
     }
 
+    let minMonths: number | undefined;
+
+    if (activeType === 'experience_level') {
+      const rawMinMonths = formMinMonths.trim();
+
+      if (rawMinMonths === '') {
+        if (editingId === null || isActive) {
+          next.min_months = 'Enter the starting month. Use 0 for less than one year.';
+        }
+      } else {
+        const parsedMinMonths = Number(rawMinMonths);
+
+        if (
+          !Number.isInteger(parsedMinMonths) ||
+          parsedMinMonths < 0 ||
+          parsedMinMonths > 1200
+        ) {
+          next.min_months = 'Enter a whole number of months from 0 to 1200.';
+        } else {
+          minMonths = parsedMinMonths;
+        }
+      }
+    }
+
     const order = Number(displayOrder);
 
     if (!Number.isInteger(order) || order < 0 || order > 10000) {
@@ -1603,6 +1652,9 @@ function AdminMastersContent() {
           is_active: isActive,
           ...(activeType === 'district' ? { state_id: formStateId, is_launched: formLaunched } : {}),
           ...(activeType === 'qualification' ? { category: formCategory.trim() } : {}),
+          ...(activeType === 'experience_level' && minMonths !== undefined
+            ? { min_months: minMonths }
+            : {}),
         },
       });
       showSuccess(
@@ -2145,6 +2197,23 @@ function AdminMastersContent() {
                             value={formCategory}
                             onChange={(event) => setFormCategory(event.target.value)}
                             placeholder="e.g. Graduation"
+                          />
+                        </FormField>
+                      ) : null}
+
+                      {activeType === 'experience_level' ? (
+                        <FormField
+                          id="master-min-months"
+                          label="Starts at (months)"
+                          error={formErrors.min_months}
+                          hint="The next higher start ends this band. Use 0 for less than one year."
+                          className="lg:col-span-2"
+                        >
+                          <Input
+                            inputMode="numeric"
+                            value={formMinMonths}
+                            onChange={(event) => setFormMinMonths(event.target.value)}
+                            placeholder="e.g. 24"
                           />
                         </FormField>
                       ) : null}

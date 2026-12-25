@@ -3,6 +3,7 @@ const teacherOnboardingPaths = new Set([
   '/teacher/documents',
   '/teacher/agreement',
   '/teacher/mobile',
+  '/teacher/notifications',
 ]);
 
 export function isOnboardingExempt(
@@ -25,5 +26,5 @@ export function isOnboardingExempt(
     return teacherOnboardingPaths.has(pathname);
   }
 
-  return pathname === '/school/profile';
+  return pathname === '/school/profile' || pathname === '/school/notifications';
 }

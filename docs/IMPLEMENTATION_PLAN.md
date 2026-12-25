@@ -1,14 +1,14 @@
 # Implementation Plan
 
-Version: Final v1.6 (2026-12-06)
+Version: Final v1.9 (2026-12-26)
 
 | Field | Value |
 | --- | --- |
 | Status | Delivery plan. Not a contract. Adds no route, field, permission, screen or template. |
-| Scope | Phase 1 implementation for a solo developer using vertical slices. |
+| Scope | Phase 1 implementation for a solo developer using vertical slices, plus the dynamic admin RBAC/audit/inbox slices. |
 | Target | 10-week MVP candidate and 14-week production launch. |
 | Authority | `docs/API.md` owns routes and errors. `docs/SCREENS.md` owns screens. `docs/UI_DESIGN.md` owns visual rules. `docs/TECHNOLOGY.md` owns the stack. |
-| Derived from | `docs/PRD.md` v1.5; `docs/SCREENS.md` v1.7; `docs/UI_DESIGN.md` v1.6; `docs/API.md` v1.5; `docs/PERMISSIONS.md` v1.7; `docs/PIPELINE.md` v1.2; `docs/JOBS.md` v1.4; `docs/MESSAGES.md` v1.4; `docs/SCHEMA.md` v1.6; `docs/DECISIONS.md` v1.7; `docs/TECHNOLOGY.md` v1.0. |
+| Derived from | `docs/PRD.md` v1.7; `docs/SCREENS.md` v2.6; `docs/UI_DESIGN.md` v2.2; `docs/API.md` v1.14; `docs/PERMISSIONS.md` v1.14; `docs/PIPELINE.md` v1.5; `docs/JOBS.md` v1.8; `docs/MESSAGES.md` v1.11; `docs/SCHEMA.md` v1.14; `docs/DECISIONS.md` v1.13; `docs/TECHNOLOGY.md` v1.6; `docs/ADMIN_SOP.md` v1.8. |
 | Contract artifacts | OpenAPI 3.1 and a Postman collection, both derived from the Markdown contract and checked in CI. |
 
 ## 0. How to use this plan
@@ -38,14 +38,14 @@ Version: Final v1.6 (2026-12-06)
 
 ### 0.3 Capacity check
 
-The 125-endpoint-id contract (124 live), screen inventory, 38 tables, 22 template keys, 47 error codes and 14-week launch are a large solo scope. The 10-week MVP is a working core-loop candidate, not a public launch. The 14-week launch is achievable only with frozen scope, early external approvals and a strict cut line. If the launch date is fixed and the scope is not cut, add capacity or extend the plan.
+The 157-endpoint-id contract (156 live), screen inventory, 46 tables, 25 template keys, 101 error codes (97 active, 4 inactive) and 14-week launch are a large solo scope. The 10-week MVP is a working core-loop candidate, not a public launch. The 14-week launch is achievable only with frozen scope, early external approvals and a strict cut line. If the launch date is fixed and the scope is not cut, add capacity or extend the plan.
 
 ### 0.4 MVP and launch definitions
 
 | Milestone | Definition |
 | --- | --- |
 | MVP candidate, end of Week 10 | Auth, teacher onboarding and approval, school onboarding, requirements, admin sourcing, teacher response, school pipeline, joined, basic commissions and invoices, in-app notifications, jobs and health. Internal UAT can start. |
-| Production launch, end of Week 14 | All 124 live operations implemented, all required screens, OpenAPI and Postman suites green, accessibility and load checks passed, restore drill passed, alerts and runbooks active, launch signed off. |
+| Production launch, end of Week 14 | All 156 live operations implemented, all required screens, OpenAPI and Postman suites green, accessibility and load checks passed, restore drill passed, alerts and runbooks active, launch signed off. |
 
 ### 0.5 Cut line
 
@@ -62,9 +62,9 @@ Do not cut:
 - Auth, OTP, ban or role enforcement.
 - School scope or privacy projections.
 - Money correctness, invoice numbering or idempotency.
-- Migrations S-07 and S-08.
+- Migrations S-07 and S-08 (the notification-management migration includes S-08).
 - Backups, restore drill or health checks.
-- Notification fallback or webhook dedupe.
+- Notification delivery gates, role channel settings or webhook dedupe.
 - Accessibility basics.
 - Secret handling or transport security.
 
@@ -106,12 +106,12 @@ Each slice delivers a working journey through database, API, UI and tests.
 ### 1.4 No fake surfaces
 
 - No sourced-pool screen.
-- No failed-notification redelivery screen.
-- No settings screen.
+- No bulk retry, WhatsApp retry or in-app retry screen; only the contracted 10.10 redacted delivery log and same-row email retry 10.11.
+- No generic settings screen beyond notification channel settings 10.8-10.9.
 - No admin agreement reader.
 - No teacher create, delete or role-change screen.
 - No document download.
-- No unread badge.
+- No fabricated unread badge; the bell badge uses server `unread_count` only (10.1).
 - No drag-and-drop pipeline.
 - No dashboard totals that are not composed from real API data.
 
@@ -142,11 +142,11 @@ Each slice delivers a working journey through database, API, UI and tests.
 | 3 | Auth hardening | OTP verify/resend, lockout, auth rate limits, email outbox templates and ban/session revocation. Add auth negative and retention tests. | OTP limits are Postgres-backed; five failures locks; ban revokes all sessions; auth emails are queued |
 | 4 | Teacher slice | Master data reads. Teacher base, domain, locations, documents, complete and agreement read/accept. Admin teacher list, detail, approve, reject, strike and correction. Build teacher profile, documents and agreement screens; admin approvals and teacher detail. | Teacher reaches `pending`; admin approves and rejects; documents use presigned upload; agreement records exact terms and rate; no teacher contact leaks to schools |
 | 5 | School and requirements | School onboarding, verified contacts, optional documents, draft/publish requirements. Admin school list, detail, verification history, preview, block and unblock. Build school wizard, requirements, draft/publish and verification states; admin schools and requirements. | School reaches `pending` after verified contacts; admin verifies or rejects; drafts stay private; publish requires approval; blocked school reads stay open and marketplace writes are refused |
-| 6 | Sourcing and pipeline | Admin send request with short code, expiry and row reuse. Teacher YES/NO. Send to school, school pipeline, select/reject, schedule, interview, no-show, final select, mark joined, resync, messages and seen. Build teacher requests; school pipeline; admin kanban. | Duplicate is `409 ALREADY_REQUESTED`; cross-school access is `404`; joined creates one commission; no school contact data appears |
+| 6 | Sourcing and pipeline | Admin send request with short code and expiry; never resend an existing `(requirement, teacher)` pair. Teacher YES/NO. Send to school, school pipeline, select/reject, schedule, interview, no-show, final select, mark joined, resync, messages and seen. Build teacher requests; school pipeline; admin kanban. | Duplicate is `409 ALREADY_REQUESTED`; cross-school access is `404`; joined creates one commission; no school contact data appears |
 | 7 | Money core | Commission list/detail, first salary, retention, confirm. Invoice create, list, detail, cancel, mark paid. Teacher commissions/invoices. Mark teacher left and cancel commission. Build admin and teacher money screens. | Concurrent invoice creation returns one number; cancel invoice returns commission to `confirmed`; paid invoice cannot cancel |
 | 8 | Money edges and admin | Complete money edge cases, admin money lists and remaining admin screens. Build notification history and admin template screen. | Money edge tests pass; admin screens complete; no school money surface |
 | 9 | Notifications and ops | Outbox insert/drain, template registry read/create/update, in-app history, WhatsApp webhook, daily/hourly jobs, health readiness. Add auth-token/session cleanup. | Provider failure leaves business writes committed; S-08 lease recovers; duplicate webhook is a no-op; jobs double-run safely |
-| 10 | MVP freeze and UAT | Contract tests for all 124 live operations; Playwright critical journeys; axe checks. Freeze MVP. | Core loop frozen; contract suite green; UAT starts; P0 defects closed |
+| 10 | MVP freeze and UAT | Contract tests for all 156 live operations; Playwright critical journeys; axe checks. Freeze MVP. | Core loop frozen; contract suite green; UAT starts; P0 defects closed |
 | 11 | UI and admin completion | Complete admin dashboard, master data, terms and remaining UI states. Close P1 defects. | Required screens complete; no critical axe violation; P0/P1 defects closed |
 | 12 | Hardening | Security tests: IDOR, school scope, upload authorization, secret leakage, webhook signature and auth/OTP limits. Load smoke. Backup and restore drill. Staging UAT. | Security checks pass; load smoke meets targets; restore drill passes; UAT sign-off or dated defect list |
 | 13 | Launch rehearsal | Production-like deployment, rollback, migration check, smoke tests and runbooks. Confirm DNS, SSL, alerts and on-call. Final content and legal review. | Deployment and rollback rehearsed; alerts fire; runbooks reviewed; launch go/no-go |
@@ -251,12 +251,12 @@ Deliverables:
 
 - Send request.
 - Short code and 48-hour expiry.
-- Row reuse for rejected or expired rows.
+- Strict single-request rule: any existing `(requirement, teacher)` row, regardless of status, returns `ALREADY_REQUESTED`.
 - Admin request list.
 - Teacher request list, detail and response.
 - Teacher and admin screens.
 
-Gate: send gates pass; duplicate live request is `409`; teacher can answer once; expiry boundary is tested.
+Gate: send gates pass; any duplicate request for the pair is `409 ALREADY_REQUESTED`; teacher can answer once; expiry boundary is tested.
 
 ### 4.6 S5 School pipeline and joined
 
@@ -295,27 +295,28 @@ Gate: invoice numbering is concurrency-safe; cancel invoice returns commission t
 
 ### 4.8 S7 Notifications and operations
 
-Screens: `SCR-T-12`, `SCR-S-11`, `SCR-A-22`, `SCR-A-17`.
+Screens: `SCR-T-12`, `SCR-S-11`, `SCR-A-22`, `SCR-A-17`, `SCR-A-24`, `SCR-A-25`.
 
-Endpoints: 10.1-10.6, 88-93.
+Endpoints: 10.1-10.11, 88-93.
 
 Deliverables:
 
-- Outbox insert and drain.
+- Outbox insert and drain with role channel settings, protected-key bypass and disabled-row cancellation.
 - Template registry.
-- In-app history.
+- In-app history, redacted admin delivery log and same-row email-only retry.
+- Admin role channel settings and delivery-failures screens.
 - WhatsApp webhook.
 - Daily and hourly jobs.
 - Readiness and job health.
 - Notification history and template screens.
 
-Gate: provider failure does not roll back business writes; claim lease recovers; webhook duplicates are no-ops; jobs double-run safely.
+Gate: provider failure does not roll back business writes; claim lease recovers; webhook duplicates are no-ops; jobs double-run safely; no automatic cross-channel fallback; admin log never exposes `to_address`, `payload` or provider bodies.
 
 ### 4.9 S8 Hardening and launch
 
 Screens: all.
 
-Endpoints: all 124 live (endpoint 23 reserved).
+Endpoints: all 156 live (endpoint 23 reserved).
 
 Deliverables:
 
@@ -328,6 +329,26 @@ Deliverables:
 - Runbooks and launch checklist.
 
 Gate: all launch checklist items pass or have a signed exception.
+
+### 4.10 S9 Dynamic admin RBAC, Team & Access, audit and inbox
+
+Screens: `SCR-A-27` Team & Access members, `SCR-A-28` Roles & permissions, `SCR-A-29` Audit log, `SCR-A-12` Admin inbox, plus permission-aware admin shell/dashboard and `SCR-AUTH-07` forced password change.
+
+Endpoints: 139-157 (Team & Access 139-153, audit 154-155, admin inbox 156-157), plus 4.2/4.14 forced-change behavior and `GET /v1/auth/session` permission projection.
+
+Delivered in ordered phases:
+
+| Phase | Scope | Status |
+| --- | --- | --- |
+| 0 | Contracts, schema/migration `20261226100000_admin_rbac_audit`, docs synchronization (`API.md` v1.14, `SCHEMA.md` v1.14, `PERMISSIONS.md` v1.14, `SCREENS.md` v2.6, `DECISIONS.md` v1.13, `UI_DESIGN.md` v2.2, `JOBS.md` v1.8, `MESSAGES.md` v1.11, `ADMIN_SOP.md` v1.8, `TECHNOLOGY.md` v1.6, `API_ERROR_SPECIFICATION.md` v2.14, `PRD.md` v1.7, `PIPELINE.md` v1.5, `BUSINESS_RULES.md` v1.4) | Complete |
+| 1 | Shared RBAC/audit contracts; Prisma migration; Owner/Admin seeds and backfill; JWT `av`; `must_change_password`; dynamic guards; invite/direct member lifecycle; role CRUD/archive/restore; audit service, fallback middleware and sensitive-read audits; admin inbox shared seen state; audit retention in daily job; API/contract tests | Complete and verified (contracts 46 tests, API 214 tests, typecheck, lint) |
+| 2 | Team & Access members `SCR-A-27` and Roles & permissions `SCR-A-28` UI; permission-aware admin shell/nav/dashboard; forced password change screen; audit log UI `SCR-A-29`; admin inbox UI `SCR-A-12`; admin notifications under dynamic permissions; WhatsApp Marketing permission handling | Not started |
+| 3 | Full audit coverage final review and Audit Log UI acceptance at 360/390/768/1024/1440 px and 200% zoom | Complete |
+| 4 | Admin notification screens under dynamic page permissions (`templates`, `channel_settings`, `email_delivery`, `delivery_failures`, `admin_notifications`) | Not started |
+| 5 | Admin messages inbox UI/product acceptance, explicit mark-seen and shared unread state | Complete |
+| 6 | WhatsApp permission handling on `/admin/whatsapp` and module APIs, then full verification (`pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build`, E2E) | Not started |
+
+Gate: existing admins are forced to sign in again after rollout; Owner backfill via `ADMIN_OWNER_EMAIL`/`admin:assign-owner` works; last-active-Owner and self-action guards hold; built-in Admin editing is Owner-only; custom roles with no page permission are rejected; pending-only admins see non-pending teachers as `404`; forced-change admins get `403 PASSWORD_CHANGE_REQUIRED` outside 4.2/4.14; stale sessions get `401 AUTH_INVALID`; audit rows redact secrets and purge after 2 years; admin inbox requires `admin_messages` and shares admin unread state without changing pipeline state.
 
 ## 5. Work breakdown
 
@@ -408,7 +429,7 @@ Sizes are S, M or L. They are relative, not calendar promises.
 | SRC-03 | Implement teacher request list and detail | M | SRC-01 | 5 |
 | SRC-04 | Implement teacher YES and NO response | M | SRC-03 | 5 |
 | SRC-05 | Build teacher requests, detail and admin send screens | L | FND-11, SRC-01, SRC-03 | 5 |
-| SRC-06 | Add send gates, reuse and 48-hour tests | M | SRC-01, SRC-04 | 5 |
+| SRC-06 | Add send gates, no-resend and 48-hour tests | M | SRC-01, SRC-04 | 5 |
 
 ### 5.6 Pipeline and joined
 
@@ -442,7 +463,7 @@ Sizes are S, M or L. They are relative, not calendar promises.
 | ID | Task | Size | Depends | Week |
 | --- | --- | --- | --- | --- |
 | NOT-01 | Implement outbox insert and template lookup | M | FND-05 | 8 |
-| NOT-02 | Implement drain, claim lease and fallback | L | NOT-01 | 8 |
+| NOT-02 | Implement drain, claim lease, role channel gate and disabled-row cancellation | L | NOT-01 | 8 |
 | NOT-03 | Implement WhatsApp webhook verification and events | L | NOT-02 | 8 |
 | NOT-04 | Implement in-app notification history | S | NOT-01 | 8 |
 | NOT-05 | Implement template registry read, create and update | M | NOT-01 | 8 |
@@ -450,12 +471,13 @@ Sizes are S, M or L. They are relative, not calendar promises.
 | NOT-07 | Implement readiness and job health | M | NOT-06 | 8 |
 | NOT-08 | Build notification history and template screens | L | FND-11, NOT-04, NOT-05 | 8 |
 | NOT-09 | Add outbox, webhook, job and health tests | L | NOT-02, NOT-03, NOT-06 | 8 |
+| NOT-10 | Implement admin notification settings, redacted delivery log and email retry | L | NOT-01, NOT-05 | 8 |
 
 ### 5.9 Hardening and launch
 
 | ID | Task | Size | Depends | Week |
 | --- | --- | --- | --- | --- |
-| HRD-01 | Complete contract tests for all 124 live operations | L | All slices | 10 |
+| HRD-01 | Complete contract tests for all 156 live operations | L | All slices | 10 |
 | HRD-02 | Add Playwright critical journeys | L | All slices | 9 |
 | HRD-03 | Add axe checks to core forms and tables | M | HRD-02 | 9 |
 | HRD-04 | Add security tests for IDOR, scope, upload, secrets and webhook | L | All slices | 10 |
@@ -474,7 +496,7 @@ Sizes are S, M or L. They are relative, not calendar promises.
 - Path: `contracts/openapi/rbm.v1.yaml`.
 - Version: OpenAPI 3.1.
 - Authority: `docs/API.md` remains the human contract.
-- Scope: all 124 live operations (endpoint 23 reserved), security schemes, envelopes, error codes, examples and pagination.
+- Scope: all 156 live operations (endpoint 23 reserved), security schemes, envelopes, error codes, examples and pagination.
 - Check: lint, schema validation and a diff check in CI.
 - Rule: a route change updates the Markdown contract and OpenAPI in the same pull request.
 - Rule: no undocumented route is allowed in implementation.
@@ -578,7 +600,7 @@ Sizes are S, M or L. They are relative, not calendar promises.
 
 ### 8.3 Before launch
 
-- All 124 live operations contract-tested.
+- All 156 live operations contract-tested.
 - Full Postman collection green on staging.
 - Playwright critical journeys green.
 - Axe checks green on core flows.
@@ -595,7 +617,7 @@ Sizes are S, M or L. They are relative, not calendar promises.
 | Gate | Decision or blocker | Needed by | Action if unresolved |
 | --- | --- | --- | --- |
 | G-01 | O2 ban duration | Week 1 | Use a documented staging default; do not launch without a value |
-| G-02 | O4 Meta template approval | Week 0 submission; Week 10 launch check | Keep WhatsApp templates `draft`; use email fallback |
+| G-02 | O4 Meta template approval | Week 0 submission; Week 10 launch check | Keep WhatsApp templates `draft` and skip that channel; no automatic fallback, separate email row only if enabled and present |
 | G-03 | O5 domain and DNS owner | Week 0; Week 13 launch check | Staging only; do not launch |
 | G-04 | O6 privacy and terms review | Week 13 | Do not launch public sign-up |
 | G-05 | D2 GST and TDS | Before first real invoice | Keep `tax_treatment` null; do not claim tax compliance |
@@ -604,7 +626,7 @@ Sizes are S, M or L. They are relative, not calendar promises.
 | G-08 | OTP verified-recipient gate | Before Week 2 OTP UI | Do not silently bypass; resolve or block OTP launch |
 | G-09 | In-app OTP exposure | Before Week 10 notifications | Do not ship an OTP in in-app history |
 | G-10 | `salary_confirmed` true-only guard | Before Week 7 | Follow the API as written; flag the missing guard |
-| G-11 | Failed-notification surface | Before Week 10 | Do not build; use logs and health |
+| G-11 | Failed-notification surface | Resolved by approved notification management | Build 10.10 redacted log and 10.11 email-only same-row retry; no bulk, WhatsApp or in-app retry |
 | G-12 | Brand assets | Week 1 | Use the placeholder wordmark and monogram |
 | G-13 | `school_verification_result` entity ref | Before Week 10 | Do not invent an id; resolve or skip the template |
 | G-14 | 8.12 requirement-open recheck | Before Week 6 | Follow the API; do not add a check |
@@ -616,17 +638,17 @@ Sizes are S, M or L. They are relative, not calendar promises.
 | G-20 | Prisma and ARM64 compatibility | Week 1 | Do not promote an x64 artifact |
 | G-21 | Auth email deliverability | Week 2 | Use Resend SMTP and verify the domain |
 | G-22 | PITR budget | Week 10 | Launch with daily backups and a tested restore; record the RPO |
-| G-23 | Meta template copy approval | Week 0 to Week 10 | Keep drafts; use email fallback |
+| G-23 | Meta template copy approval | Week 0 to Week 10 | Keep drafts and skip WhatsApp; no automatic fallback |
 | G-24 | Accessibility audit | Week 9 to Week 10 | Do not claim WCAG compliance without evidence |
 
 ## 10. Launch checklist
 
 ### 10.1 Contract and data
 
-- [ ] All 124 live operations implemented; endpoint 23 is reserved.
-- [ ] 47 error codes accounted for; no retired code thrown.
-- [ ] 38 tables and S-07/S-08 migrations applied.
-- [ ] 22 template keys and 50 seeded rows accounted for.
+- [ ] All 156 live operations implemented; endpoint 23 is reserved.
+- [ ] 101 error codes accounted for; no inactive code thrown.
+- [ ] 46 tables and S-07/S-08 migrations applied (S-08 included in the notification-management migration; admin RBAC/audit adds the latest tables).
+- [ ] 25 template keys and 56 seeded rows accounted for.
 - [ ] OpenAPI matches `docs/API.md`.
 - [ ] Postman collection matches the contract.
 - [ ] No undocumented route.
@@ -658,8 +680,9 @@ Sizes are S, M or L. They are relative, not calendar promises.
 ### 10.4 Notifications and jobs
 
 - [ ] Provider failure does not roll back business writes.
-- [ ] Email fallback works.
-- [ ] WhatsApp templates are approved or remain draft with fallback.
+- [ ] Role channel settings gate delivery; protected keys ignore them; no automatic cross-channel fallback.
+- [ ] Disabled pending rows cancel with `Channel disabled for role.`; WhatsApp templates remain draft and are skipped.
+- [ ] Admin log is redacted and email-only same-row retry works; non-email/ineligible rows return `409 NOTIFICATION_NOT_RETRYABLE`.
 - [ ] Webhook duplicates are no-ops.
 - [ ] Inbound YES and NO only affect `sent` rows.
 - [ ] Claim lease recovers.
@@ -696,7 +719,7 @@ Sizes are S, M or L. They are relative, not calendar promises.
 | Risk | Impact | Mitigation |
 | --- | --- | --- |
 | Solo capacity is below the 14-week scope | Delay or quality loss | Freeze scope, use the cut line, add capacity if the date is fixed |
-| External approvals arrive late | WhatsApp and launch blocked | Submit Meta templates in Week 0; keep email fallback; track O4 |
+| External approvals arrive late | WhatsApp and launch blocked | Submit Meta templates in Week 0; keep WhatsApp rows draft/skipped; no automatic fallback; track O4 |
 | D2 stays open | First real invoice blocked | Keep `tax_treatment` null; separate billing record from tax invoice |
 | Replacement commission conflict | Wrong money outcome | Gate G-06 before money slice; do not guess |
 | OTP gate or in-app exposure unresolved | Security and privacy defect | Gate G-08 and G-09; block launch if unresolved |
@@ -716,29 +739,32 @@ Sizes are S, M or L. They are relative, not calendar promises.
 
 | Document | Version | Role |
 | --- | --- | --- |
-| `docs/IMPLEMENTATION_PLAN.md` | v1.6 | This delivery plan |
-| `docs/SCREENS.md` | v1.7 | Screen inventory and states |
-| `docs/UI_DESIGN.md` | v1.6 | Visual system and components |
-| `docs/API.md` | v1.5 (125 endpoint ids; 124 live) | Routes, guards, payloads and errors |
-| `docs/PERMISSIONS.md` | v1.7 | Role scopes and projections |
-| `docs/PIPELINE.md` | v1.2 | Pipeline states and transitions |
-| `docs/JOBS.md` | v1.4 | Jobs, outbox, webhook and health |
-| `docs/MESSAGES.md` | v1.4 | Templates and channel rules |
-| `docs/SCHEMA.md` | v1.6 | v9 baseline schema and gaps |
-| `docs/TECHNOLOGY.md` | v1.0 | Approved stack and deployment blueprint |
-| `docs/DECISIONS.md` | v1.7 | Decision register |
-| `docs/PRD.md` | v1.5 | Product requirements |
-| `docs/API_ERROR_SPECIFICATION.md` | v2.7 | Envelope and error registry |
+| `docs/IMPLEMENTATION_PLAN.md` | v1.9 | This delivery plan |
+| `docs/SCREENS.md` | v2.6 | Screen inventory and states |
+| `docs/UI_DESIGN.md` | v2.2 | Visual system and components |
+| `docs/API.md` | v1.14 (157 endpoint ids; 156 live) | Routes, guards, payloads and errors |
+| `docs/PERMISSIONS.md` | v1.14 | Dynamic admin RBAC, role scopes and projections |
+| `docs/PIPELINE.md` | v1.5 | Pipeline states and transitions |
+| `docs/JOBS.md` | v1.8 | Jobs, outbox, webhook, audit retention and health |
+| `docs/MESSAGES.md` | v1.11 | Templates and channel rules (25 keys / 56 rows) |
+| `docs/SCHEMA.md` | v1.14 | v9 baseline and 46-table target schema |
+| `docs/TECHNOLOGY.md` | v1.6 | Approved stack and deployment blueprint |
+| `docs/DECISIONS.md` | v1.13 | Decision register |
+| `docs/PRD.md` | v1.7 | Product requirements |
 | `apps/api/prisma/migrations/0001_baseline/migration.sql` | v9 | Baseline schema |
 | `apps/api/prisma/seed.sql` | v8 | Template and reference data |
-| `docs/BUSINESS_RULES.md` | v1.2 | Pipeline, commission and strike rules |
-| `docs/ADMIN_SOP.md` | v1.2 | Operator remedies |
+| `docs/BUSINESS_RULES.md` | v1.4 | Pipeline, commission and strike rules |
+| `docs/ADMIN_SOP.md` | v1.8 | Operator remedies and Team & Access/audit/inbox operations |
+| `docs/API_ERROR_SPECIFICATION.md` | v2.14 | Envelope and 101-code registry (97 active, 4 inactive) |
 | `SYSTEM_ARCHITECTURE.md` | v1.1 | Superseded; historical only |
 
 ### 12.2 Change log
 
 | Version | Date | Change |
 | --- | --- | --- |
+| v1.9 (admin RBAC, Team & Access, audit and inbox phases) | 2026-12-26 | Added S9 slice 4.10 with phases 0-6, status (Phases 0-6 complete; lint, typecheck, tests and build pass) and gates; re-pinned API v1.14 (157/156), SCHEMA v1.14 (46 tables), PERMISSIONS v1.14, SCREENS v2.6, UI_DESIGN v2.2, JOBS v1.8, MESSAGES v1.11, DECISIONS v1.13, TECHNOLOGY v1.6, ADMIN_SOP v1.8 and error spec v2.14. |
+| v1.8 (strict single-request rule) | 2026-12-24 | 8.1 never reuses a `(requirement, teacher)` row; any repeat including rejected/expired returns `ALREADY_REQUESTED`; updated sourcing deliverables, gate and SRC-06. No route, field or code changed. |
+| v1.7 (notification management) | 2026-12-22 | Added S7 role settings, redacted delivery log and email-only retry; 132 endpoint ids (131 live), 39 tables, 23 template keys / 52 rows and 50 error codes; removed automatic fallback and closed the failed-notification surface gate. |
 | v1.6 (admin master filters) | 2026-12-06 | Added admin master filtering: server-side search/status/context, 50-row pagination, stable facets and grouped class-subject mappings; 125 endpoint ids (124 live). |
 | v1.5 (admin master data) | 2026-12-06 | Added admin-managed boards and school types, active/order flags on reference data, deactivate-only master writes and school board/type IDs; 123 endpoint ids (122 live), 38 tables. |
 | v1.4 (school verification) | 2026-12-06 | Added S3b school verification gate: verified contacts, optional documents, draft/publish requirements, critical-edit re-review and admin history; 120 operations, 35 tables, 22 templates. |

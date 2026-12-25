@@ -3,10 +3,15 @@ import { closeDb, getDb } from '../lib/db.js';
 
 const password = 'E2ePassword123!';
 const adminEmail = 'e2e-requests-admin@example.com';
+const limitedAdminEmail = 'e2e-requests-limited@example.com';
 const schoolEmail = 'e2e-requests-school@example.com';
 const teacherEmail = 'e2e-requests-teacher@example.com';
 
 const adminUserId = '10000000-0000-4000-8000-000000000001';
+const limitedAdminUserId = '10000000-0000-4000-8000-000000000010';
+const adminRoleId = '00000000-0000-4000-8000-000000000001';
+const limitedRoleId = '20000000-0000-4000-8000-000000000001';
+const limitedRoleName = 'E2E Dashboard Only';
 const schoolUserId = '10000000-0000-4000-8000-000000000002';
 const schoolId = '10000000-0000-4000-8000-000000000003';
 const teacherUserId = '10000000-0000-4000-8000-000000000004';
@@ -24,6 +29,8 @@ const requirementIds = {
   interview: '30000000-0000-4000-8000-000000000005',
   joined: '30000000-0000-4000-8000-000000000006',
   sendable: '30000000-0000-4000-8000-000000000007',
+  expired: '30000000-0000-4000-8000-000000000008',
+  closedBeforeReply: '30000000-0000-4000-8000-000000000009',
 } as const;
 
 const requestIds = {
@@ -33,7 +40,11 @@ const requestIds = {
   linked: '40000000-0000-4000-8000-000000000004',
   interview: '40000000-0000-4000-8000-000000000005',
   joined: '40000000-0000-4000-8000-000000000006',
+  expired: '40000000-0000-4000-8000-000000000007',
+  closedBeforeReply: '40000000-0000-4000-8000-000000000008',
 } as const;
+
+const allRequirementIds = Object.values(requirementIds);
 
 async function main(): Promise<void> {
   const db = getDb();
@@ -44,7 +55,10 @@ async function main(): Promise<void> {
     where: {
       OR: [
         { scope: 'auth.login.ip' },
-        { scope: 'auth.login.email', key: { in: [adminEmail, schoolEmail, teacherEmail] } },
+        {
+          scope: 'auth.login.email',
+          key: { in: [adminEmail, limitedAdminEmail, schoolEmail, teacherEmail] },
+        },
       ],
     },
   });
@@ -64,9 +78,14 @@ async function main(): Promise<void> {
     where: { id: adminUserId },
     create: {
       id: adminUserId,
+      full_name: 'E2E Requests Admin',
       email: adminEmail,
       mobile: '9000000011',
       role: 'admin',
+      admin_role_id: adminRoleId,
+      member_status: 'active',
+      must_change_password: false,
+      revoked_at: null,
       password_hash: passwordHash,
       email_verified_at: now,
       whatsapp_verified: true,
@@ -74,9 +93,66 @@ async function main(): Promise<void> {
       is_active: true,
     },
     update: {
+      full_name: 'E2E Requests Admin',
       email: adminEmail,
       mobile: '9000000011',
       role: 'admin',
+      admin_role_id: adminRoleId,
+      member_status: 'active',
+      must_change_password: false,
+      revoked_at: null,
+      password_hash: passwordHash,
+      email_verified_at: now,
+      whatsapp_verified: true,
+      account_status: 'active',
+      is_active: true,
+      failed_login_attempts: 0,
+      locked_until: null,
+    },
+  });
+
+  const limitedRole = await db.admin_roles.upsert({
+    where: { name: limitedRoleName },
+    create: {
+      id: limitedRoleId,
+      name: limitedRoleName,
+      description: 'E2E limited admin role with dashboard access only.',
+    },
+    update: { is_archived: false },
+    select: { id: true },
+  });
+  await db.admin_role_permissions.deleteMany({ where: { role_id: limitedRole.id } });
+  await db.admin_role_permissions.createMany({
+    data: [{ role_id: limitedRole.id, permission: 'dashboard' }],
+    skipDuplicates: true,
+  });
+  await db.users.upsert({
+    where: { id: limitedAdminUserId },
+    create: {
+      id: limitedAdminUserId,
+      full_name: 'E2E Requests Limited Admin',
+      email: limitedAdminEmail,
+      mobile: '9000000014',
+      role: 'admin',
+      admin_role_id: limitedRole.id,
+      member_status: 'active',
+      must_change_password: false,
+      revoked_at: null,
+      password_hash: passwordHash,
+      email_verified_at: now,
+      whatsapp_verified: true,
+      account_status: 'active',
+      is_active: true,
+    },
+    update: {
+      full_name: 'E2E Requests Limited Admin',
+      email: limitedAdminEmail,
+      mobile: '9000000014',
+      role: 'admin',
+      admin_role_id: limitedRole.id,
+      member_status: 'active',
+      must_change_password: false,
+      revoked_at: null,
       password_hash: passwordHash,
       email_verified_at: now,
       whatsapp_verified: true,
@@ -265,6 +341,12 @@ async function main(): Promise<void> {
     },
   });
 
+  await db.commissions.deleteMany({
+    where: {
+      OR: [{ requirement_id: { in: allRequirementIds } }, { teacher_id: teacherId }],
+    },
+  });
+  await db.teacher_strikes.deleteMany({ where: { teacher_id: teacherId } });
   await db.teacher_agreement_acceptances.deleteMany({ where: { teacher_id: teacherId } });
   await db.teacher_agreement_acceptances.create({
     data: {
@@ -277,12 +359,20 @@ async function main(): Promise<void> {
     },
   });
 
-  const allRequirementIds = Object.values(requirementIds);
-  const fixtureShortCodes = ['WAT234', 'NTR234', 'REJ234', 'LTR234', 'NTV234', 'JN2345'];
+  const fixtureShortCodes = [
+    'WAT234',
+    'NTR234',
+    'REJ234',
+    'LTR234',
+    'NTV234',
+    'JN2345',
+    'EXP234',
+    'CLS234',
+  ];
   await db.notification_logs.deleteMany({
     where: {
       OR: [
-        { user_id: { in: [adminUserId, teacherUserId] } },
+        { user_id: { in: [adminUserId, schoolUserId, teacherUserId] } },
         ...fixtureShortCodes.map((shortCode) => ({
           entity_ref: { startsWith: shortCode },
         })),
@@ -339,6 +429,18 @@ async function main(): Promise<void> {
       sourceCount: 0,
       open: true,
     },
+    {
+      id: requirementIds.expired,
+      title: 'E2E Requests Expired',
+      sourceCount: 1,
+      open: true,
+    },
+    {
+      id: requirementIds.closedBeforeReply,
+      title: 'E2E Requests Closed Before Reply',
+      sourceCount: 1,
+      open: true,
+    },
   ];
 
   for (const requirement of requirements) {
@@ -353,7 +455,7 @@ async function main(): Promise<void> {
         district_id: districtId,
         pincode: '110099',
         address: 'E2E Requests Address',
-        experience_required: '2 years',
+        experience_required: '2–5 years',
         salary_min: 30000,
         salary_max: 45000,
         hiring_type: 'Full time',
@@ -370,7 +472,7 @@ async function main(): Promise<void> {
         district_id: districtId,
         pincode: '110099',
         address: 'E2E Requests Address',
-        experience_required: '2 years',
+        experience_required: '2–5 years',
         salary_min: 30000,
         salary_max: 45000,
         hiring_type: 'Full time',
@@ -453,6 +555,272 @@ async function main(): Promise<void> {
         salary_amount: 45000,
         short_code: 'JN2345',
         created_at: new Date(now.getTime() - 10 * 60 * 60 * 1000),
+      },
+      {
+        id: requestIds.expired,
+        requirement_id: requirementIds.expired,
+        teacher_id: teacherId,
+        status: 'expired',
+        expires_at: new Date(now.getTime() - 6 * 60 * 60 * 1000),
+        short_code: 'EXP234',
+        created_at: new Date(now.getTime() - 54 * 60 * 60 * 1000),
+      },
+      {
+        id: requestIds.closedBeforeReply,
+        requirement_id: requirementIds.closedBeforeReply,
+        teacher_id: teacherId,
+        status: 'rejected',
+        reason: 'Requirement withdrawn by school',
+        reason_source: 'school',
+        rejected_at: new Date(now.getTime() - 4 * 60 * 60 * 1000),
+        expires_at: new Date(now.getTime() + 20 * 60 * 60 * 1000),
+        short_code: 'CLS234',
+        created_at: new Date(now.getTime() - 24 * 60 * 60 * 1000),
+      },
+    ],
+  });
+
+  const minutesAgo = (minutes: number): Date => new Date(now.getTime() - minutes * 60 * 1000);
+
+  await db.notification_logs.createMany({
+    data: [
+      {
+        id: '50000000-0000-4000-8000-000000000001',
+        user_id: teacherUserId,
+        channel: 'in_app',
+        template_key: 'teacher_new_request',
+        to_address: teacherEmail,
+        payload: {
+          subject_name: 'E2E Requests Mathematics',
+          class_name: 'E2E Requests Class 10',
+          district_name: 'E2E Requests District',
+          salary: '30000',
+          short_code: 'WAT234',
+          expires_at: '31 Dec 2026, 11:59 PM',
+          url: `http://localhost:3001/teacher/requests/${requestIds.waiting}`,
+        },
+        status: 'sent',
+        sent_at: minutesAgo(1),
+        created_at: minutesAgo(1),
+        read_at: null,
+      },
+      {
+        id: '50000000-0000-4000-8000-000000000002',
+        user_id: teacherUserId,
+        channel: 'in_app',
+        template_key: 'teacher_selected',
+        to_address: teacherEmail,
+        payload: {
+          subject_name: 'E2E Requests Mathematics',
+          class_name: 'E2E Requests Class 10',
+          url: 'http://localhost:3001/teacher/profile',
+        },
+        status: 'sent',
+        sent_at: minutesAgo(2),
+        created_at: minutesAgo(2),
+        read_at: null,
+      },
+      {
+        id: '50000000-0000-4000-8000-000000000003',
+        user_id: teacherUserId,
+        channel: 'in_app',
+        template_key: 'teacher_interview_scheduled',
+        to_address: teacherEmail,
+        payload: {
+          subject_name: 'E2E Requests Mathematics',
+          class_name: 'E2E Requests Class 10',
+          interview_date: '22 Dec 2026',
+          interview_time: '10:30 AM',
+          interview_mode: 'Online',
+          url: `http://localhost:3001/teacher/requests/${requestIds.interview}`,
+        },
+        status: 'delivered',
+        sent_at: minutesAgo(3),
+        created_at: minutesAgo(3),
+        read_at: null,
+      },
+    ],
+  });
+
+  for (let index = 4; index <= 23; index += 1) {
+    const unread = index <= 10;
+    const createdAt = minutesAgo(index);
+    const suffix = String(index).padStart(12, '0');
+
+    await db.notification_logs.create({
+      data: {
+        id: `50000000-0000-4000-8000-${suffix}`,
+        user_id: teacherUserId,
+        channel: 'in_app',
+        template_key: 'teacher_approved',
+        to_address: teacherEmail,
+        payload: { teacher_name: 'E2E Requests Teacher' },
+        status: 'sent',
+        sent_at: createdAt,
+        created_at: createdAt,
+        read_at: unread ? null : new Date(createdAt.getTime() + 30 * 1000),
+      },
+    });
+  }
+
+  await db.notification_logs.createMany({
+    data: [
+      {
+        id: '80000000-0000-4000-8000-000000000001',
+        user_id: adminUserId,
+        channel: 'in_app',
+        template_key: 'admin_new_requirement',
+        to_address: adminEmail,
+        payload: {
+          subject_name: 'E2E Requests Mathematics',
+          class_name: 'E2E Requests Class 10',
+          school_name: 'E2E Requests School',
+          url: 'http://localhost:3001/admin/requirements',
+        },
+        status: 'sent',
+        sent_at: minutesAgo(4),
+        created_at: minutesAgo(4),
+        read_at: null,
+      },
+      {
+        id: '80000000-0000-4000-8000-000000000002',
+        user_id: adminUserId,
+        channel: 'in_app',
+        template_key: 'admin_new_requirement',
+        to_address: adminEmail,
+        payload: {
+          subject_name: 'E2E Requests Science',
+          class_name: 'E2E Requests Class 9',
+          school_name: 'E2E Requests School',
+          url: 'http://localhost:3001/admin/requirements',
+        },
+        status: 'delivered',
+        sent_at: minutesAgo(6),
+        created_at: minutesAgo(6),
+        read_at: minutesAgo(5),
+      },
+      {
+        id: '60000000-0000-4000-8000-000000000001',
+        user_id: schoolUserId,
+        channel: 'in_app',
+        template_key: 'school_candidate_sent',
+        to_address: schoolEmail,
+        payload: {
+          teacher_name: 'E2E Requests Teacher',
+          subject_name: 'E2E Requests Mathematics',
+          class_name: 'E2E Requests Class 10',
+          url: `http://localhost:3001/school/requirements/${requirementIds.linked}/candidates/${requestIds.linked}`,
+        },
+        status: 'delivered',
+        sent_at: minutesAgo(1),
+        created_at: minutesAgo(1),
+        read_at: null,
+      },
+      {
+        id: '60000000-0000-4000-8000-000000000002',
+        user_id: schoolUserId,
+        channel: 'in_app',
+        template_key: 'school_interview_response',
+        to_address: schoolEmail,
+        payload: {
+          school_name: 'E2E Requests School',
+          teacher_name: 'E2E Requests Teacher',
+          response: 'accepted',
+          requirement_title: 'E2E Requests Interview',
+          url: `http://localhost:3001/school/requirements/${requirementIds.interview}/candidates/${requestIds.interview}`,
+        },
+        status: 'sent',
+        sent_at: minutesAgo(2),
+        created_at: minutesAgo(2),
+        read_at: null,
+      },
+      {
+        id: '60000000-0000-4000-8000-000000000003',
+        user_id: schoolUserId,
+        channel: 'in_app',
+        template_key: 'school_verification_result',
+        to_address: schoolEmail,
+        payload: {
+          response: 'approved',
+          reason: '',
+          next_step: 'You can publish requirements.',
+          url: 'http://localhost:3001/school/profile',
+        },
+        status: 'sent',
+        sent_at: minutesAgo(3),
+        created_at: minutesAgo(3),
+        read_at: minutesAgo(2),
+      },
+    ],
+  });
+
+  await db.messages.createMany({
+    data: [
+      {
+        id: '70000000-0000-4000-8000-000000000001',
+        requirement_id: requirementIds.interview,
+        requirement_teacher_id: requestIds.interview,
+        teacher_id: teacherId,
+        to_role: 'teacher',
+        sent_by: adminUserId,
+        message_body: 'Admin: Your interview is confirmed for 22 Dec at 10:30 AM.',
+        sent_at: minutesAgo(50),
+        seen_at: null,
+      },
+      {
+        id: '70000000-0000-4000-8000-000000000002',
+        requirement_id: requirementIds.interview,
+        requirement_teacher_id: requestIds.interview,
+        teacher_id: teacherId,
+        to_role: 'teacher',
+        sent_by: schoolUserId,
+        message_body: 'School: Please join the online interview 5 minutes early.',
+        sent_at: minutesAgo(40),
+        seen_at: minutesAgo(35),
+      },
+      {
+        id: '70000000-0000-4000-8000-000000000003',
+        requirement_id: requirementIds.linked,
+        requirement_teacher_id: null,
+        teacher_id: null,
+        to_role: 'school',
+        sent_by: adminUserId,
+        message_body: 'Admin note: please confirm interview panel availability.',
+        sent_at: minutesAgo(45),
+        seen_at: null,
+      },
+      {
+        id: '70000000-0000-4000-8000-000000000004',
+        requirement_id: requirementIds.linked,
+        requirement_teacher_id: null,
+        teacher_id: null,
+        to_role: 'admin',
+        sent_by: schoolUserId,
+        message_body: 'School note: panel confirmed for Friday.',
+        sent_at: minutesAgo(30),
+        seen_at: null,
+      },
+      {
+        id: '70000000-0000-4000-8000-000000000005',
+        requirement_id: requirementIds.interview,
+        requirement_teacher_id: requestIds.interview,
+        teacher_id: teacherId,
+        to_role: 'school',
+        sent_by: teacherUserId,
+        message_body: 'Teacher: I am available for the interview at 10:30 AM.',
+        sent_at: minutesAgo(25),
+        seen_at: null,
+      },
+      {
+        id: '70000000-0000-4000-8000-000000000006',
+        requirement_id: requirementIds.interview,
+        requirement_teacher_id: requestIds.interview,
+        teacher_id: teacherId,
+        to_role: 'teacher',
+        sent_by: schoolUserId,
+        message_body: 'School: Please bring your lesson plan.',
+        sent_at: minutesAgo(20),
+        seen_at: minutesAgo(15),
       },
     ],
   });

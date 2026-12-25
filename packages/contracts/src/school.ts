@@ -217,8 +217,16 @@ export const requirementCreateRequestSchema = z
     number_of_teachers: z.number().int().positive(),
     salary_min: z.number().positive(),
     salary_max: z.number().positive().optional(),
-    experience_required: z.string().trim().max(200).optional(),
-    hiring_type: z.string().trim().max(100).optional(),
+    experience_required: z
+      .string({ error: 'Choose an experience level.' })
+      .trim()
+      .min(1, 'Choose an experience level.')
+      .max(200),
+    hiring_type: z
+      .string({ error: 'Choose a hiring type.' })
+      .trim()
+      .min(1, 'Choose a hiring type.')
+      .max(100),
     extra_notes: z.string().trim().max(2000).optional(),
     status: requirementCreateStatusSchema.optional(),
   })
@@ -302,6 +310,8 @@ export const pipelineTeacherSchema = z.object({
   verification_status: z.literal('verified'),
 });
 
+export type PipelineTeacher = z.infer<typeof pipelineTeacherSchema>;
+
 export const pipelineInterviewSchema = z.object({
   date: z.iso.date().nullable(),
   time: z.string().nullable(),
@@ -309,10 +319,14 @@ export const pipelineInterviewSchema = z.object({
   status: z.enum(['scheduled', 'completed', 'no_show']).nullable(),
 });
 
+export type PipelineInterview = z.infer<typeof pipelineInterviewSchema>;
+
 export const pipelineStageHistorySchema = z.object({
   status: z.string(),
   at: z.iso.datetime({ offset: true }).nullable(),
 });
+
+export type PipelineStageHistory = z.infer<typeof pipelineStageHistorySchema>;
 
 export const pipelineMessageSchema = z.object({
   id: z.uuid(),
@@ -321,6 +335,8 @@ export const pipelineMessageSchema = z.object({
   sent_at: z.iso.datetime({ offset: true }),
   seen_at: z.iso.datetime({ offset: true }).nullable(),
 });
+
+export type PipelineMessage = z.infer<typeof pipelineMessageSchema>;
 
 export const pipelineCardSchema = z.object({
   id: z.uuid(),
@@ -335,11 +351,30 @@ export const pipelineCardSchema = z.object({
   ]),
   teacher: pipelineTeacherSchema,
   interview: pipelineInterviewSchema,
+  interview_notes: z.string().nullable(),
+  interview_feedback: z.string().nullable(),
   stage_history: z.array(pipelineStageHistorySchema),
   messages: z.array(pipelineMessageSchema),
 });
 
 export type PipelineCard = z.infer<typeof pipelineCardSchema>;
+
+export const pipelineCardListResponseSchema = z.object({
+  items: z.array(pipelineCardSchema),
+});
+
+export type PipelineCardListResponse = z.infer<typeof pipelineCardListResponseSchema>;
+
+export const schoolCandidateDetailSchema = z.object({
+  candidate: pipelineTeacherSchema,
+  stage_history: z.array(pipelineStageHistorySchema),
+  interview: pipelineInterviewSchema.nullable(),
+  interview_notes: z.string().nullable(),
+  interview_feedback: z.string().nullable(),
+  messages: z.array(pipelineMessageSchema),
+});
+
+export type SchoolCandidateDetail = z.infer<typeof schoolCandidateDetailSchema>;
 
 export const adminSchoolDetailSchema = z.object({
   school: schoolSummarySchema,
@@ -377,3 +412,65 @@ export type AdminSchoolBlockRequest = z.infer<typeof adminSchoolBlockRequestSche
 export const adminRequirementListResponseSchema = requirementListResponseSchema;
 
 export type AdminRequirementListResponse = z.infer<typeof adminRequirementListResponseSchema>;
+
+export const schoolPipelineRejectRequestSchema = z.object({
+  reason: z.string().trim().min(1),
+});
+
+export type SchoolPipelineRejectRequest = z.infer<typeof schoolPipelineRejectRequestSchema>;
+
+export const schoolPipelineScheduleInterviewRequestSchema = z.object({
+  scheduled_at: z.iso.datetime({ offset: true }),
+  mode: z.enum(['online', 'offline']),
+  notes: z.string().optional(),
+});
+
+export type SchoolPipelineScheduleInterviewRequest = z.infer<
+  typeof schoolPipelineScheduleInterviewRequestSchema
+>;
+
+export const schoolPipelineInterviewCompleteRequestSchema = z.object({
+  result: z.enum(['selected', 'rejected']),
+  feedback: z.string().optional(),
+});
+
+export type SchoolPipelineInterviewCompleteRequest = z.infer<
+  typeof schoolPipelineInterviewCompleteRequestSchema
+>;
+
+export const schoolPipelineNoShowResponseSchema = z.object({
+  pipeline_id: z.uuid(),
+  status: z.literal('rejected'),
+  strike_id: z.uuid(),
+  strike_count: z.number().int(),
+  auto_banned: z.boolean(),
+});
+
+export type SchoolPipelineNoShowResponse = z.infer<typeof schoolPipelineNoShowResponseSchema>;
+
+export const schoolPipelineMarkJoinedRequestSchema = z
+  .object({
+    joined_on: z.iso.date(),
+    salary_confirmed: z.boolean(),
+    salary_amount: z.number().finite().positive(),
+  })
+  .superRefine((input, context) => {
+    if (input.salary_confirmed !== true) {
+      context.addIssue({
+        code: 'custom',
+        path: ['salary_confirmed'],
+        message: 'Salary must be confirmed to mark joined.',
+      });
+    }
+  });
+
+export type SchoolPipelineMarkJoinedRequest = z.infer<typeof schoolPipelineMarkJoinedRequestSchema>;
+
+export const schoolPipelineMarkJoinedResponseSchema = pipelineCardSchema.extend({
+  commission_created: z.boolean(),
+  commission_status: z.literal('pending'),
+});
+
+export type SchoolPipelineMarkJoinedResponse = z.infer<
+  typeof schoolPipelineMarkJoinedResponseSchema
+>;

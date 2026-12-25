@@ -32,6 +32,26 @@ masterRouter.get('/school-types', async (_request, response) => {
   response.status(200).json({ success: true, data: { items } });
 });
 
+masterRouter.get('/hiring-types', async (_request, response) => {
+  const items = await getDb().hiring_types.findMany({
+    where: { is_active: true },
+    select: { id: true, name: true },
+    orderBy: masterOrder,
+  });
+
+  response.status(200).json({ success: true, data: { items } });
+});
+
+masterRouter.get('/experience-levels', async (_request, response) => {
+  const items = await getDb().experience_levels.findMany({
+    where: { is_active: true },
+    select: { id: true, name: true },
+    orderBy: masterOrder,
+  });
+
+  response.status(200).json({ success: true, data: { items } });
+});
+
 masterRouter.get('/states', async (_request, response) => {
   const items = await getDb().states.findMany({
     where: { is_active: true },

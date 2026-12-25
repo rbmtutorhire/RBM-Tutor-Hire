@@ -22,6 +22,7 @@ function toItem(row: {
   name: string;
   is_active: boolean;
   display_order: number;
+  min_months?: number | null;
   state_id?: string;
   category?: string;
   is_launched?: boolean;
@@ -31,6 +32,7 @@ function toItem(row: {
     name: row.name,
     is_active: row.is_active,
     display_order: row.display_order,
+    ...(row.min_months === undefined ? {} : { min_months: row.min_months }),
     ...(row.state_id === undefined ? {} : { state_id: row.state_id }),
     ...(row.category === undefined ? {} : { category: row.category }),
     ...(row.is_launched === undefined ? {} : { is_launched: row.is_launched }),
@@ -139,6 +141,24 @@ export async function listAdminMasterPage(
     return { items: rows.map(toItem), ...pageMeta(query.page, query.page_size, total) };
   }
 
+  if (type === 'hiring_type') {
+    const [total, rows] = await Promise.all([
+      db.hiring_types.count({ where: baseWhere }),
+      db.hiring_types.findMany({ where: baseWhere, orderBy: masterOrderWithId, skip, take }),
+    ]);
+
+    return { items: rows.map(toItem), ...pageMeta(query.page, query.page_size, total) };
+  }
+
+  if (type === 'experience_level') {
+    const [total, rows] = await Promise.all([
+      db.experience_levels.count({ where: baseWhere }),
+      db.experience_levels.findMany({ where: baseWhere, orderBy: masterOrderWithId, skip, take }),
+    ]);
+
+    return { items: rows.map(toItem), ...pageMeta(query.page, query.page_size, total) };
+  }
+
   if (type === 'state') {
     const [total, rows] = await Promise.all([
       db.states.count({ where: baseWhere }),
@@ -235,17 +255,29 @@ export async function listAdminClassSubjectGroupsPage(
 
 export async function listAdminMaster(): Promise<AdminMasterListResponse> {
   const db = getDb();
-  const [boards, schoolTypes, states, districts, subjects, classes, qualifications, mappings] =
-    await Promise.all([
-      db.boards.findMany({ orderBy: masterOrder }),
-      db.school_types.findMany({ orderBy: masterOrder }),
-      db.states.findMany({ orderBy: masterOrder }),
-      db.districts.findMany({ orderBy: masterOrder }),
-      db.subjects.findMany({ orderBy: masterOrder }),
-      db.classes.findMany({ orderBy: masterOrder }),
-      db.qualifications.findMany({ orderBy: masterOrder }),
-      db.class_subjects.findMany({ orderBy: [{ class_id: 'asc' }, { subject_id: 'asc' }] }),
-    ]);
+  const [
+    boards,
+    schoolTypes,
+    states,
+    districts,
+    subjects,
+    classes,
+    qualifications,
+    hiringTypes,
+    experienceLevels,
+    mappings,
+  ] = await Promise.all([
+    db.boards.findMany({ orderBy: masterOrder }),
+    db.school_types.findMany({ orderBy: masterOrder }),
+    db.states.findMany({ orderBy: masterOrder }),
+    db.districts.findMany({ orderBy: masterOrder }),
+    db.subjects.findMany({ orderBy: masterOrder }),
+    db.classes.findMany({ orderBy: masterOrder }),
+    db.qualifications.findMany({ orderBy: masterOrder }),
+    db.hiring_types.findMany({ orderBy: masterOrder }),
+    db.experience_levels.findMany({ orderBy: masterOrder }),
+    db.class_subjects.findMany({ orderBy: [{ class_id: 'asc' }, { subject_id: 'asc' }] }),
+  ]);
 
   return {
     boards: boards.map(toItem),
@@ -255,6 +287,8 @@ export async function listAdminMaster(): Promise<AdminMasterListResponse> {
     subjects: subjects.map(toItem),
     classes: classes.map(toItem),
     qualifications: qualifications.map(toItem),
+    hiring_types: hiringTypes.map(toItem),
+    experience_levels: experienceLevels.map(toItem),
     class_subjects: mappings,
   };
 }
@@ -287,15 +321,19 @@ async function assertUniqueName(
       ? await db.boards.findFirst({ where, select: { id: true } })
       : type === 'school_type'
         ? await db.school_types.findFirst({ where, select: { id: true } })
-        : type === 'state'
-          ? await db.states.findFirst({ where, select: { id: true } })
-          : type === 'district'
-            ? await db.districts.findFirst({ where, select: { id: true } })
-            : type === 'subject'
-              ? await db.subjects.findFirst({ where, select: { id: true } })
-              : type === 'class'
-                ? await db.classes.findFirst({ where, select: { id: true } })
-                : await db.qualifications.findFirst({ where, select: { id: true } });
+        : type === 'hiring_type'
+          ? await db.hiring_types.findFirst({ where, select: { id: true } })
+          : type === 'experience_level'
+            ? await db.experience_levels.findFirst({ where, select: { id: true } })
+            : type === 'state'
+              ? await db.states.findFirst({ where, select: { id: true } })
+              : type === 'district'
+                ? await db.districts.findFirst({ where, select: { id: true } })
+                : type === 'subject'
+                  ? await db.subjects.findFirst({ where, select: { id: true } })
+                  : type === 'class'
+                    ? await db.classes.findFirst({ where, select: { id: true } })
+                    : await db.qualifications.findFirst({ where, select: { id: true } });
 
   if (existing !== null) {
     throw duplicateNameError(name);
@@ -317,6 +355,36 @@ function createBase(input: AdminMasterWriteRequest) {
   };
 }
 
+function requiredExperienceStart(input: AdminMasterWriteRequest): number {
+  if (input.min_months === undefined) {
+    throw ApiError.validation([{ field: 'min_months', issue: 'Enter the starting month.' }]);
+  }
+
+  return input.min_months;
+}
+
+async function assertUniqueExperienceStart(
+  minMonths: number,
+  excludeId?: string,
+): Promise<void> {
+  const existing = await getDb().experience_levels.findFirst({
+    where: {
+      min_months: minMonths,
+      ...(excludeId === undefined ? {} : { id: { not: excludeId } }),
+    },
+    select: { id: true },
+  });
+
+  if (existing !== null) {
+    throw ApiError.validation([
+      {
+        field: 'min_months',
+        issue: 'This starting month is already used by another experience level.',
+      },
+    ]);
+  }
+}
+
 export async function createAdminMaster(
   type: AdminMasterType,
   input: AdminMasterWriteRequest,
@@ -331,6 +399,21 @@ export async function createAdminMaster(
 
   if (type === 'school_type') {
     return toItem(await db.school_types.create({ data: { name, ...createBase(input) } }));
+  }
+
+  if (type === 'hiring_type') {
+    return toItem(await db.hiring_types.create({ data: { name, ...createBase(input) } }));
+  }
+
+  if (type === 'experience_level') {
+    const minMonths = requiredExperienceStart(input);
+    await assertUniqueExperienceStart(minMonths);
+
+    return toItem(
+      await db.experience_levels.create({
+        data: { name, min_months: minMonths, ...createBase(input) },
+      }),
+    );
   }
 
   if (type === 'state') {
@@ -381,15 +464,19 @@ export async function updateAdminMaster(
       ? await db.boards.findUnique({ where: { id } })
       : type === 'school_type'
         ? await db.school_types.findUnique({ where: { id } })
-        : type === 'state'
-          ? await db.states.findUnique({ where: { id } })
-          : type === 'district'
-            ? await db.districts.findUnique({ where: { id } })
-            : type === 'subject'
-              ? await db.subjects.findUnique({ where: { id } })
-              : type === 'class'
-                ? await db.classes.findUnique({ where: { id } })
-                : await db.qualifications.findUnique({ where: { id } });
+        : type === 'hiring_type'
+          ? await db.hiring_types.findUnique({ where: { id } })
+          : type === 'experience_level'
+            ? await db.experience_levels.findUnique({ where: { id } })
+            : type === 'state'
+              ? await db.states.findUnique({ where: { id } })
+              : type === 'district'
+                ? await db.districts.findUnique({ where: { id } })
+                : type === 'subject'
+                  ? await db.subjects.findUnique({ where: { id } })
+                  : type === 'class'
+                    ? await db.classes.findUnique({ where: { id } })
+                    : await db.qualifications.findUnique({ where: { id } });
 
   if (existing === null) {
     throw ApiError.notFound('Master data item not found.');
@@ -400,8 +487,25 @@ export async function updateAdminMaster(
     await assertUniqueName(type, name, id);
   }
 
+  if (type === 'experience_level') {
+    const currentStart = 'min_months' in existing ? existing.min_months : null;
+    const nextActive = input.is_active ?? existing.is_active;
+    const nextStart = input.min_months === undefined ? currentStart : input.min_months;
+
+    if (nextActive && nextStart === null) {
+      throw ApiError.validation([{ field: 'min_months', issue: 'Enter the starting month.' }]);
+    }
+
+    if (input.min_months !== undefined) {
+      await assertUniqueExperienceStart(input.min_months, id);
+    }
+  }
+
   const data = {
     ...(name === undefined || name.length === 0 ? {} : { name }),
+    ...(type === 'experience_level' && input.min_months !== undefined
+      ? { min_months: input.min_months }
+      : {}),
     ...(input.is_active === undefined ? {} : { is_active: input.is_active }),
     ...(input.display_order === undefined ? {} : { display_order: input.display_order }),
   };
@@ -423,6 +527,32 @@ export async function updateAdminMaster(
         await tx.schools.updateMany({
           where: { school_type_id: id },
           data: { school_type: row.name },
+        });
+      }
+      return toItem(row);
+    });
+  }
+
+  if (type === 'hiring_type') {
+    return db.$transaction(async (tx) => {
+      const row = await tx.hiring_types.update({ where: { id }, data });
+      if (name !== undefined && name.length > 0 && name !== existing.name) {
+        await tx.requirements.updateMany({
+          where: { hiring_type: existing.name },
+          data: { hiring_type: row.name },
+        });
+      }
+      return toItem(row);
+    });
+  }
+
+  if (type === 'experience_level') {
+    return db.$transaction(async (tx) => {
+      const row = await tx.experience_levels.update({ where: { id }, data });
+      if (name !== undefined && name.length > 0 && name !== existing.name) {
+        await tx.requirements.updateMany({
+          where: { experience_required: existing.name },
+          data: { experience_required: row.name },
         });
       }
       return toItem(row);

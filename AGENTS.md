@@ -36,6 +36,29 @@ pnpm build
 
 The API loads `apps/api/.env.local`; the web app reads `API_ORIGIN`. Local web origin must be allowed by the API `WEB_ORIGINS`.
 
+## Notification types (mandatory)
+
+Before adding or changing any notification type, follow the notification settings rules and ask questions first if anything is unclear.
+
+Every new notification must go through this flow:
+
+- Add its key, label, recipient roles and `is_protected` flag to `notificationTypeCatalog` in `packages/contracts/src/notification.ts`.
+- Add settings seed rows for every relevant role/type/channel combination and update any required migration.
+- Add a `notification_templates` row for each supported key/channel, including Email, In-app and WhatsApp. Availability must come from live template state, never hardcoded UI text.
+  - Email requires an active template with non-empty `subject` and `body`; its approval status is `not_required`.
+  - In-app requires an active template with non-empty `body`.
+  - WhatsApp requires an active template with `approval_status = approved`.
+- Enqueue it through the notification service so role/type/channel settings and the outbox apply. Protected keys bypass settings; otherwise respect the specific type setting with the role default fallback. Never add automatic cross-channel fallback.
+- Keep switch status truthful for every channel, including Email:
+  - Protected rows stay on always. If the channel has no template, show `No template`; if the template exists but is not ready/approved, show `No approved template`.
+  - Non-protected channels with no template (Email, In-app or WhatsApp) are disabled and show `Not configured`.
+  - Non-protected WhatsApp switches stay usable when a template exists, but show `No approved template` until Meta approval.
+  - Approved/ready channels show `On` / `Off`, or `Always on` for protected rows.
+- Add tests covering catalog/settings projection, role/type updates, protected behavior, template approval status, enqueue and delivery gating.
+- Do not claim WhatsApp delivery works until the notification outbox sender and approved template exist.
+
+Ask the user before implementing when any of these are unclear: recipient roles, protected/always-on status, which channels should send, default enabled state, missing/unapproved templates, recipient field or deep link, retry behavior, or whether actual provider delivery is in scope.
+
 ## UI responsiveness (mandatory)
 
 Before any UI change, read `docs/UI_DESIGN.md` §2.8 and §8.

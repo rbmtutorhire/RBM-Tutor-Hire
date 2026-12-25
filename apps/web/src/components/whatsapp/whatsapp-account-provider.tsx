@@ -16,6 +16,7 @@ import {
 import { useAuth } from '@/components/auth-provider';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
+import { adminHasPermission } from '@/lib/admin-permissions';
 import { api, setWhatsappAccountId, setWhatsappAudienceId } from '@/lib/api-client';
 
 const storageKey = 'rbm:whatsapp-account-id';
@@ -90,10 +91,11 @@ export function WhatsappAccountProvider({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const isAdmin = status === 'authenticated' && user?.role === 'admin';
+  const canUseWhatsapp = isAdmin && adminHasPermission(user.admin, 'whatsapp_marketing');
   const accountsQuery = useQuery({
     queryKey: ['admin', 'whatsapp', 'accounts'],
     queryFn: api.admin.whatsapp.accounts.list,
-    enabled: isAdmin,
+    enabled: canUseWhatsapp,
   });
   const accounts = accountsQuery.data?.accounts ?? [];
   const requestedId = searchParams.get('account');
@@ -105,7 +107,7 @@ export function WhatsappAccountProvider({ children }: { children: ReactNode }) {
   const audiencesQuery = useQuery({
     queryKey: ['admin', 'whatsapp', 'audiences', selectedAccountId],
     queryFn: api.admin.whatsapp.audiences.list,
-    enabled: isAdmin && selectedAccountId !== null,
+    enabled: canUseWhatsapp && selectedAccountId !== null,
   });
   const audiences = audiencesQuery.data?.audiences ?? [];
   const requestedAudienceId = searchParams.get('audience');
@@ -120,15 +122,15 @@ export function WhatsappAccountProvider({ children }: { children: ReactNode }) {
   const selectedAudienceId = selectedAudience?.audience_id ?? null;
 
   if (typeof window !== 'undefined') {
-    setWhatsappAccountId(isAdmin ? selectedAccountId : null);
-    setWhatsappAudienceId(isAdmin ? selectedAudienceId : null);
+    setWhatsappAccountId(canUseWhatsapp ? selectedAccountId : null);
+    setWhatsappAudienceId(canUseWhatsapp ? selectedAudienceId : null);
   }
 
   const refreshAccounts = useCallback(() => accountsQuery.refetch(), [accountsQuery]);
   const refreshAudiences = useCallback(() => audiencesQuery.refetch(), [audiencesQuery]);
 
   useEffect(() => {
-    if (!isAdmin || selectedAccount === null) {
+    if (!canUseWhatsapp || selectedAccount === null) {
       return;
     }
 
@@ -160,7 +162,7 @@ export function WhatsappAccountProvider({ children }: { children: ReactNode }) {
       router.replace(`${pathname}?${nextParams.toString()}`, { scroll: false });
     }
   }, [
-    isAdmin,
+    canUseWhatsapp,
     pathname,
     requestedAudienceId,
     requestedId,
@@ -197,7 +199,7 @@ export function WhatsappAccountProvider({ children }: { children: ReactNode }) {
     return <AccountsLoadingState />;
   }
 
-  if (!isAdmin) {
+  if (!canUseWhatsapp) {
     return (
       <WhatsappAccountContext.Provider value={value}>{children}</WhatsappAccountContext.Provider>
     );

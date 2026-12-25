@@ -3,11 +3,14 @@
 import type { AdminRequestCard, PipelineStatus, RequestListQuery } from '@rbm/contracts';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { RefreshCw, Send } from 'lucide-react';
-import { useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { Suspense, useState } from 'react';
 
 import { AppShell } from '@/components/app-shell';
 import { RoleGuard } from '@/components/auth-guard';
+import { useAuth } from '@/components/auth-provider';
 import { AdminRequestCardView } from '@/components/requests/admin-request-card';
+import { BulkSourceSheet } from '@/components/requests/bulk-source-sheet';
 import { SendRequestSheet } from '@/components/requests/send-request-sheet';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -17,6 +20,7 @@ import { Input } from '@/components/ui/input';
 import { PageLoader } from '@/components/ui/page-loader';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useSnackbar } from '@/components/ui/snackbar';
+import { adminHasPermission } from '@/lib/admin-permissions';
 import { api } from '@/lib/api-client';
 import {
   adminStatusLabels,
@@ -26,16 +30,41 @@ import {
   pipelineStatuses,
 } from '@/lib/requests';
 
+const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 function AdminRequestsContent() {
   const queryClient = useQueryClient();
+  const router = useRouter();
+  const searchParams = useSearchParams();
   const snackbar = useSnackbar();
+  const { user } = useAuth();
+  const admin = user?.role === 'admin' ? user.admin : undefined;
+  const canUsePipeline = adminHasPermission(admin, 'pipeline');
+  const canViewRequirements = adminHasPermission(admin, 'requirements');
+  const canSeeTeacherOptions = adminHasPermission(admin, 'teachers');
   const [status, setStatus] = useState<'' | PipelineStatus>('');
-  const [requirementId, setRequirementId] = useState('');
+  const requirementParam = searchParams.get('requirement_id');
+  const requirementId =
+    requirementParam !== null && uuidPattern.test(requirementParam) ? requirementParam : '';
   const [teacherId, setTeacherId] = useState('');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [page, setPage] = useState(1);
   const [sendOpen, setSendOpen] = useState(false);
+  const [bulkOpen, setBulkOpen] = useState(false);
+
+  function updateRequirementParam(value: string): void {
+    const params = new URLSearchParams(searchParams.toString());
+    if (value === '') {
+      params.delete('requirement_id');
+    } else {
+      params.set('requirement_id', value);
+    }
+    const queryString = params.toString();
+    router.replace(queryString === '' ? '/admin/requests' : `/admin/requests?${queryString}`, {
+      scroll: false,
+    });
+  }
 
   const filterCount = [status, requirementId, teacherId, dateFrom, dateTo].filter(
     (value) => value !== '',
@@ -43,11 +72,13 @@ function AdminRequestsContent() {
 
   function clearFilters(): void {
     setStatus('');
-    setRequirementId('');
     setTeacherId('');
     setDateFrom('');
     setDateTo('');
     setPage(1);
+    if (requirementId !== '') {
+      updateRequirementParam('');
+    }
   }
 
   const dateFromIso = dateFrom === '' ? undefined : dateInputToStartIso(dateFrom);
@@ -70,17 +101,39 @@ function AdminRequestsContent() {
   const requirementsQuery = useQuery({
     queryKey: ['requirements', 'admin', 'request-options'],
     queryFn: () => api.requirements.list({ page: 1, limit: 200 }),
+    enabled: canViewRequirements,
   });
   const teachersQuery = useQuery({
     queryKey: ['admin', 'teachers', 'request-options'],
     queryFn: () =>
       api.admin.teachers.list({ approval_status: 'approved', page: 1, limit: 200 }),
+    enabled: canSeeTeacherOptions,
   });
 
   const requirementItems = requirementsQuery.data?.items ?? [];
+  const hasSelectedRequirement =
+    requirementId === '' || requirementItems.some((requirement) => requirement.id === requirementId);
+  const selectedRequirementQuery = useQuery({
+    queryKey: ['requirements', 'admin', 'request-option', requirementId],
+    queryFn: () => api.requirements.get(requirementId),
+    enabled:
+      canViewRequirements &&
+      requirementId !== '' &&
+      requirementsQuery.isSuccess &&
+      !hasSelectedRequirement,
+  });
+  const selectedRequirement = selectedRequirementQuery.data;
+  const requirementOptions =
+    selectedRequirement !== undefined && !hasSelectedRequirement
+      ? [...requirementItems, selectedRequirement]
+      : requirementItems;
   const teacherItems = teachersQuery.data?.items ?? [];
-  const optionsLoading = requirementsQuery.isLoading || teachersQuery.isLoading;
-  const optionsError = requirementsQuery.isError || teachersQuery.isError;
+  const optionsLoading =
+    (canViewRequirements && requirementsQuery.isLoading) ||
+    (canSeeTeacherOptions && teachersQuery.isLoading);
+  const optionsError =
+    (canViewRequirements && requirementsQuery.isError) ||
+    (canSeeTeacherOptions && teachersQuery.isError);
 
   const items = requestsQuery.data?.items ?? [];
   const pagination = requestsQuery.data?.pagination;
@@ -136,14 +189,26 @@ function AdminRequestsContent() {
             >
               Refresh
             </Button>
-            <Button
-              type="button"
-              className="min-h-11"
-              leadingIcon={<Send aria-hidden="true" className="size-4" />}
-              onClick={() => setSendOpen(true)}
-            >
-              Send request
-            </Button>
+            {canUsePipeline ? (
+              <>
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="min-h-11"
+                  onClick={() => setBulkOpen(true)}
+                >
+                  Bulk source
+                </Button>
+                <Button
+                  type="button"
+                  className="min-h-11"
+                  leadingIcon={<Send aria-hidden="true" className="size-4" />}
+                  onClick={() => setSendOpen(true)}
+                >
+                  Send request
+                </Button>
+              </>
+            ) : null}
           </div>
         </header>
 
@@ -174,63 +239,67 @@ function AdminRequestsContent() {
               />
             </FormField>
 
-            <FormField
-              id="admin-request-filter-requirement"
-              label="Requirement"
-              hint={
-                requirementsQuery.data !== undefined &&
-                requirementsQuery.data.pagination.total > requirementItems.length
-                  ? `Showing first ${requirementItems.length} of ${requirementsQuery.data.pagination.total} requirements.`
-                  : undefined
-              }
-            >
-              <SearchableSelect
-                value={requirementId}
-                onChange={(value) => {
-                  setRequirementId(value);
-                  setPage(1);
-                }}
-                options={[
-                  { value: '', label: 'All requirements' },
-                  ...requirementItems.map((requirement) => ({
-                    value: requirement.id,
-                    label: `${requirement.title ?? 'Untitled requirement'} · ${requirement.class.name} · ${requirement.subject.name}`,
-                  })),
-                ]}
-                placeholder="All requirements"
-                searchPlaceholder="Search requirements"
-                emptyMessage="No requirements match your search."
-              />
-            </FormField>
+            {canViewRequirements ? (
+              <FormField
+                id="admin-request-filter-requirement"
+                label="Requirement"
+                hint={
+                  requirementsQuery.data !== undefined &&
+                  requirementsQuery.data.pagination.total > requirementItems.length
+                    ? `Showing first ${requirementItems.length} of ${requirementsQuery.data.pagination.total} requirements.`
+                    : undefined
+                }
+              >
+                <SearchableSelect
+                  value={requirementId}
+                  onChange={(value) => {
+                    updateRequirementParam(value);
+                    setPage(1);
+                  }}
+                  options={[
+                    { value: '', label: 'All requirements' },
+                    ...requirementOptions.map((requirement) => ({
+                      value: requirement.id,
+                      label: `${requirement.title ?? 'Untitled requirement'} · ${requirement.class.name} · ${requirement.subject.name}`,
+                    })),
+                  ]}
+                  placeholder="All requirements"
+                  searchPlaceholder="Search requirements"
+                  emptyMessage="No requirements match your search."
+                />
+              </FormField>
+            ) : null}
 
-            <FormField
-              id="admin-request-filter-teacher"
-              label="Teacher"
-              hint={
-                teachersQuery.data !== undefined &&
-                teachersQuery.data.pagination.total > teacherItems.length
-                  ? `Showing first ${teacherItems.length} of ${teachersQuery.data.pagination.total} approved teachers.`
-                  : undefined
-              }
-            >
-              <SearchableSelect
-                value={teacherId}
-                onChange={(value) => {
-                  setTeacherId(value);
-                  setPage(1);
-                }}
-                options={[
-                  { value: '', label: 'All teachers' },
-                  ...teacherItems.map((teacher) => ({
-                    value: teacher.teacher_id,
-                    label: `${teacher.full_name} (${teacher.teacher_code})`,
-                  })),
-                ]}
-                placeholder="All teachers"
-                searchPlaceholder="Search teachers"
-                emptyMessage="No approved teachers match your search."
-              />
-            </FormField>
+            {canSeeTeacherOptions ? (
+              <FormField
+                id="admin-request-filter-teacher"
+                label="Teacher"
+                hint={
+                  teachersQuery.data !== undefined &&
+                  teachersQuery.data.pagination.total > teacherItems.length
+                    ? `Showing first ${teacherItems.length} of ${teachersQuery.data.pagination.total} approved teachers.`
+                    : undefined
+                }
+              >
+                <SearchableSelect
+                  value={teacherId}
+                  onChange={(value) => {
+                    setTeacherId(value);
+                    setPage(1);
+                  }}
+                  options={[
+                    { value: '', label: 'All teachers' },
+                    ...teacherItems.map((teacher) => ({
+                      value: teacher.teacher_id,
+                      label: `${teacher.full_name} (${teacher.teacher_code})`,
+                    })),
+                  ]}
+                  placeholder="All teachers"
+                  searchPlaceholder="Search teachers"
+                  emptyMessage="No approved teachers match your search."
+                />
+              </FormField>
+            ) : null}
 
             <FormField id="admin-request-filter-from" label="From date" hint="IST calendar day.">
               <Input
@@ -268,10 +337,17 @@ function AdminRequestsContent() {
               type="button"
               variant="outline"
               className="min-h-11"
-              loading={requirementsQuery.isFetching || teachersQuery.isFetching}
+              loading={
+                (canViewRequirements && requirementsQuery.isFetching) ||
+                (canSeeTeacherOptions && teachersQuery.isFetching)
+              }
               onClick={() => {
-                void requirementsQuery.refetch();
-                void teachersQuery.refetch();
+                if (canViewRequirements) {
+                  void requirementsQuery.refetch();
+                }
+                if (canSeeTeacherOptions) {
+                  void teachersQuery.refetch();
+                }
               }}
             >
               Retry options
@@ -303,7 +379,9 @@ function AdminRequestsContent() {
               <Alert variant="info" title="No requests found">
                 {filterCount > 0
                   ? 'No requests match these filters. Clear filters to see every request.'
-                  : 'Send a requirement to an approved teacher to start the pipeline.'}
+                  : canUsePipeline
+                    ? 'Send a requirement to an approved teacher to start the pipeline.'
+                    : 'No requests are in the pipeline yet.'}
               </Alert>
               {filterCount > 0 ? (
                 <Button
@@ -401,15 +479,30 @@ function AdminRequestsContent() {
           )
         ) : null}
 
-        <SendRequestSheet
-          open={sendOpen}
-          requirements={requirementItems}
-          teachers={teacherItems}
-          optionsLoading={optionsLoading}
-          optionsError={optionsError}
-          onClose={() => setSendOpen(false)}
-          onSent={handleRequestSent}
-        />
+        {canUsePipeline ? (
+          <>
+            <SendRequestSheet
+              open={sendOpen}
+              initialRequirementId={requirementId}
+              requirements={requirementOptions}
+              teachers={teacherItems}
+              optionsLoading={optionsLoading}
+              optionsError={optionsError}
+              onClose={() => setSendOpen(false)}
+              onSent={handleRequestSent}
+            />
+            <BulkSourceSheet
+              open={bulkOpen}
+              initialRequirement={
+                requirementId === ''
+                  ? null
+                  : (requirementOptions.find((requirement) => requirement.id === requirementId) ??
+                    selectedRequirement)
+              }
+              onClose={() => setBulkOpen(false)}
+            />
+          </>
+        ) : null}
       </div>
     </AppShell>
   );
@@ -418,7 +511,9 @@ function AdminRequestsContent() {
 export default function AdminRequestsPage() {
   return (
     <RoleGuard role="admin">
-      <AdminRequestsContent />
+      <Suspense fallback={<PageLoader label="Loading requests" />}>
+        <AdminRequestsContent />
+      </Suspense>
     </RoleGuard>
   );
 }

@@ -1,4 +1,5 @@
 @import 'tailwindcss';
+@import 'tw-animate-css';
 
 @theme inline {
   --font-sans:
@@ -57,6 +58,201 @@
   --radius-control: 0.5rem;
   --shadow-card: 0 1px 2px rgb(15 23 42 / 0.04), 0 12px 32px rgb(15 23 42 / 0.06);
   --shadow-raised: 0 2px 4px rgb(15 23 42 / 0.06), 0 18px 48px rgb(15 23 42 / 0.1);
+}
+
+@layer components {
+  .glass-card {
+    border-color: var(--color-line);
+    background-color: var(--color-surface);
+    box-shadow: var(--shadow-card);
+  }
+
+  @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    .glass-card {
+      border-color: rgb(255 255 255 / 0.86);
+      background:
+        linear-gradient(
+          120deg,
+          rgb(255 255 255 / 0.32) 0%,
+          rgb(255 255 255 / 0) 22%,
+          rgb(255 255 255 / 0) 78%,
+          rgb(255 255 255 / 0.18) 100%
+        ),
+        radial-gradient(
+          115% 90% at 10% 0%,
+          rgb(255 255 255 / 0.82) 0%,
+          rgb(255 255 255 / 0) 52%
+        ),
+        linear-gradient(
+          148deg,
+          rgb(255 255 255 / 0.52) 0%,
+          rgb(230 241 255 / 0.34) 46%,
+          rgb(255 248 235 / 0.44) 100%
+        );
+      box-shadow:
+        inset 0 0 0 1px rgb(255 255 255 / 0.42),
+        inset 0 1px 0 rgb(255 255 255 / 1),
+        inset 0 -1px 0 rgb(255 255 255 / 0.32),
+        0 2px 4px rgb(15 23 42 / 0.05),
+        0 18px 44px rgb(15 23 42 / 0.12);
+      -webkit-backdrop-filter: blur(28px) saturate(1.6);
+      backdrop-filter: blur(28px) saturate(1.6);
+    }
+  }
+
+  @media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+    .glass-card {
+      border-color: var(--color-line-strong);
+      background: var(--color-surface);
+      box-shadow: var(--shadow-card);
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+    }
+  }
+
+  .teacher-topbar {
+    border-bottom-color: rgb(255 255 255 / 0.7);
+    background-color: rgb(255 255 255 / 0.82);
+    box-shadow: 0 8px 28px rgb(15 23 42 / 0.06);
+    -webkit-backdrop-filter: blur(20px) saturate(1.5);
+    backdrop-filter: blur(20px) saturate(1.5);
+  }
+
+  @media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+    .teacher-topbar {
+      border-bottom-color: var(--color-line);
+      background-color: var(--color-surface);
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+    }
+  }
+
+  .teacher-ambient {
+    position: relative;
+    isolation: isolate;
+  }
+
+  .teacher-ambient::before {
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    background-color: var(--color-canvas);
+    background-image:
+      radial-gradient(circle at 1px 1px, rgb(18 59 102 / 0.16) 1px, transparent 1.25px),
+      radial-gradient(32rem 26rem at 6% 0%, rgb(18 59 102 / 0.34), transparent 64%),
+      radial-gradient(30rem 26rem at 98% 2%, rgb(245 158 11 / 0.4), transparent 64%),
+      radial-gradient(26rem 22rem at 52% 106%, rgb(37 99 235 / 0.2), transparent 70%),
+      linear-gradient(135deg, rgb(219 234 254 / 0.92), transparent 48%, rgb(254 243 199 / 0.92));
+    background-size: 22px 22px, auto, auto, auto, auto;
+    content: '';
+    pointer-events: none;
+  }
+
+  @media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+    .teacher-ambient::before {
+      display: none;
+    }
+  }
+
+  .school-topbar,
+  .school-sidebar {
+    background-color: rgb(255 255 255 / 0.84);
+    border-color: rgb(255 255 255 / 0.78);
+    -webkit-backdrop-filter: blur(20px) saturate(1.4);
+    backdrop-filter: blur(20px) saturate(1.4);
+  }
+
+  .school-topbar {
+    box-shadow: 0 8px 28px rgb(15 23 42 / 0.055);
+  }
+
+  .school-sidebar {
+    box-shadow: 10px 0 32px rgb(15 23 42 / 0.045);
+  }
+
+  .school-ambient {
+    position: relative;
+    isolation: isolate;
+  }
+
+  .school-ambient::before {
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    background-color: var(--color-canvas);
+    background-image:
+      radial-gradient(circle at 1px 1px, rgb(18 59 102 / 0.1) 1px, transparent 1.25px),
+      radial-gradient(34rem 28rem at 4% 0%, rgb(18 59 102 / 0.16), transparent 66%),
+      radial-gradient(30rem 24rem at 98% 0%, rgb(245 158 11 / 0.2), transparent 68%),
+      linear-gradient(140deg, rgb(234 242 250 / 0.72), transparent 45%, rgb(254 243 199 / 0.5));
+    background-size: 24px 24px, auto, auto, auto;
+    content: '';
+    pointer-events: none;
+  }
+
+  @media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+    .school-topbar,
+    .school-sidebar {
+      border-color: var(--color-line);
+      background-color: var(--color-surface);
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+    }
+
+    .school-ambient::before {
+      display: none;
+    }
+  }
+
+  .admin-topbar,
+  .admin-sidebar {
+    background-color: rgb(255 255 255 / 0.84);
+    border-color: rgb(255 255 255 / 0.78);
+    -webkit-backdrop-filter: blur(20px) saturate(1.4);
+    backdrop-filter: blur(20px) saturate(1.4);
+  }
+
+  .admin-topbar {
+    box-shadow: 0 8px 28px rgb(15 23 42 / 0.055);
+  }
+
+  .admin-sidebar {
+    box-shadow: 10px 0 32px rgb(15 23 42 / 0.045);
+  }
+
+  .admin-ambient {
+    position: relative;
+    isolation: isolate;
+  }
+
+  .admin-ambient::before {
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    background-color: var(--color-canvas);
+    background-image:
+      radial-gradient(circle at 1px 1px, rgb(18 59 102 / 0.09) 1px, transparent 1.25px),
+      radial-gradient(36rem 28rem at 0% 0%, rgb(18 59 102 / 0.13), transparent 66%),
+      radial-gradient(30rem 24rem at 100% 0%, rgb(245 158 11 / 0.16), transparent 68%),
+      linear-gradient(140deg, rgb(234 242 250 / 0.65), transparent 48%, rgb(254 243 199 / 0.45));
+    background-size: 24px 24px, auto, auto, auto;
+    content: '';
+    pointer-events: none;
+  }
+
+  @media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+    .admin-topbar,
+    .admin-sidebar {
+      border-color: var(--color-line);
+      background-color: var(--color-surface);
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+    }
+
+    .admin-ambient::before {
+      display: none;
+    }
+  }
 }
 
 @keyframes snackbar-in {
@@ -281,4 +477,302 @@
 
 .site-compact .whatsapp-marketing .h-11 {
   height: 2.75rem;
+}
+
+/* Teacher surfaces keep accessible density even when the global compact mode is active. */
+.site-compact .teacher-app,
+.site-compact .teacher-onboarding {
+  font-size: 1rem;
+  line-height: 1.5rem;
+}
+
+.site-compact .teacher-app .text-xs,
+.site-compact .teacher-onboarding .text-xs {
+  font-size: 0.75rem;
+  line-height: 1rem;
+}
+
+.site-compact .teacher-app .text-sm,
+.site-compact .teacher-onboarding .text-sm {
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+}
+
+.site-compact .teacher-app .text-base,
+.site-compact .teacher-onboarding .text-base {
+  font-size: 1rem;
+  line-height: 1.5rem;
+}
+
+.site-compact .teacher-app .text-lg,
+.site-compact .teacher-onboarding .text-lg {
+  font-size: 1.125rem;
+  line-height: 1.75rem;
+}
+
+.site-compact .teacher-app .text-xl,
+.site-compact .teacher-onboarding .text-xl {
+  font-size: 1.25rem;
+  line-height: 1.75rem;
+}
+
+.site-compact .teacher-app .text-2xl,
+.site-compact .teacher-onboarding .text-2xl {
+  font-size: 1.5rem;
+  line-height: 2rem;
+}
+
+.site-compact .teacher-app .text-3xl,
+.site-compact .teacher-onboarding .text-3xl {
+  font-size: 1.75rem;
+  line-height: 2.25rem;
+}
+
+.site-compact .teacher-app .text-4xl,
+.site-compact .teacher-onboarding .text-4xl {
+  font-size: 2rem;
+  line-height: 2.5rem;
+}
+
+.site-compact .teacher-app .p-4,
+.site-compact .teacher-onboarding .p-4 {
+  padding: 1rem;
+}
+
+.site-compact .teacher-app .p-5,
+.site-compact .teacher-onboarding .p-5 {
+  padding: 1.25rem;
+}
+
+.site-compact .teacher-app .p-6,
+.site-compact .teacher-onboarding .p-6 {
+  padding: 1.5rem;
+}
+
+.site-compact .teacher-app .px-5,
+.site-compact .teacher-onboarding .px-5 {
+  padding-left: 1.25rem;
+  padding-right: 1.25rem;
+}
+
+.site-compact .teacher-app .px-6,
+.site-compact .teacher-onboarding .px-6 {
+  padding-left: 1.5rem;
+  padding-right: 1.5rem;
+}
+
+.site-compact .teacher-app .py-5,
+.site-compact .teacher-onboarding .py-5 {
+  padding-top: 1.25rem;
+  padding-bottom: 1.25rem;
+}
+
+.site-compact .teacher-app .py-6,
+.site-compact .teacher-onboarding .py-6 {
+  padding-top: 1.5rem;
+  padding-bottom: 1.5rem;
+}
+
+.site-compact .teacher-app .gap-4,
+.site-compact .teacher-onboarding .gap-4 {
+  gap: 1rem;
+}
+
+.site-compact .teacher-app .gap-5,
+.site-compact .teacher-onboarding .gap-5 {
+  gap: 1.25rem;
+}
+
+.site-compact .teacher-app .gap-6,
+.site-compact .teacher-onboarding .gap-6 {
+  gap: 1.5rem;
+}
+
+.site-compact .teacher-app .space-y-4 > :not([hidden]) ~ :not([hidden]),
+.site-compact .teacher-onboarding .space-y-4 > :not([hidden]) ~ :not([hidden]) {
+  margin-top: 1rem;
+}
+
+.site-compact .teacher-app .space-y-5 > :not([hidden]) ~ :not([hidden]),
+.site-compact .teacher-onboarding .space-y-5 > :not([hidden]) ~ :not([hidden]) {
+  margin-top: 1.25rem;
+}
+
+.site-compact .teacher-app .space-y-6 > :not([hidden]) ~ :not([hidden]),
+.site-compact .teacher-onboarding .space-y-6 > :not([hidden]) ~ :not([hidden]) {
+  margin-top: 1.5rem;
+}
+
+.site-compact .teacher-app .min-h-11,
+.site-compact .teacher-onboarding .min-h-11 {
+  min-height: 2.75rem;
+}
+
+.site-compact .teacher-app .min-h-10,
+.site-compact .teacher-onboarding .min-h-10 {
+  min-height: 2.5rem;
+}
+
+.site-compact .teacher-app .h-9,
+.site-compact .teacher-onboarding .h-9 {
+  height: 2.25rem;
+}
+
+.site-compact .teacher-app .h-10,
+.site-compact .teacher-onboarding .h-10 {
+  height: 2.5rem;
+}
+
+.site-compact .teacher-app .h-11,
+.site-compact .teacher-onboarding .h-11 {
+  height: 2.75rem;
+}
+
+.site-compact .teacher-app .h-12,
+.site-compact .teacher-onboarding .h-12 {
+  height: 3rem;
+}
+
+.site-compact .teacher-app :where(button, [data-slot='button']),
+.site-compact .teacher-onboarding :where(button, [data-slot='button']) {
+  min-height: 2.75rem;
+}
+
+.site-compact
+  .teacher-app
+  :where(
+    input:not([type='checkbox']):not([type='radio']):not([type='file']),
+    select,
+    textarea
+  ),
+.site-compact
+  .teacher-onboarding
+  :where(
+    input:not([type='checkbox']):not([type='radio']):not([type='file']),
+    select,
+    textarea
+  ) {
+  min-height: 2.75rem;
+}
+
+@media (max-width: 767px) {
+  .site-compact
+    .teacher-app
+    :where(
+      input:not([type='checkbox']):not([type='radio']):not([type='file']),
+      select,
+      textarea
+    ),
+  .site-compact
+    .teacher-onboarding
+    :where(
+      input:not([type='checkbox']):not([type='radio']):not([type='file']),
+      select,
+      textarea
+    ) {
+    min-height: 3rem;
+  }
+
+  .site-compact .teacher-app .h-11,
+  .site-compact .teacher-onboarding .h-11 {
+    height: 3rem;
+  }
+}
+
+.site-compact .teacher-app header > div:first-child {
+  padding-top: 0.75rem;
+  padding-bottom: 0.75rem;
+}
+
+.site-compact .teacher-onboarding header > div:first-child {
+  padding-top: 0.75rem;
+  padding-bottom: 0.75rem;
+}
+
+.site-compact .teacher-app header nav {
+  gap: 0.25rem;
+  padding-bottom: 0.25rem;
+}
+
+@media (min-width: 768px) {
+  .site-compact .teacher-app header > div:first-child {
+    padding-top: 0.625rem;
+    padding-bottom: 0.625rem;
+  }
+}
+
+/* School and admin keep readable desktop-first density even when the global compact mode is active. */
+.site-compact :is(.school-app, .admin-app) {
+  font-size: 0.9375rem;
+  line-height: 1.4375rem;
+}
+
+.site-compact :is(.school-app, .admin-app) .text-xs {
+  font-size: 0.75rem;
+  line-height: 1rem;
+}
+
+.site-compact :is(.school-app, .admin-app) .text-sm {
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+}
+
+.site-compact :is(.school-app, .admin-app) .text-base {
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+}
+
+.site-compact :is(.school-app, .admin-app) .text-lg {
+  font-size: 1.0625rem;
+  line-height: 1.5rem;
+}
+
+.site-compact :is(.school-app, .admin-app) .text-xl {
+  font-size: 1.25rem;
+  line-height: 1.75rem;
+}
+
+.site-compact :is(.school-app, .admin-app) .text-2xl {
+  font-size: 1.5rem;
+  line-height: 2rem;
+}
+
+.site-compact :is(.school-app, .admin-app) .text-3xl {
+  font-size: 1.75rem;
+  line-height: 2.25rem;
+}
+
+.site-compact :is(.school-app, .admin-app) .text-4xl {
+  font-size: 2.125rem;
+  line-height: 2.625rem;
+}
+
+.site-compact :is(.school-app, .admin-app) .min-h-11 {
+  min-height: 2.75rem;
+}
+
+.site-compact :is(.school-app, .admin-app) .h-11 {
+  height: 2.75rem;
+}
+
+.site-compact :is(.school-app, .admin-app) .min-h-10 {
+  min-height: 2.5rem;
+}
+
+.site-compact :is(.school-app, .admin-app) .h-10 {
+  height: 2.5rem;
+}
+
+.site-compact :is(.school-app, .admin-app) :where(button, [data-slot='button']) {
+  min-height: 2.75rem;
+}
+
+.site-compact
+  :is(.school-app, .admin-app)
+  :where(
+    input:not([type='checkbox']):not([type='radio']):not([type='file']),
+    select,
+    textarea
+  ) {
+  min-height: 2.75rem;
 }

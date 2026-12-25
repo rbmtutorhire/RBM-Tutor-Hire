@@ -2,6 +2,7 @@
 
 import type { RequirementStatus } from '@rbm/contracts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ArrowLeft } from 'lucide-react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 
@@ -9,7 +10,7 @@ import { AppShell } from '@/components/app-shell';
 import { RoleGuard } from '@/components/auth-guard';
 import { RequirementForm } from '@/components/requirements/requirement-form';
 import { RequirementStatusBadge } from '@/components/requirements/requirement-status-badge';
-import { SchoolStatusBanner } from '@/components/school/school-status-banner';
+import { SchoolStatusCard } from '@/components/school/school-status-card';
 import { Alert } from '@/components/ui/alert';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { PageLoader } from '@/components/ui/page-loader';
@@ -83,12 +84,13 @@ function EditRequirementContent() {
   const publishedWithoutApproval = requirement.status === 'open' && !verified;
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-7">
       <header className="space-y-3">
         <Link
-          className="inline-flex min-h-11 items-center text-sm font-semibold text-primary underline"
+          className="inline-flex min-h-11 items-center gap-1.5 text-sm font-semibold text-primary hover:underline"
           href="/school/requirements"
         >
+          <ArrowLeft aria-hidden="true" className="size-4" />
           Back to requirements
         </Link>
         <div className="flex flex-wrap items-center gap-3">
@@ -106,7 +108,7 @@ function EditRequirementContent() {
         </p>
       </header>
 
-      <SchoolStatusBanner school={school} />
+      <SchoolStatusCard school={school} />
 
       {statusMutation.isError ? (
         <Alert variant="error" title="Could not change the status">
@@ -121,25 +123,29 @@ function EditRequirementContent() {
         </Alert>
       ) : null}
 
-      <RequirementForm
-        mode="edit"
-        initial={requirement}
-        disabled={blocked || closed || publishedWithoutApproval}
-        disabledReason={
-          blocked
-            ? 'A blocked school cannot update requirements.'
-            : publishedWithoutApproval
-              ? 'Publishing requires an approved school. Set the status to draft below to edit it while review is pending.'
-              : 'A closed requirement cannot be updated. Reopen it below to edit.'
-        }
-        canPublish={canPublish}
-        submitLabel="Save changes"
-        cancelHref="/school/requirements"
-        onSubmit={async (input) => {
-          await api.requirements.update(requirement.id, input);
-          router.push('/school/requirements');
-        }}
-      />
+      <Card>
+        <CardContent>
+          <RequirementForm
+            mode="edit"
+            initial={requirement}
+            disabled={blocked || closed || publishedWithoutApproval}
+            disabledReason={
+              blocked
+                ? 'A blocked school cannot update requirements.'
+                : publishedWithoutApproval
+                  ? 'Publishing requires an approved school. Set the status to draft below to edit it while review is pending.'
+                  : 'A closed requirement cannot be updated. Reopen it below to edit.'
+            }
+            canPublish={canPublish}
+            submitLabel="Save changes"
+            cancelHref="/school/requirements"
+            onSubmit={async (input) => {
+              await api.requirements.update(requirement.id, input);
+              router.push('/school/requirements');
+            }}
+          />
+        </CardContent>
+      </Card>
 
       <Card>
         <CardHeader>
@@ -150,7 +156,7 @@ function EditRequirementContent() {
             rows.
           </p>
         </CardHeader>
-        <CardContent className="flex flex-wrap items-center gap-3">
+        <CardContent className="flex flex-wrap items-center gap-4">
           <Select
             aria-label="Requirement status"
             className="max-w-56"

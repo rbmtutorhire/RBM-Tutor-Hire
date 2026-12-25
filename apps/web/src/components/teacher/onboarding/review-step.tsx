@@ -10,6 +10,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useAuth } from '@/components/auth-provider';
 import { Alert } from '@/components/ui/alert';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { PageLoader } from '@/components/ui/page-loader';
 import { api } from '@/lib/api-client';
 import { revealFirstError } from '@/lib/form-feedback';
@@ -130,6 +131,7 @@ export function ReviewStep() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const [submitted, setSubmitted] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const meQuery = useQuery({ queryKey: ['me'], queryFn: api.me.get });
   const documentsQuery = useQuery({
@@ -146,8 +148,12 @@ export function ReviewStep() {
   const mutation = useMutation({
     mutationFn: api.teacher.complete,
     onSuccess: async () => {
+      setConfirmOpen(false);
       setSubmitted(true);
       await queryClient.invalidateQueries({ queryKey: ['me'] });
+    },
+    onError: () => {
+      setConfirmOpen(false);
     },
   });
 
@@ -219,6 +225,7 @@ export function ReviewStep() {
   const documents = documentsQuery.data.items;
   const agreement = agreementQuery.data;
   const salary = teacher.expected_salary > 0 ? inr.format(teacher.expected_salary) : 'Not set';
+  const resubmitting = teacher.approval_status === 'rejected';
 
   return (
     <div ref={rootRef} className="space-y-6">
@@ -497,7 +504,7 @@ export function ReviewStep() {
         primaryLabel={
           postSubmit
             ? 'Go to dashboard'
-            : teacher.approval_status === 'rejected'
+            : resubmitting
               ? 'Resubmit for review'
               : 'Submit for review'
         }
@@ -512,11 +519,39 @@ export function ReviewStep() {
             return;
           }
 
-          if (canSubmit) {
-            mutation.mutate();
+          if (canSubmit && !mutation.isPending) {
+            setConfirmOpen(true);
           }
         }}
       />
+
+      <ConfirmDialog
+        open={confirmOpen}
+        title={resubmitting ? 'Resubmit for review?' : 'Submit profile for review?'}
+        description={
+          resubmitting
+            ? 'Your updated profile will be sent back to the admin team.'
+            : 'Your profile will be sent to the admin team for approval.'
+        }
+        confirmLabel={resubmitting ? 'Resubmit for review' : 'Submit for review'}
+        cancelLabel="Not yet"
+        loading={mutation.isPending}
+        onCancel={() => {
+          if (!mutation.isPending) {
+            setConfirmOpen(false);
+          }
+        }}
+        onConfirm={() => {
+          if (!mutation.isPending) {
+            mutation.mutate();
+          }
+        }}
+      >
+        <p>
+          After submission your onboarding steps become read-only while the admin reviews your
+          profile. You can still change your mobile number. Reviews target 24 business hours.
+        </p>
+      </ConfirmDialog>
     </div>
   );
 }

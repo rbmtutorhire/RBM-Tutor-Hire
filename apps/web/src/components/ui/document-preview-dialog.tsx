@@ -1,10 +1,16 @@
 'use client';
 
 import { X } from 'lucide-react';
-import { useEffect, useRef, type MouseEvent } from 'react';
 
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { Spinner } from '@/components/ui/spinner';
 
 interface DocumentPreviewDialogProps {
@@ -34,123 +40,32 @@ export function DocumentPreviewDialog({
   error,
   onClose,
 }: DocumentPreviewDialogProps) {
-  const dialogRef = useRef<HTMLDivElement>(null);
-  const closeRef = useRef<HTMLButtonElement>(null);
-  const previouslyFocused = useRef<Element | null>(null);
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
-
-  useEffect(() => {
-    if (!open) {
-      return;
-    }
-
-    previouslyFocused.current = document.activeElement;
-    const bodyOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    closeRef.current?.focus();
-
-    function onKeyDown(event: KeyboardEvent): void {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        onCloseRef.current();
-        return;
-      }
-
-      if (event.key !== 'Tab') {
-        return;
-      }
-
-      const root = dialogRef.current;
-
-      if (root === null) {
-        return;
-      }
-
-      const focusable = Array.from(
-        root.querySelectorAll<HTMLElement>(
-          'a[href], button:not([disabled]), iframe, textarea, input, select, [tabindex]:not([tabindex="-1"])',
-        ),
-      );
-
-      if (focusable.length === 0) {
-        event.preventDefault();
-        root.focus();
-        return;
-      }
-
-      const first = focusable[0];
-      const last = focusable[focusable.length - 1];
-
-      if (first === undefined || last === undefined) {
-        return;
-      }
-
-      const active = document.activeElement;
-
-      if (event.shiftKey && (active === first || !root.contains(active))) {
-        event.preventDefault();
-        last.focus();
-        return;
-      }
-
-      if (!event.shiftKey && (active === last || !root.contains(active))) {
-        event.preventDefault();
-        first.focus();
-      }
-    }
-
-    document.addEventListener('keydown', onKeyDown);
-
-    return () => {
-      document.removeEventListener('keydown', onKeyDown);
-      document.body.style.overflow = bodyOverflow;
-
-      if (previouslyFocused.current instanceof HTMLElement) {
-        previouslyFocused.current.focus();
-      }
-    };
-  }, [open]);
-
-  if (!open) {
-    return null;
-  }
-
-  function handleBackdrop(event: MouseEvent<HTMLDivElement>): void {
-    if (event.target === event.currentTarget) {
-      onClose();
-    }
-  }
-
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-ink/60 p-0 sm:items-center sm:p-4"
-      onMouseDown={handleBackdrop}
+    <Dialog
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) {
+          onClose();
+        }
+      }}
     >
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="document-preview-title"
-        tabIndex={-1}
-        className="flex max-h-dvh w-full flex-col rounded-t-card bg-surface shadow-xl sm:max-h-[90vh] sm:max-w-4xl sm:rounded-card"
+      <DialogContent
+        showCloseButton={false}
+        className="inset-x-0 bottom-0 left-0 top-auto h-dvh max-h-dvh w-full max-w-none translate-x-0 translate-y-0 gap-0 rounded-none rounded-t-card border-x-0 border-b-0 p-0 sm:inset-auto sm:top-1/2 sm:left-1/2 sm:h-auto sm:max-h-[90dvh] sm:w-[calc(100%-2rem)] sm:max-w-4xl sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-card sm:border sm:p-0"
       >
-        <div className="flex items-start justify-between gap-3 border-b border-line px-4 py-3 sm:px-6">
+        <div className="flex shrink-0 items-start justify-between gap-3 border-b border-line px-4 py-4 sm:px-6">
           <div className="min-w-0">
-            <h2 id="document-preview-title" className="truncate text-lg font-semibold text-ink">
-              {title}
-            </h2>
-            <p className="text-sm text-ink-secondary">Preview only. The file is not downloaded.</p>
+            <DialogTitle className="truncate text-lg font-semibold text-ink">{title}</DialogTitle>
+            <DialogDescription className="mt-1 text-sm text-ink-secondary">
+              Preview only. The file is not downloaded.
+            </DialogDescription>
           </div>
-          <button
-            ref={closeRef}
-            type="button"
+          <DialogClose
             aria-label="Close preview"
-            className="inline-flex size-11 shrink-0 items-center justify-center rounded-control text-ink-secondary hover:bg-subtle hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-            onClick={onClose}
+            className="-mr-1 inline-flex size-11 shrink-0 items-center justify-center rounded-full text-ink-secondary hover:bg-subtle hover:text-ink"
           >
             <X aria-hidden="true" className="size-5" />
-          </button>
+          </DialogClose>
         </div>
 
         <div className="min-h-0 flex-1 overflow-auto bg-subtle p-4 sm:p-6">
@@ -167,7 +82,7 @@ export function DocumentPreviewDialog({
           ) : isImage(mimeType) ? (
             <img
               alt={`Preview of ${title}`}
-              className="mx-auto max-h-[65dvh] w-auto max-w-full rounded-control bg-surface object-contain"
+              className="mx-auto max-h-[65dvh] w-auto max-w-full rounded-control bg-surface object-contain shadow-sm"
               src={previewUrl}
             />
           ) : isPdf(mimeType) ? (
@@ -192,12 +107,12 @@ export function DocumentPreviewDialog({
           )}
         </div>
 
-        <div className="flex justify-end border-t border-line px-4 py-3 sm:px-6">
-          <Button type="button" variant="outline" onClick={onClose}>
+        <div className="flex shrink-0 justify-end border-t border-line p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-6">
+          <Button type="button" variant="outline" className="w-full sm:w-auto" onClick={onClose}>
             Close
           </Button>
         </div>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 }

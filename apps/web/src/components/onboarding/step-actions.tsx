@@ -25,13 +25,13 @@ export function OnboardingStepActions({
   secondary,
 }: OnboardingStepActionsProps) {
   return (
-    <div className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-canvas/95 px-4 pb-[calc(0.75rem+env(safe-area-inset-bottom))] pt-3 backdrop-blur sm:static sm:z-auto sm:border-0 sm:bg-transparent sm:p-0 sm:backdrop-blur-none">
-      <div className="mx-auto flex w-full max-w-[45rem] flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+    <div className="rounded-card border border-line bg-surface/95 p-4 shadow-[0_10px_28px_rgb(15_23_42/0.05)] sm:p-5">
+      <div className="flex w-full flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         {previousHref === undefined ? (
           <span aria-hidden="true" className="hidden sm:block" />
         ) : (
           <Link
-            className="inline-flex min-h-11 items-center justify-center text-sm font-semibold text-primary underline sm:justify-start"
+            className="inline-flex min-h-11 items-center justify-center rounded-control px-2 text-sm font-semibold text-primary underline sm:justify-start"
             href={previousHref}
           >
             Back

@@ -78,6 +78,18 @@ export function RequirementForm({
   const errorRef = useRef<HTMLDivElement | null>(null);
   const pincodeLookup = usePincodeResolution(pincode);
 
+  function clearError(field: string): void {
+    setErrors((current) => {
+      if (!(field in current)) {
+        return current;
+      }
+
+      const next = { ...current };
+      delete next[field];
+      return next;
+    });
+  }
+
   function revealFirstError(): void {
     window.setTimeout(() => {
       const root = formRef.current;
@@ -136,6 +148,16 @@ export function RequirementForm({
     queryFn: api.master.subjects,
   });
   const classesQuery = useQuery({ queryKey: ['master', 'classes'], queryFn: api.master.classes });
+  const experienceLevelsQuery = useQuery({
+    queryKey: ['master', 'experience-levels'],
+    queryFn: api.master.experienceLevels,
+  });
+  const hiringTypesQuery = useQuery({
+    queryKey: ['master', 'hiring-types'],
+    queryFn: api.master.hiringTypes,
+  });
+  const experienceLevels = experienceLevelsQuery.data?.items ?? [];
+  const hiringTypes = hiringTypesQuery.data?.items ?? [];
 
   function validate(): RequirementCreateRequest | null {
     const next: Record<string, string> = {};
@@ -153,6 +175,14 @@ export function RequirementForm({
 
     if (classId === '') {
       next.class_id = 'Choose a class.';
+    }
+
+    if (experienceRequired === '') {
+      next.experience_required = 'Choose an experience level.';
+    }
+
+    if (hiringType === '') {
+      next.hiring_type = 'Choose a hiring type.';
     }
 
     if (!/^\d{6}$/.test(pincode.trim())) {
@@ -195,13 +225,11 @@ export function RequirementForm({
       pincode: pincode.trim(),
       number_of_teachers: seats,
       salary_min: minimum,
+      experience_required: experienceRequired,
+      hiring_type: hiringType,
       ...(mode === 'create' ? { status: createStatus } : {}),
       ...(address.trim() === '' ? {} : { address: address.trim() }),
       ...(maximum === undefined ? {} : { salary_max: maximum }),
-      ...(experienceRequired.trim() === ''
-        ? {}
-        : { experience_required: experienceRequired.trim() }),
-      ...(hiringType.trim() === '' ? {} : { hiring_type: hiringType.trim() }),
       ...(extraNotes.trim() === '' ? {} : { extra_notes: extraNotes.trim() }),
     };
   }
@@ -238,6 +266,8 @@ export function RequirementForm({
     }
   }
 
+  const errorCount = Object.keys(errors).length;
+
   return (
     <form
       ref={formRef}
@@ -259,217 +289,322 @@ export function RequirementForm({
         </div>
       ) : null}
 
-      <div className="grid gap-5 md:grid-cols-2">
-        <FormField
-          id="requirement-title"
-          label="Title *"
-          error={errors.title}
-          className="md:col-span-2"
-        >
-          <Input
-            value={title}
-            disabled={disabled}
-            onChange={(event) => setTitle(event.target.value)}
-            placeholder="Maths teacher for Class 9"
-          />
-        </FormField>
+      {errorCount > 0 ? (
+        <Alert variant="error" title="Check the highlighted fields">
+          {errorCount === 1
+            ? 'One field needs attention before the requirement can be saved.'
+            : `${errorCount} fields need attention before the requirement can be saved.`}
+        </Alert>
+      ) : null}
 
-        <FormField id="requirement-subject" label="Subject *" error={errors.subject_id}>
-          <Select
-            value={subjectId}
-            disabled={disabled}
-            onChange={(event) => setSubjectId(event.target.value)}
-          >
-            <option value="">Choose a subject</option>
-            {(subjectsQuery.data?.items ?? []).map((subject) => (
-              <option key={subject.id} value={subject.id}>
-                {subject.name}
-              </option>
-            ))}
-          </Select>
-        </FormField>
-
-        <FormField id="requirement-class" label="Class *" error={errors.class_id}>
-          <Select
-            value={classId}
-            disabled={disabled}
-            onChange={(event) => setClassId(event.target.value)}
-          >
-            <option value="">Choose a class</option>
-            {(classesQuery.data?.items ?? []).map((teachingClass) => (
-              <option key={teachingClass.id} value={teachingClass.id}>
-                {teachingClass.name}
-              </option>
-            ))}
-          </Select>
-        </FormField>
-
-        <FormField
-          id="requirement-pincode"
-          label="PIN code *"
-          error={errors.pincode ?? pincodeError ?? undefined}
-          hint={pincodeHint ?? 'Enter the 6-digit posting PIN. State and district lock from it.'}
-        >
-          <Input
-            inputMode="numeric"
-            maxLength={6}
-            value={pincode}
-            disabled={disabled}
-            onChange={(event) => {
-              const value = event.target.value.replace(/\D/g, '').slice(0, 6);
-              setPincode(value);
-              setPincodeError(null);
-              setResolvedLaunched(null);
-              setDistrictId('');
-              setResolvedDistrict('');
-              setResolvedState('');
-              setPincodeHint(null);
-              setErrors((current) => {
-                if (!('pincode' in current)) {
-                  return current;
-                }
-                const nextErrors = { ...current };
-                delete nextErrors.pincode;
-                return nextErrors;
-              });
-            }}
-            onBlur={() => {
-              const pin = pincode.trim();
-              if (pin === '') {
-                setPincodeError(null);
-                setPincodeHint(null);
-                return;
-              }
-              if (!/^\d{6}$/.test(pin)) {
-                setPincodeError('Enter a valid 6-digit PIN.');
-                setPincodeHint(null);
-                return;
-              }
-              void pincodeLookup.refetch();
-            }}
-            placeholder="e.g. 110001"
-          />
-        </FormField>
-
-        <FormField id="requirement-state" label="State (locked)">
-          <Input value={resolvedState || (initial?.district.state_id ? (stateNameById.get(initial.district.state_id) ?? '') : '')} disabled placeholder="Resolved from PIN" />
-        </FormField>
-
-        <FormField id="requirement-district" label="District (locked)" error={errors.district_id}>
-          <Input value={resolvedDistrict} disabled placeholder="Resolved from PIN" />
-        </FormField>
-
-        <FormField id="requirement-address" label="Full address" optional error={errors.address} className="md:col-span-2">
-          <Textarea rows={3} value={address} disabled={disabled} onChange={(event) => setAddress(event.target.value)} placeholder="Posting location address (can differ from school profile)" />
-        </FormField>
-
-        <FormField
-          id="requirement-seats"
-          label="Number of teachers *"
-          error={errors.number_of_teachers}
-        >
-          <Input
-            inputMode="numeric"
-            value={numberOfTeachers}
-            disabled={disabled}
-            onChange={(event) => setNumberOfTeachers(event.target.value)}
-            placeholder="1"
-          />
-        </FormField>
-
-        <FormField
-          id="requirement-experience"
-          label="Experience"
-          error={errors.experience_required}
-          optional
-        >
-          <Input
-            value={experienceRequired}
-            disabled={disabled}
-            onChange={(event) => setExperienceRequired(event.target.value)}
-            placeholder="e.g. 2+ years"
-          />
-        </FormField>
-
-        <FormField
-          id="requirement-salary-min"
-          label="Salary minimum (INR) *"
-          error={errors.salary_min}
-        >
-          <Input
-            inputMode="numeric"
-            value={salaryMin}
-            disabled={disabled}
-            onChange={(event) => setSalaryMin(event.target.value)}
-            placeholder="25000"
-          />
-        </FormField>
-
-        <FormField
-          id="requirement-salary-max"
-          label="Salary maximum (INR)"
-          error={errors.salary_max}
-          optional
-        >
-          <Input
-            inputMode="numeric"
-            value={salaryMax}
-            disabled={disabled}
-            onChange={(event) => setSalaryMax(event.target.value)}
-            placeholder="35000"
-          />
-        </FormField>
-
-        <FormField
-          id="requirement-hiring-type"
-          label="Hiring type"
-          error={errors.hiring_type}
-          optional
-        >
-          <Input
-            value={hiringType}
-            disabled={disabled}
-            onChange={(event) => setHiringType(event.target.value)}
-            placeholder="Full time, part time, visiting"
-          />
-        </FormField>
-
-        <FormField
-          id="requirement-notes"
-          label="Extra notes"
-          error={errors.extra_notes}
-          optional
-          className="md:col-span-2"
-        >
-          <Textarea
-            rows={4}
-            value={extraNotes}
-            disabled={disabled}
-            onChange={(event) => setExtraNotes(event.target.value)}
-            placeholder="Anything a teacher should know about this role."
-          />
-        </FormField>
-
-        {mode === 'create' ? (
+      <fieldset className="rounded-card border border-line bg-canvas/35 p-4 sm:p-5">
+        <legend className="px-1.5 text-sm font-semibold text-primary">Role details</legend>
+        <p className="mb-4 text-sm text-ink-secondary">
+          One requirement covers one subject, one class and one hiring type.
+        </p>
+        <div className="grid gap-5 md:grid-cols-2">
           <FormField
-            id="requirement-visibility"
-            label="Visibility *"
-            hint="Drafts are private to you. Publishing makes the requirement visible to the admin team and unlocks sourcing."
+            id="requirement-title"
+            label="Title *"
+            error={errors.title}
             className="md:col-span-2"
           >
-            <Select
-              value={createStatus}
+            <Input
+              value={title}
               disabled={disabled}
-              onChange={(event) => setCreateStatus(event.target.value as 'draft' | 'open')}
+              onChange={(event) => {
+                setTitle(event.target.value);
+                clearError('title');
+              }}
+              placeholder="Maths teacher for Class 9"
+            />
+          </FormField>
+
+          <FormField id="requirement-subject" label="Subject *" error={errors.subject_id}>
+            <Select
+              value={subjectId}
+              disabled={disabled}
+              onChange={(event) => {
+                setSubjectId(event.target.value);
+                clearError('subject_id');
+              }}
             >
-              <option value="draft">Save as draft</option>
-              <option value="open" disabled={!canPublish || resolvedLaunched === false}>
-                Publish now
-              </option>
+              <option value="">Choose a subject</option>
+              {(subjectsQuery.data?.items ?? []).map((subject) => (
+                <option key={subject.id} value={subject.id}>
+                  {subject.name}
+                </option>
+              ))}
             </Select>
           </FormField>
-        ) : null}
-      </div>
+
+          <FormField id="requirement-class" label="Class *" error={errors.class_id}>
+            <Select
+              value={classId}
+              disabled={disabled}
+              onChange={(event) => {
+                setClassId(event.target.value);
+                clearError('class_id');
+              }}
+            >
+              <option value="">Choose a class</option>
+              {(classesQuery.data?.items ?? []).map((teachingClass) => (
+                <option key={teachingClass.id} value={teachingClass.id}>
+                  {teachingClass.name}
+                </option>
+              ))}
+            </Select>
+          </FormField>
+
+          <FormField
+            id="requirement-experience"
+            label="Experience *"
+            error={
+              errors.experience_required ??
+              (experienceLevelsQuery.isError ? 'Could not load experience levels.' : undefined)
+            }
+          >
+            <Select
+              value={experienceRequired}
+              disabled={disabled || experienceLevelsQuery.isPending}
+              onChange={(event) => {
+                setExperienceRequired(event.target.value);
+                clearError('experience_required');
+              }}
+            >
+              <option value="">Choose an experience level</option>
+              {experienceRequired !== '' &&
+              !experienceLevels.some((option) => option.name === experienceRequired) ? (
+                <option value={experienceRequired}>{experienceRequired} (unavailable)</option>
+              ) : null}
+              {experienceLevels.map((option) => (
+                <option key={option.id} value={option.name}>
+                  {option.name}
+                </option>
+              ))}
+            </Select>
+          </FormField>
+
+          <FormField
+            id="requirement-hiring-type"
+            label="Hiring type *"
+            error={
+              errors.hiring_type ??
+              (hiringTypesQuery.isError ? 'Could not load hiring types.' : undefined)
+            }
+          >
+            <Select
+              value={hiringType}
+              disabled={disabled || hiringTypesQuery.isPending}
+              onChange={(event) => {
+                setHiringType(event.target.value);
+                clearError('hiring_type');
+              }}
+            >
+              <option value="">Choose a hiring type</option>
+              {hiringType !== '' && !hiringTypes.some((option) => option.name === hiringType) ? (
+                <option value={hiringType}>{hiringType} (unavailable)</option>
+              ) : null}
+              {hiringTypes.map((option) => (
+                <option key={option.id} value={option.name}>
+                  {option.name}
+                </option>
+              ))}
+            </Select>
+          </FormField>
+        </div>
+      </fieldset>
+
+      <fieldset className="rounded-card border border-line bg-canvas/35 p-4 sm:p-5">
+        <legend className="px-1.5 text-sm font-semibold text-primary">Location</legend>
+        <p className="mb-4 text-sm text-ink-secondary">
+          The 6-digit PIN resolves the state and district for matching.
+        </p>
+        <div className="grid gap-5 md:grid-cols-2">
+          <FormField
+            id="requirement-pincode"
+            label="PIN code *"
+            error={errors.pincode ?? pincodeError ?? undefined}
+            hint={pincodeHint ?? 'Enter the 6-digit posting PIN. State and district lock from it.'}
+          >
+            <Input
+              inputMode="numeric"
+              maxLength={6}
+              value={pincode}
+              disabled={disabled}
+              onChange={(event) => {
+                const value = event.target.value.replace(/\D/g, '').slice(0, 6);
+                setPincode(value);
+                setPincodeError(null);
+                setResolvedLaunched(null);
+                setDistrictId('');
+                setResolvedDistrict('');
+                setResolvedState('');
+                setPincodeHint(null);
+                clearError('pincode');
+              }}
+              onBlur={() => {
+                const pin = pincode.trim();
+                if (pin === '') {
+                  setPincodeError(null);
+                  setPincodeHint(null);
+                  return;
+                }
+                if (!/^\d{6}$/.test(pin)) {
+                  setPincodeError('Enter a valid 6-digit PIN.');
+                  setPincodeHint(null);
+                  return;
+                }
+                void pincodeLookup.refetch();
+              }}
+              placeholder="e.g. 110001"
+            />
+          </FormField>
+
+          <FormField id="requirement-state" label="State (locked)">
+            <Input
+              value={
+                resolvedState ||
+                (initial?.district.state_id
+                  ? (stateNameById.get(initial.district.state_id) ?? '')
+                  : '')
+              }
+              disabled
+              placeholder="Resolved from PIN"
+            />
+          </FormField>
+
+          <FormField id="requirement-district" label="District (locked)" error={errors.district_id}>
+            <Input value={resolvedDistrict} disabled placeholder="Resolved from PIN" />
+          </FormField>
+
+          <FormField
+            id="requirement-address"
+            label="Full address"
+            optional
+            error={errors.address}
+            className="md:col-span-2"
+          >
+            <Textarea
+              rows={3}
+              value={address}
+              disabled={disabled}
+              onChange={(event) => {
+                setAddress(event.target.value);
+                clearError('address');
+              }}
+              placeholder="Posting location address (can differ from school profile)"
+            />
+          </FormField>
+        </div>
+      </fieldset>
+
+      <fieldset className="rounded-card border border-line bg-canvas/35 p-4 sm:p-5">
+        <legend className="px-1.5 text-sm font-semibold text-primary">Seats and salary</legend>
+        <p className="mb-4 text-sm text-ink-secondary">
+          Tell teachers how many positions are open and the monthly salary range.
+        </p>
+        <div className="grid gap-5 md:grid-cols-3">
+          <FormField
+            id="requirement-seats"
+            label="Number of teachers *"
+            error={errors.number_of_teachers}
+          >
+            <Input
+              inputMode="numeric"
+              value={numberOfTeachers}
+              disabled={disabled}
+              onChange={(event) => {
+                setNumberOfTeachers(event.target.value);
+                clearError('number_of_teachers');
+              }}
+              placeholder="1"
+            />
+          </FormField>
+
+          <FormField
+            id="requirement-salary-min"
+            label="Salary minimum (INR) *"
+            error={errors.salary_min}
+          >
+            <Input
+              inputMode="numeric"
+              value={salaryMin}
+              disabled={disabled}
+              onChange={(event) => {
+                setSalaryMin(event.target.value);
+                clearError('salary_min');
+              }}
+              placeholder="25000"
+            />
+          </FormField>
+
+          <FormField
+            id="requirement-salary-max"
+            label="Salary maximum (INR)"
+            error={errors.salary_max}
+            optional
+          >
+            <Input
+              inputMode="numeric"
+              value={salaryMax}
+              disabled={disabled}
+              onChange={(event) => {
+                setSalaryMax(event.target.value);
+                clearError('salary_max');
+              }}
+              placeholder="35000"
+            />
+          </FormField>
+        </div>
+      </fieldset>
+
+      <fieldset className="rounded-card border border-line bg-canvas/35 p-4 sm:p-5">
+        <legend className="px-1.5 text-sm font-semibold text-primary">Notes and visibility</legend>
+        <p className="mb-4 text-sm text-ink-secondary">
+          Add useful context for teachers{mode === 'create' ? ' and choose when to save' : ''}.
+        </p>
+        <div className="grid gap-5 md:grid-cols-2">
+          <FormField
+            id="requirement-notes"
+            label="Extra notes"
+            error={errors.extra_notes}
+            optional
+            className="md:col-span-2"
+          >
+            <Textarea
+              rows={4}
+              value={extraNotes}
+              disabled={disabled}
+              onChange={(event) => {
+                setExtraNotes(event.target.value);
+                clearError('extra_notes');
+              }}
+              placeholder="Anything a teacher should know about this role."
+            />
+          </FormField>
+
+          {mode === 'create' ? (
+            <FormField
+              id="requirement-visibility"
+              label="Visibility *"
+              hint="Drafts are private to you. Publishing makes the requirement visible to the admin team and unlocks sourcing."
+              className="md:col-span-2"
+            >
+              <Select
+                value={createStatus}
+                disabled={disabled}
+                onChange={(event) => setCreateStatus(event.target.value as 'draft' | 'open')}
+              >
+                <option value="draft">Save as draft</option>
+                <option value="open" disabled={!canPublish || resolvedLaunched === false}>
+                  Publish now
+                </option>
+              </Select>
+            </FormField>
+          ) : null}
+        </div>
+      </fieldset>
 
       {mode === 'create' && !canPublish ? (
         <Alert variant="info" title="Drafts only for now">
@@ -478,12 +613,12 @@ export function RequirementForm({
         </Alert>
       ) : null}
 
-      <div className="flex flex-wrap items-center gap-3">
+      <div className="flex flex-wrap items-center gap-3 border-t border-line pt-5">
         <Button type="submit" loading={submitting} disabled={disabled}>
           {submitLabel}
         </Button>
         <Link
-          className="inline-flex h-10 items-center rounded-control border border-line-strong bg-surface px-4 text-sm font-semibold text-ink hover:bg-subtle"
+          className="inline-flex min-h-11 items-center rounded-control border border-line-strong bg-surface px-4 text-sm font-semibold text-ink transition-colors hover:bg-subtle"
           href={cancelHref}
         >
           Cancel

@@ -1,10 +1,10 @@
 import { RoleGuard } from '@/components/auth-guard';
-import { RoleHome } from '@/components/role-home';
+import { TeacherDashboard } from '@/components/teacher/teacher-dashboard';
 
 export default function TeacherHomePage() {
   return (
     <RoleGuard role="teacher">
-      <RoleHome role="teacher" />
+      <TeacherDashboard />
     </RoleGuard>
   );
 }

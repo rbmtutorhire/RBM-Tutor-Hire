@@ -2,11 +2,12 @@
 
 import type { MeResponse, TeacherDomainRequest } from '@rbm/contracts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CheckCircle2, Circle } from 'lucide-react';
+import { CheckCircle2, ChevronDown, Circle, Search, X } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 
 import { Alert } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { FormField } from '@/components/ui/form-field';
 import { Input } from '@/components/ui/input';
@@ -40,6 +41,24 @@ const emptyDetails: QualificationDetails = {
   percentage: '',
 };
 
+function isValidYear(value: string): boolean {
+  if (value.trim() === '') {
+    return false;
+  }
+
+  const year = Number(value);
+  return Number.isInteger(year) && year >= 1900 && year <= currentYear;
+}
+
+function isValidPercentage(value: string): boolean {
+  if (value.trim() === '') {
+    return false;
+  }
+
+  const percentage = Number(value);
+  return Number.isFinite(percentage) && percentage >= 0 && percentage <= 100;
+}
+
 export function QualificationsStep() {
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -51,6 +70,9 @@ export function QualificationsStep() {
   const teacher = meQuery.data?.teacher;
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [details, setDetails] = useState<Record<string, QualificationDetails>>({});
+  const [expandedDetailId, setExpandedDetailId] = useState<string | null>(null);
+  const [expandedCategory, setExpandedCategory] = useState<string | null>(null);
+  const [search, setSearch] = useState('');
   const [attempted, setAttempted] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
   const initializedFor = useRef<string | null>(null);
@@ -94,18 +116,12 @@ export function QualificationsStep() {
 
   function isDetailsComplete(id: string): boolean {
     const value = details[id] ?? emptyDetails;
-    const year = Number(value.passing_year);
-    const percentage = Number(value.percentage);
 
     return (
       value.specialization.trim().length > 0 &&
       value.institute_name.trim().length > 0 &&
-      Number.isInteger(year) &&
-      year >= 1900 &&
-      year <= currentYear &&
-      value.percentage.trim().length > 0 &&
-      percentage >= 0 &&
-      percentage <= 100
+      isValidYear(value.passing_year) &&
+      isValidPercentage(value.percentage)
     );
   }
 
@@ -134,6 +150,16 @@ export function QualificationsStep() {
     };
   }
 
+  function revealFirstIncomplete(): void {
+    const firstIncomplete = selectedIds.find((id) => !isDetailsComplete(id));
+
+    if (firstIncomplete !== undefined) {
+      setExpandedDetailId(firstIncomplete);
+    }
+
+    revealFirstError(rootRef.current);
+  }
+
   async function persist(payload: TeacherDomainRequest, destination: 'next' | 'dashboard') {
     try {
       await mutation.mutateAsync(payload);
@@ -157,7 +183,7 @@ export function QualificationsStep() {
       setValidationError(
         'Add the required details for every selected qualification before saving and exiting.',
       );
-      revealFirstError(rootRef.current);
+      revealFirstIncomplete();
       return;
     }
 
@@ -170,6 +196,7 @@ export function QualificationsStep() {
 
     if (selectedIds.includes(id)) {
       setSelectedIds((current) => current.filter((value) => value !== id));
+      setExpandedDetailId((current) => (current === id ? null : current));
       return;
     }
 
@@ -191,6 +218,7 @@ export function QualificationsStep() {
         },
       };
     });
+    setExpandedDetailId(id);
   }
 
   function updateDetail(id: string, field: keyof QualificationDetails, value: string): void {
@@ -230,10 +258,29 @@ export function QualificationsStep() {
     categories.set(category, [...(categories.get(category) ?? []), qualification]);
   }
 
+  const query = search.trim().toLowerCase();
+  const categoryGroups = [...categories.entries()]
+    .map(([category, items]) => {
+      const categoryMatches = query.length > 0 && category.toLowerCase().includes(query);
+      const matchingItems =
+        query.length === 0 || categoryMatches
+          ? items
+          : items.filter((item) => item.name.toLowerCase().includes(query));
+
+      return { category, items, matchingItems };
+    })
+    .filter((group) => query.length === 0 || group.matchingItems.length > 0);
+
+  const completeCount = selectedIds.filter((id) => isDetailsComplete(id)).length;
+  const incompleteCount = selectedIds.length - completeCount;
   const hint =
     selectedIds.length === 0
       ? 'Select at least one qualification.'
-      : 'Add specialization, institute, passing year and percentage for every selected qualification.';
+      : incompleteCount > 0
+        ? `${incompleteCount} selected ${
+            incompleteCount === 1 ? 'qualification needs' : 'qualifications need'
+          } details.`
+        : 'All selected qualification details are complete.';
 
   return (
     <div ref={rootRef} className="space-y-6">
@@ -249,7 +296,7 @@ export function QualificationsStep() {
         </Alert>
       ) : null}
 
-      {attempted && selectedIds.length > 0 && !selectedIds.every(isDetailsComplete) ? (
+      {attempted && selectedIds.length > 0 && incompleteCount > 0 ? (
         <Alert variant="error" title="Check qualification details">
           Add the required details for every selected qualification before continuing.
         </Alert>
@@ -263,142 +310,318 @@ export function QualificationsStep() {
           </p>
         </CardHeader>
         <CardContent className="space-y-6">
-          <div className="space-y-5">
-            {[...categories.entries()].map(([category, items]) => (
-              <fieldset key={category} className="space-y-3">
-                <legend className="text-sm font-semibold text-ink">{category}</legend>
-                <div className="grid gap-2 sm:grid-cols-2">
-                  {items.map((item) => (
-                    <label
-                      key={item.id}
-                      className="flex min-h-11 items-center gap-3 rounded-control border border-line px-3 text-sm"
+          <div className="space-y-4">
+            <FormField id="qualification-search" label="Search qualifications">
+              <div className="relative">
+                <Search
+                  aria-hidden="true"
+                  className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-ink-muted"
+                />
+                <Input
+                  id="qualification-search"
+                  type="search"
+                  className="pl-9 pr-12"
+                  value={search}
+                  onChange={(event) => setSearch(event.target.value)}
+                  placeholder="e.g. B.Ed or Bachelor"
+                />
+                {search.length > 0 ? (
+                  <button
+                    type="button"
+                    aria-label="Clear qualification search"
+                    className="absolute right-1 top-1/2 inline-flex size-11 -translate-y-1/2 items-center justify-center rounded-control text-ink-muted hover:bg-subtle hover:text-ink"
+                    onClick={() => setSearch('')}
+                  >
+                    <X aria-hidden="true" className="size-4" />
+                  </button>
+                ) : null}
+              </div>
+            </FormField>
+
+            <div className="flex flex-wrap items-end justify-between gap-2">
+              <h3 className="text-sm font-semibold text-ink">Choose qualifications</h3>
+              <p className="text-xs text-ink-secondary">
+                {selectedIds.length} selected &middot; {completeCount} complete
+              </p>
+            </div>
+
+            {qualifications.length === 0 ? (
+              <p className="rounded-control border border-dashed border-line p-4 text-sm text-ink-secondary">
+                No qualifications are available yet. Refresh the page and try again.
+              </p>
+            ) : categoryGroups.length === 0 ? (
+              <div className="space-y-3 rounded-control border border-dashed border-line p-4">
+                <p className="text-sm text-ink-secondary">
+                  No qualifications match &ldquo;{search.trim()}&rdquo;.
+                </p>
+                <Button type="button" variant="outline" size="sm" onClick={() => setSearch('')}>
+                  Clear search
+                </Button>
+              </div>
+            ) : query.length > 0 ? (
+              <div className="space-y-4">
+                {categoryGroups.map(({ category, matchingItems }) => (
+                  <fieldset key={category} className="space-y-2">
+                    <legend className="text-sm font-semibold text-ink">{category}</legend>
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      {matchingItems.map((item) => {
+                        const selected = selectedIds.includes(item.id);
+
+                        return (
+                          <label
+                            key={item.id}
+                            className={`flex min-h-11 items-center gap-3 rounded-control border px-3 text-sm ${
+                              selected
+                                ? 'border-primary bg-primary-soft text-ink'
+                                : 'border-line bg-surface text-ink'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              className="size-5 shrink-0 accent-primary"
+                              checked={selected}
+                              onChange={() => toggle(item.id)}
+                            />
+                            {item.name}
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </fieldset>
+                ))}
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {categoryGroups.map(({ category, items }) => {
+                  const open = expandedCategory === category;
+                  const selectedInCategory = items.filter((item) =>
+                    selectedIds.includes(item.id),
+                  ).length;
+                  const panelId = `qualification-category-${category.replace(/\s+/g, '-')}`;
+
+                  return (
+                    <section
+                      key={category}
+                      className="overflow-hidden rounded-control border border-line"
+                      aria-label={`${category} qualifications`}
                     >
-                      <input
-                        type="checkbox"
-                        className="size-5"
-                        checked={selectedIds.includes(item.id)}
-                        onChange={() => toggle(item.id)}
-                      />
-                      {item.name}
-                    </label>
-                  ))}
-                </div>
-              </fieldset>
-            ))}
+                      <button
+                        type="button"
+                        className="flex min-h-14 w-full items-center justify-between gap-3 px-4 py-3 text-left hover:bg-subtle"
+                        aria-expanded={open}
+                        aria-controls={panelId}
+                        onClick={() => setExpandedCategory(open ? null : category)}
+                      >
+                        <span>
+                          <span className="block text-sm font-semibold text-ink">{category}</span>
+                          <span className="mt-0.5 block text-xs text-ink-secondary">
+                            {items.length} {items.length === 1 ? 'qualification' : 'qualifications'}{' '}
+                            &middot; {selectedInCategory} selected
+                          </span>
+                        </span>
+                        <ChevronDown
+                          aria-hidden="true"
+                          className={`size-4 shrink-0 text-ink-muted transition-transform ${
+                            open ? 'rotate-180' : ''
+                          }`}
+                        />
+                      </button>
+
+                      {open ? (
+                        <div
+                          id={panelId}
+                          className="grid gap-2 border-t border-line p-4 sm:grid-cols-2"
+                        >
+                          {items.map((item) => {
+                            const selected = selectedIds.includes(item.id);
+
+                            return (
+                              <label
+                                key={item.id}
+                                className={`flex min-h-11 items-center gap-3 rounded-control border px-3 text-sm ${
+                                  selected
+                                    ? 'border-primary bg-primary-soft text-ink'
+                                    : 'border-line bg-surface text-ink'
+                                }`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  className="size-5 shrink-0 accent-primary"
+                                  checked={selected}
+                                  onChange={() => toggle(item.id)}
+                                />
+                                {item.name}
+                              </label>
+                            );
+                          })}
+                        </div>
+                      ) : null}
+                    </section>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           {selectedQualifications.length > 0 ? (
             <div className="space-y-3">
-              <h3 className="text-sm font-semibold text-ink">Qualification details</h3>
-              {selectedQualifications.map((item) => {
-                const value = details[item.id] ?? emptyDetails;
-                const complete = isDetailsComplete(item.id);
-                const fieldError = (field: keyof QualificationDetails, message: string) =>
-                  attempted && !isDetailsComplete(item.id) && value[field].trim().length === 0
-                    ? message
-                    : undefined;
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-ink">Qualification details</h3>
+                <p className="text-xs text-ink-secondary">
+                  {completeCount} of {selectedQualifications.length} complete
+                </p>
+              </div>
 
-                return (
-                  <section
-                    key={item.id}
-                    className="rounded-control border border-line p-4"
-                    aria-label={`Details for ${item.name}`}
-                  >
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div>
-                        <h4 className="font-semibold text-ink">{item.name}</h4>
-                        <p className="text-xs text-ink-secondary">
-                          {complete ? 'Details complete' : 'Details needed'}
-                        </p>
+              <div className="space-y-3">
+                {selectedQualifications.map((item) => {
+                  const value = details[item.id] ?? emptyDetails;
+                  const complete = isDetailsComplete(item.id);
+                  const open = expandedDetailId === item.id;
+                  const panelId = `qualification-details-${item.id}`;
+                  const specializationError =
+                    attempted && value.specialization.trim().length === 0
+                      ? 'Enter a specialization.'
+                      : undefined;
+                  const instituteError =
+                    attempted && value.institute_name.trim().length === 0
+                      ? 'Enter an institute name.'
+                      : undefined;
+                  const yearError =
+                    attempted && !isValidYear(value.passing_year)
+                      ? `Enter a passing year from 1900 to ${currentYear}.`
+                      : undefined;
+                  const percentageError =
+                    attempted && !isValidPercentage(value.percentage)
+                      ? 'Enter a percentage from 0 to 100.'
+                      : undefined;
+
+                  return (
+                    <section
+                      key={item.id}
+                      className={`overflow-hidden rounded-control border ${
+                        complete ? 'border-line' : 'border-warning/40'
+                      }`}
+                      aria-label={`Details for ${item.name}`}
+                    >
+                      <div className="flex items-stretch">
+                        <button
+                          type="button"
+                          className="flex min-h-14 min-w-0 flex-1 items-center justify-between gap-3 px-4 py-3 text-left hover:bg-subtle"
+                          aria-expanded={open}
+                          aria-controls={panelId}
+                          onClick={() => setExpandedDetailId(open ? null : item.id)}
+                        >
+                          <span className="min-w-0">
+                            <span className="block break-words text-sm font-semibold text-ink">
+                              {item.name}
+                            </span>
+                            <span
+                              className={`mt-0.5 flex items-center gap-1.5 text-xs font-medium ${
+                                complete ? 'text-success' : 'text-warning'
+                              }`}
+                            >
+                              {complete ? (
+                                <CheckCircle2 aria-hidden="true" className="size-3.5" />
+                              ) : (
+                                <Circle aria-hidden="true" className="size-3.5" />
+                              )}
+                              {complete ? 'Details complete' : 'Details required'}
+                            </span>
+                          </span>
+                          <ChevronDown
+                            aria-hidden="true"
+                            className={`size-4 shrink-0 text-ink-muted transition-transform ${
+                              open ? 'rotate-180' : ''
+                            }`}
+                          />
+                        </button>
+                        <button
+                          type="button"
+                          className="min-h-14 shrink-0 border-l border-line px-4 text-sm font-semibold text-primary underline hover:bg-subtle"
+                          aria-label={`Remove ${item.name}`}
+                          onClick={() => toggle(item.id)}
+                        >
+                          Remove
+                        </button>
                       </div>
-                      <span
-                        className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${
-                          complete
-                            ? 'bg-success-soft text-success'
-                            : 'bg-accent-soft text-accent-text'
-                        }`}
-                      >
-                        {complete ? (
-                          <CheckCircle2 aria-hidden="true" className="size-3.5" />
-                        ) : (
-                          <Circle aria-hidden="true" className="size-3.5" />
-                        )}
-                        {complete ? 'Complete' : 'Required'}
-                      </span>
-                    </div>
 
-                    <div className="mt-4 grid gap-4 lg:grid-cols-2">
-                      <FormField
-                        id={`specialization-${item.id}`}
-                        label="Specialization"
-                        error={fieldError('specialization', 'Enter a specialization.')}
-                      >
-                        <Input
-                          value={value.specialization}
-                          onChange={(event) =>
-                            updateDetail(item.id, 'specialization', event.target.value)
-                          }
-                        />
-                      </FormField>
-                      <FormField
-                        id={`institute-${item.id}`}
-                        label="Institute"
-                        error={fieldError('institute_name', 'Enter an institute name.')}
-                      >
-                        <Input
-                          value={value.institute_name}
-                          onChange={(event) =>
-                            updateDetail(item.id, 'institute_name', event.target.value)
-                          }
-                        />
-                      </FormField>
-                      <FormField
-                        id={`passing-year-${item.id}`}
-                        label="Passing year"
-                        error={
-                          attempted && !isDetailsComplete(item.id)
-                            ? 'Enter a valid passing year.'
-                            : undefined
-                        }
-                      >
-                        <Input
-                          type="number"
-                          min={1900}
-                          max={currentYear}
-                          inputMode="numeric"
-                          value={value.passing_year}
-                          onChange={(event) =>
-                            updateDetail(item.id, 'passing_year', event.target.value)
-                          }
-                        />
-                      </FormField>
-                      <FormField
-                        id={`percentage-${item.id}`}
-                        label="Percentage"
-                        error={
-                          attempted && !isDetailsComplete(item.id)
-                            ? 'Enter a percentage from 0 to 100.'
-                            : undefined
-                        }
-                      >
-                        <Input
-                          type="number"
-                          min={0}
-                          max={100}
-                          step="0.01"
-                          inputMode="decimal"
-                          value={value.percentage}
-                          onChange={(event) =>
-                            updateDetail(item.id, 'percentage', event.target.value)
-                          }
-                        />
-                      </FormField>
-                    </div>
-                  </section>
-                );
-              })}
+                      {open ? (
+                        <div id={panelId} className="border-t border-line p-4">
+                          <div className="grid gap-4 lg:grid-cols-2">
+                            <FormField
+                              id={`specialization-${item.id}`}
+                              label="Specialization"
+                              required
+                              error={specializationError}
+                            >
+                              <Input
+                                value={value.specialization}
+                                onChange={(event) =>
+                                  updateDetail(item.id, 'specialization', event.target.value)
+                                }
+                              />
+                            </FormField>
+                            <FormField
+                              id={`institute-${item.id}`}
+                              label="Institute"
+                              required
+                              error={instituteError}
+                            >
+                              <Input
+                                value={value.institute_name}
+                                onChange={(event) =>
+                                  updateDetail(item.id, 'institute_name', event.target.value)
+                                }
+                              />
+                            </FormField>
+                            <FormField
+                              id={`passing-year-${item.id}`}
+                              label="Passing year"
+                              required
+                              error={yearError}
+                            >
+                              <Input
+                                type="number"
+                                min={1900}
+                                max={currentYear}
+                                inputMode="numeric"
+                                value={value.passing_year}
+                                onChange={(event) =>
+                                  updateDetail(item.id, 'passing_year', event.target.value)
+                                }
+                              />
+                            </FormField>
+                            <FormField
+                              id={`percentage-${item.id}`}
+                              label="Percentage"
+                              required
+                              error={percentageError}
+                            >
+                              <Input
+                                type="number"
+                                min={0}
+                                max={100}
+                                step="0.01"
+                                inputMode="decimal"
+                                value={value.percentage}
+                                onChange={(event) =>
+                                  updateDetail(item.id, 'percentage', event.target.value)
+                                }
+                              />
+                            </FormField>
+                          </div>
+                        </div>
+                      ) : null}
+                    </section>
+                  );
+                })}
+              </div>
             </div>
-          ) : null}
+          ) : (
+            <p className="rounded-control border border-dashed border-line p-4 text-sm text-ink-secondary">
+              Select a qualification above to add its details.
+            </p>
+          )}
 
           <OnboardingActions
             previous={previous}
@@ -407,13 +630,17 @@ export function QualificationsStep() {
             primaryDisabled={selectedIds.length === 0}
             hint={hint}
             onPrimary={() => {
+              if (mutation.isPending) {
+                return;
+              }
+
               setAttempted(true);
               const payload = buildPayload();
 
               if (payload !== null) {
                 void persist(payload, 'next');
               } else {
-                revealFirstError(rootRef.current);
+                revealFirstIncomplete();
               }
             }}
           />

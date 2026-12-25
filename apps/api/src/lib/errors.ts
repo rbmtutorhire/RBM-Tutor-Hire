@@ -59,6 +59,7 @@ const fallbackMessages: Partial<Record<ActiveErrorCode, string>> = {
   NOT_FOUND: 'Resource not found.',
   FORBIDDEN: 'You do not have permission to perform this action.',
   ALREADY_EXISTS: 'The resource already exists.',
+  NOTIFICATION_NOT_RETRYABLE: 'This notification cannot be retried.',
 };
 
 export function errorMessage(code: ActiveErrorCode): string {

@@ -1,5 +1,18 @@
 import type {
   AcceptInviteRequest,
+  AdminAuditLogDetail,
+  AdminAuditLogListQuery,
+  AdminAuditLogListResponse,
+  AdminMessageCreateRequest,
+  AdminMessageInboxQuery,
+  AdminMessageInboxResponse,
+  AdminMessageListQuery,
+  AdminMessageThreadSeenRequest,
+  AdminMessageThreadSeenResponse,
+  AdminRole,
+  AdminRoleCreateRequest,
+  AdminRoleListResponse,
+  AdminRoleUpdateRequest,
   AdminSchoolBlockRequest,
   AdminSchoolDetail,
   AdminSchoolListQuery,
@@ -15,6 +28,14 @@ import type {
   AdminMasterPageResponse,
   AdminMasterType,
   AdminMasterWriteRequest,
+  AdminNotification,
+  AdminNotificationListQuery,
+  AdminNotificationListResponse,
+  AdminNotificationTemplate,
+  AdminNotificationTemplateCreateRequest,
+  AdminNotificationTemplateListQuery,
+  AdminNotificationTemplateListResponse,
+  AdminNotificationTemplateUpdateRequest,
   AdminSchoolVerifyRequest,
   AdminTeacherBulkRequest,
   AdminTeacherBulkResponse,
@@ -26,11 +47,23 @@ import type {
   AdminTeacherRejectRequest,
   AdminTeacherStrikeRequest,
   AdminTeacherStrikeResponse,
+  AdminTeamListQuery,
+  AdminTeamListResponse,
+  AdminTeamMember,
+  AdminTeamMemberCreateRequest,
+  AdminTeamMemberCreateResponse,
+  AdminTeamMemberUpdateRequest,
+  AdminTeamResetPasswordRequest,
+  AdminTeamResetPasswordResponse,
+  AdminTeamResendInviteResponse,
+  AdminTeamRevokeRequest,
   AcceptInviteResponse,
   AdminRequestCardListResponse,
   ChangeMobileRequest,
   ChangeMobileResponse,
   ChangePasswordRequest,
+  EmailDeliverySettings,
+  EmailDeliverySettingsUpdate,
   EmailTokenRequest,
   ErrorCode,
   ErrorField,
@@ -43,6 +76,8 @@ import type {
   MasterClassesResponse,
   MasterClassSubjectsResponse,
   MasterDistrictsResponse,
+  MasterExperienceLevelsResponse,
+  MasterHiringTypesResponse,
   MasterPincodeResponse,
   MasterPincodesResponse,
   MasterQualificationsResponse,
@@ -50,10 +85,22 @@ import type {
   MasterStatesResponse,
   MasterSubjectsResponse,
   MeResponse,
+  Message,
+  MessageListResponse,
+  NotificationHistoryItem,
+  NotificationHistoryListQuery,
+  NotificationHistoryListResponse,
+  NotificationReadAllResponse,
+  NotificationRole,
+  NotificationRoleSetting,
+  NotificationSettingsResponse,
+  NotificationSettingsUpdateRequest,
   OnboardingEventRequest,
   OnboardingFunnelQuery,
   OnboardingFunnelResponse,
   PasswordChangedResponse,
+  PipelineCard,
+  PipelineCardListResponse,
   RefreshResponse,
   RegisterRequest,
   RegisterResponse,
@@ -72,6 +119,7 @@ import type {
   ResendVerificationRequest,
   ResendVerificationResponse,
   ResetPasswordRequest,
+  SchoolCandidateDetail,
   SchoolCompleteResponse,
   SchoolContactEmailRequestResponse,
   SchoolContactEmailVerifyRequest,
@@ -85,6 +133,13 @@ import type {
   SchoolDocumentRecordRequest,
   SchoolDocumentUploadUrlRequest,
   SchoolDocumentUploadUrlResponse,
+  SchoolPipelineInterviewCompleteRequest,
+  SchoolPipelineMarkJoinedRequest,
+  SchoolPipelineMarkJoinedResponse,
+  SchoolPipelineNoShowResponse,
+  SchoolPipelineRejectRequest,
+  SchoolMessageCreateRequest,
+  SchoolPipelineScheduleInterviewRequest,
   SchoolProfileUpdateRequest,
   SchoolSummary,
   SessionUser,
@@ -619,6 +674,29 @@ export const api = {
       },
     },
   },
+  notifications: {
+    list: (query: NotificationHistoryListQuery) =>
+      request<NotificationHistoryListResponse>(`/v1/notifications?${toQueryString(query)}`, {
+        reportError: false,
+      }),
+    markRead: (id: string) =>
+      request<NotificationHistoryItem>(`/v1/notifications/${id}/read`, {
+        method: 'PATCH',
+        reportError: false,
+      }),
+    readAll: () =>
+      request<NotificationReadAllResponse>('/v1/notifications/read-all', {
+        method: 'POST',
+        reportError: false,
+      }),
+  },
+  messages: {
+    markSeen: (id: string) =>
+      request<Message>(`/v1/messages/${id}/seen`, {
+        method: 'PATCH',
+        reportError: false,
+      }),
+  },
   requirements: {
     list: (query: RequirementListQuery) => {
       const params = new URLSearchParams();
@@ -645,9 +723,71 @@ export const api = {
         body,
       }),
   },
+  school: {
+    pipeline: {
+      list: (requirementId: string) =>
+        request<PipelineCardListResponse>(`/v1/school/requirements/${requirementId}/pipeline`),
+      get: (id: string) => request<SchoolCandidateDetail>(`/v1/school/pipeline/${id}`),
+      select: (id: string) =>
+        request<PipelineCard>(`/v1/school/pipeline/${id}/select`, {
+          method: 'POST',
+          reportError: false,
+        }),
+      reject: (id: string, body: SchoolPipelineRejectRequest) =>
+        request<PipelineCard>(`/v1/school/pipeline/${id}/reject`, {
+          method: 'POST',
+          body,
+          reportError: false,
+        }),
+      scheduleInterview: (id: string, body: SchoolPipelineScheduleInterviewRequest) =>
+        request<PipelineCard>(`/v1/school/pipeline/${id}/schedule-interview`, {
+          method: 'POST',
+          body,
+          reportError: false,
+        }),
+      completeInterview: (id: string, body: SchoolPipelineInterviewCompleteRequest) =>
+        request<PipelineCard>(`/v1/school/pipeline/${id}/interview-complete`, {
+          method: 'POST',
+          body,
+          reportError: false,
+        }),
+      reportNoShow: (id: string) =>
+        request<SchoolPipelineNoShowResponse>(`/v1/school/pipeline/${id}/interview-no-show`, {
+          method: 'POST',
+          reportError: false,
+        }),
+      finalSelect: (id: string) =>
+        request<PipelineCard>(`/v1/school/pipeline/${id}/final-select`, {
+          method: 'POST',
+          reportError: false,
+        }),
+      markJoined: (id: string, body: SchoolPipelineMarkJoinedRequest) =>
+        request<SchoolPipelineMarkJoinedResponse>(`/v1/school/pipeline/${id}/mark-joined`, {
+          method: 'POST',
+          body,
+          reportError: false,
+        }),
+    },
+    requirements: {
+      messages: {
+        list: (requirementId: string) =>
+          request<MessageListResponse>(`/v1/school/requirements/${requirementId}/messages`, {
+            reportError: false,
+          }),
+        create: (requirementId: string, body: SchoolMessageCreateRequest) =>
+          request<Message>(`/v1/school/requirements/${requirementId}/messages`, {
+            method: 'POST',
+            body,
+            reportError: false,
+          }),
+      },
+    },
+  },
   master: {
     boards: () => request<MasterBoardsResponse>('/v1/master/boards'),
     schoolTypes: () => request<MasterSchoolTypesResponse>('/v1/master/school-types'),
+    hiringTypes: () => request<MasterHiringTypesResponse>('/v1/master/hiring-types'),
+    experienceLevels: () => request<MasterExperienceLevelsResponse>('/v1/master/experience-levels'),
     states: () => request<MasterStatesResponse>('/v1/master/states'),
     districts: (stateId?: string, options?: { launchedOnly?: boolean }) => {
       const params = new URLSearchParams();
@@ -686,6 +826,10 @@ export const api = {
           method: 'POST',
           body,
         }),
+      messages: (id: string) =>
+        request<MessageListResponse>(`/v1/teacher/requests/${id}/messages`, {
+          reportError: false,
+        }),
     },
     updateBase: (body: TeacherBaseRequest) =>
       request<TeacherSummary>('/v1/me/teacher/base', { method: 'PUT', body }),
@@ -722,6 +866,99 @@ export const api = {
     },
   },
   admin: {
+    team: {
+      list: (query: AdminTeamListQuery) =>
+        request<AdminTeamListResponse>(`/v1/admin/team/members?${toQueryString(query)}`),
+      get: (id: string) => request<AdminTeamMember>(`/v1/admin/team/members/${id}`),
+      create: (body: AdminTeamMemberCreateRequest) =>
+        request<AdminTeamMemberCreateResponse>('/v1/admin/team/members', {
+          method: 'POST',
+          body,
+          reportError: false,
+        }),
+      update: (id: string, body: AdminTeamMemberUpdateRequest) =>
+        request<AdminTeamMember>(`/v1/admin/team/members/${id}`, {
+          method: 'PATCH',
+          body,
+          reportError: false,
+        }),
+      suspend: (id: string) =>
+        request<AdminTeamMember>(`/v1/admin/team/members/${id}/suspend`, {
+          method: 'POST',
+          reportError: false,
+        }),
+      reactivate: (id: string) =>
+        request<AdminTeamMember>(`/v1/admin/team/members/${id}/reactivate`, {
+          method: 'POST',
+          reportError: false,
+        }),
+      revoke: (id: string, body: AdminTeamRevokeRequest) =>
+        request<AdminTeamMember>(`/v1/admin/team/members/${id}/revoke`, {
+          method: 'POST',
+          body,
+          reportError: false,
+        }),
+      resetPassword: (id: string, body: AdminTeamResetPasswordRequest) =>
+        request<AdminTeamResetPasswordResponse>(`/v1/admin/team/members/${id}/reset-password`, {
+          method: 'POST',
+          body,
+          reportError: false,
+        }),
+      resendInvite: (id: string) =>
+        request<AdminTeamResendInviteResponse>(`/v1/admin/team/members/${id}/resend-invite`, {
+          method: 'POST',
+          reportError: false,
+        }),
+      cancelInvite: (id: string) =>
+        request<void>(`/v1/admin/team/members/${id}/invite`, {
+          method: 'DELETE',
+          reportError: false,
+        }),
+    },
+    roles: {
+      list: () => request<AdminRoleListResponse>('/v1/admin/roles'),
+      create: (body: AdminRoleCreateRequest) =>
+        request<AdminRole>('/v1/admin/roles', { method: 'POST', body, reportError: false }),
+      update: (id: string, body: AdminRoleUpdateRequest) =>
+        request<AdminRole>(`/v1/admin/roles/${id}`, {
+          method: 'PATCH',
+          body,
+          reportError: false,
+        }),
+      archive: (id: string) =>
+        request<AdminRole>(`/v1/admin/roles/${id}/archive`, {
+          method: 'POST',
+          reportError: false,
+        }),
+      restore: (id: string) =>
+        request<AdminRole>(`/v1/admin/roles/${id}/restore`, {
+          method: 'POST',
+          reportError: false,
+        }),
+    },
+    auditLogs: {
+      list: (query: AdminAuditLogListQuery) =>
+        request<AdminAuditLogListResponse>(`/v1/admin/audit-logs?${toQueryString(query)}`),
+      get: (id: string) => request<AdminAuditLogDetail>(`/v1/admin/audit-logs/${id}`),
+    },
+    messages: {
+      listThreads: (query: AdminMessageInboxQuery) =>
+        request<AdminMessageInboxResponse>(`/v1/admin/messages/threads?${toQueryString(query)}`, {
+          reportError: false,
+        }),
+      markThreadSeen: (body: AdminMessageThreadSeenRequest) =>
+        request<AdminMessageThreadSeenResponse>('/v1/admin/messages/threads/seen', {
+          method: 'POST',
+          body,
+          reportError: false,
+        }),
+      list: (query: AdminMessageListQuery) =>
+        request<MessageListResponse>(`/v1/admin/messages?${toQueryString(query)}`, {
+          reportError: false,
+        }),
+      create: (body: AdminMessageCreateRequest) =>
+        request<Message>('/v1/admin/messages', { method: 'POST', body, reportError: false }),
+    },
     requests: {
       list: (query: RequestListQuery) =>
         request<AdminRequestCardListResponse>(`/v1/admin/requests?${toQueryString(query)}`),
@@ -822,7 +1059,13 @@ export const api = {
         const params = new URLSearchParams();
 
         for (const [key, value] of Object.entries(query)) {
-          if (value !== undefined) {
+          if (value === undefined) continue;
+
+          if (Array.isArray(value)) {
+            for (const item of value) {
+              params.append(key, String(item));
+            }
+          } else {
             params.set(key, String(value));
           }
         }
@@ -831,6 +1074,46 @@ export const api = {
           `/v1/admin/onboarding/funnel?${params.toString()}`,
         );
       },
+    },
+    notifications: {
+      getSettings: () => request<NotificationSettingsResponse>('/v1/admin/notification-settings'),
+      updateSettings: (role: NotificationRole, body: NotificationSettingsUpdateRequest) =>
+        request<NotificationRoleSetting>(`/v1/admin/notification-settings/${role}`, {
+          method: 'PUT',
+          body,
+          reportError: false,
+        }),
+      getEmailDeliverySettings: () =>
+        request<EmailDeliverySettings>('/v1/admin/email-delivery-settings'),
+      updateEmailDeliverySettings: (body: EmailDeliverySettingsUpdate) =>
+        request<EmailDeliverySettings>('/v1/admin/email-delivery-settings', {
+          method: 'PUT',
+          body,
+          reportError: false,
+        }),
+      listTemplates: (query: AdminNotificationTemplateListQuery) =>
+        request<AdminNotificationTemplateListResponse>(
+          `/v1/admin/notification-templates?${toQueryString(query)}`,
+        ),
+      createTemplate: (body: AdminNotificationTemplateCreateRequest) =>
+        request<AdminNotificationTemplate>('/v1/admin/notification-templates', {
+          method: 'POST',
+          body,
+          reportError: false,
+        }),
+      updateTemplate: (id: string, body: AdminNotificationTemplateUpdateRequest) =>
+        request<AdminNotificationTemplate>(`/v1/admin/notification-templates/${id}`, {
+          method: 'PUT',
+          body,
+          reportError: false,
+        }),
+      list: (query: AdminNotificationListQuery) =>
+        request<AdminNotificationListResponse>(`/v1/admin/notifications?${toQueryString(query)}`),
+      retry: (id: string) =>
+        request<AdminNotification>(`/v1/admin/notifications/${id}/retry`, {
+          method: 'POST',
+          reportError: false,
+        }),
     },
     whatsapp: {
       accounts: {

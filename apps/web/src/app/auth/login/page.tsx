@@ -16,7 +16,7 @@ import { PageLoader } from '@/components/ui/page-loader';
 import { PasswordInput } from '@/components/ui/password-input';
 import { ApiError, fieldErrors } from '@/lib/api-client';
 import { loginFormSchema, type LoginFormValues } from '@/lib/auth-schemas';
-import { roleHome, safeNextPath } from '@/lib/routes';
+import { postAuthDestination } from '@/lib/routes';
 
 function LoginForm() {
   const router = useRouter();
@@ -38,7 +38,7 @@ function LoginForm() {
 
   useEffect(() => {
     if (status === 'authenticated' && user !== null) {
-      router.replace(safeNextPath(next, roleHome(user.role)));
+      router.replace(postAuthDestination(user, next));
     }
   }, [status, user, next, router]);
 
@@ -47,7 +47,7 @@ function LoginForm() {
 
     try {
       const session = await login(values);
-      router.replace(safeNextPath(next, roleHome(session.role)));
+      router.replace(postAuthDestination(session, next));
     } catch (error) {
       const failure =
         error instanceof ApiError

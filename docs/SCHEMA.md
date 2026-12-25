@@ -4,20 +4,20 @@
 | --- | --- |
 | Product | RBMTutorHire — managed teacher-hiring marketplace, Delhi NCR |
 | Doc set | `docs/` v1.1 |
-| Derived from | `apps/api/prisma/migrations/0001_baseline/migration.sql` v9 (27 baseline tables), `apps/api/prisma/seed.sql` v8 (15 template keys / 40 baseline rows), `docs/TECHNOLOGY.md` v1.0, `docs/API.md` v1.5, and the custom-auth/signup/onboarding/exact-pair/school-verification/admin-master targets in `docs/API.md` §4, §5.14, §5.15 and §5.29-§5.37 |
-| Status | Final v1.6 (admin master data 2026-12-06) — reference for the v9 baseline schema and the approved auth/legal/onboarding/pair/school-verification/admin-master migrations. The SQL baseline wins on current shape; Prisma Migrate owns go-forward schema per `docs/TECHNOLOGY.md` v1.0. |
+| Derived from | `apps/api/prisma/migrations/0001_baseline/migration.sql` v9 (27 baseline tables), `apps/api/prisma/seed.sql` v8 (15 template keys / 40 baseline rows), `docs/TECHNOLOGY.md` v1.6, `docs/API.md` v1.14, `docs/PIPELINE.md` v1.5, and the custom-auth/signup/onboarding/exact-pair/school-verification/admin-master/notification-management/email-delivery/pipeline-gap/requirement-master-options/experience-level-ranges/admin-rbac-audit migrations. |
+| Status | Final v1.14 (dynamic admin RBAC, Team & Access roles and admin audit log 2026-12-26; notification read state 2026-12-25; experience month bands 2026-12-25; admin-managed requirement options 2026-12-25; strict single-request rule 2026-12-24; pipeline notes, resync history and notifications 2026-12-23) - reference for the v9 baseline schema and the approved migrations. The SQL baseline wins on current shape; Prisma Migrate owns go-forward schema per `docs/TECHNOLOGY.md` v1.6. |
 | Owner | [owner — fill at sign-off] |
 | Reviewers | [team — fill at sign-off] |
-| Last change | 2026-12-06 - admin master data: 38-table target, `boards`, `school_types`, active/order columns on reference data, school board/type FKs, and the `schools.updated_at` trigger |
-| Previous change | 2026-12-06 - school onboarding and verification: 35-table target, `school_documents`, `school_verification_history`, contact-verification columns and 22/50 template target |
+| Last change | 2026-12-26 - dynamic admin RBAC: `20261226100000_admin_rbac_audit` adds `admin_roles`, `admin_role_permissions` and `admin_audit_logs`, admin columns on `users` (`full_name`, `admin_role_id`, `member_status`, `must_change_password`, `access_version`, `revoked_at`), indexes, FKs, seeded Owner/Admin roles and backfill of existing admins to Admin; target is 46 tables and S-29 is resolved for admin actions. Prior: 2026-12-25 - notification history read state: `20261225130000_notification_history_read_state` adds nullable `notification_logs.read_at` for own in-app read/unread state (10.1/10.1a/10.1b); no new table, template or index. Target remains 43 tables. Prior: 2026-12-25 - experience month bands: `20261225120000_experience_level_ranges` adds nullable unique `experience_levels.min_months` (CHECK >= 0), deactivates legacy unconfigured rows and seeds six active yearly bands; teachers remain filtered by stored `teachers.experience_months`. Target remains 43 tables. Prior: 2026-12-25 - admin-managed requirement options: added `hiring_types` and `experience_levels` reference tables, seed defaults, canonicalisation of existing requirement snapshots and backfill of `2 years` to `2–5 years`; 43-table target. Prior: 2026-12-24 - strict single-request rule: `requirement_teachers` rows are never reused; 8.1 any-status duplicate returns `ALREADY_REQUESTED` and replacement uses a different teacher. Prior: 2026-12-23 - pipeline gap target: 41 marketplace tables adding `pipeline_status_history`; nullable `requirement_teachers.interview_notes` and `interview_feedback`; `teacher_selected` and `admin_interview_no_show` template rows (25 keys / 56 rows) and their per-role channel settings. The separate WhatsApp broadcast module tables in `docs/whatsapp/` are outside this marketplace count. |
+| Previous change | 2026-12-23 - email delivery settings: 40 tables with singleton `email_delivery_settings` (global Resend/SES provider, sender and encrypted credentials); 2026-12-22 - notification management: 39 tables, role-level channel settings, then `notification_channel_settings.template_key` and per-type settings (S-08/S-10 closed); 2026-12-22 - `20261222120000_school_interview_response_template` adds `school_interview_response` email + in_app (23 keys / 52 rows); 2026-12-06 - admin master data (38 tables), school onboarding and verification (35 tables, 22/50 target) |
 
-**One line:** PostgreSQL on AWS RDS, 27 baseline tables plus `auth_sessions`, `auth_tokens` and `auth_rate_events`, plus `legal_documents`, `user_consents` and `onboarding_events`, plus `teacher_class_subjects`, `school_documents`, `school_verification_history`, `boards` and `school_types` for a 38-table target, UUID primary keys, `TEXT` + `CHECK` instead of PostgreSQL enums, one `schools.updated_at` trigger, no RLS policies, and one teacher-paid commission per placement.
+**One line:** PostgreSQL on AWS RDS, 27 baseline tables plus `auth_sessions`, `auth_tokens` and `auth_rate_events`, plus `legal_documents`, `user_consents` and `onboarding_events`, plus `teacher_class_subjects`, `school_documents`, `school_verification_history`, `boards`, `school_types`, `hiring_types`, `experience_levels`, `notification_channel_settings`, `email_delivery_settings`, `pipeline_status_history`, `admin_roles`, `admin_role_permissions` and `admin_audit_logs` for a 46-table marketplace target, UUID primary keys, `TEXT` + `CHECK` instead of PostgreSQL enums, one `experience_levels.min_months` unique band-start column, one `schools.updated_at` trigger, no RLS policies, and one teacher-paid commission per placement.
 
 ## 0. How to read this document
 
 ### 0.1 Authority and precedence
 
-1. `apps/api/prisma/migrations/0001_baseline/migration.sql` v9 is the schema baseline and is applied as the initial Prisma migration (`0001_baseline`). The original v9 SQL is archived at `docs/archive/FINAL_DATABASE_CORRECTED_v2.sql` for historical reference; do not edit it. Prisma Migrate owns the go-forward schema per `docs/TECHNOLOGY.md` v1.0. This document explains the baseline; it does not replace it.
+1. `apps/api/prisma/migrations/0001_baseline/migration.sql` v9 is the schema baseline and is applied as the initial Prisma migration (`0001_baseline`). The original v9 SQL is archived at `docs/archive/FINAL_DATABASE_CORRECTED_v2.sql` for historical reference; do not edit it. Prisma Migrate owns the go-forward schema per `docs/TECHNOLOGY.md` v1.6. This document explains the baseline; it does not replace it.
 2. If this document and the baseline SQL disagree, the SQL wins until this document is corrected.
 3. If a SQL comment and the SQL DDL disagree, the DDL wins. Several v9 comments overclaim what the database enforces; those are listed in §0.5 and §18.
 4. `apps/api/prisma/seed.sql` v8 is the truth for reference data. It is not a fixture set and it is not idempotent.
@@ -54,7 +54,7 @@
 | Triggers | One trigger: `schools_set_updated_at` maintains `schools.updated_at` on update. `strike_count`, `source_count`, `commission_eligible` inputs and invoice numbers are still set by the service layer or generated columns. |
 | RLS | None in v9. The API server is the only database client; the approved Prisma role is server-only. See §17. |
 | Foreign keys | `NO ACTION` unless an `ON DELETE` action is stated. |
-| Schema objects | v9 baseline: 27 tables, 0 views, 0 triggers, 0 functions, 0 sequences, 0 PostgreSQL enums, 0 RLS policies. Target after `0002_custom_auth`, `0004_signup_consents`, `0008_onboarding_improvements`, `20261206041607_teacher_class_subjects`, the school-verification migrations and `20261206080000_admin_master_data`: 38 tables and 1 trigger. |
+| Schema objects | v9 baseline: 27 tables, 0 views, 0 triggers, 0 functions, 0 sequences, 0 PostgreSQL enums, 0 RLS policies. Current schema after all documented migrations, including `20261225100000_requirement_master_options` (and excluding the separate WhatsApp module tables): 43 marketplace tables and 1 trigger. |
 
 ### 0.4 Baseline table inventory (27)
 
@@ -176,6 +176,63 @@ The admin-master migration also adds:
 - `idx_schools_board_id` and `idx_schools_school_type_id`.
 - `20261206070000_school_updated_at_trigger` adds the `schools_set_updated_at` trigger and function.
 
+### 0.4.7 Template migration after admin master data (no table change)
+
+`20261222120000_school_interview_response_template` inserts two `notification_templates` rows for `school_interview_response` (`email` and `in_app`, both `not_required`) for the school user audience. It adds no table, column, constraint or trigger. The target after this template migration is 23 notification keys / 52 rows (later raised to 25/56 by `20261223100000_pipeline_notes_history_notifications`).
+
+### 0.4.8 Target inventory after notification management (39)
+
+The 38 tables above remain. The approved notification-management migration adds one table, `notification_channel_settings`, and alters `notification_logs` for the worker lease and delivery-log/read indexes; no table is dropped. It does not add or change template rows.
+
+| # | Table | Domain | Owner module | Purpose |
+| --- | --- | --- | --- | --- |
+| 39 | `notification_channel_settings` | Notifications | `notifications` | Admin-managed role-level enable switches for `email`, `in_app` and `whatsapp`. |
+
+The migration also adds:
+
+- Nine seed rows: `admin`, `teacher` and `school` x `email`, `in_app`, `whatsapp`, all `is_enabled = true`.
+- `notification_logs.locked_until`, the claimable pending-row index, the `provider_ref` index, the `(user_id, created_at DESC)` history index and the `created_at DESC` admin-list index.
+- No automatic cross-channel fallback row, no new notification status and no new template.
+
+### 0.4.9 Target after email delivery settings (40)
+
+`20261223090000_email_delivery_settings` adds one singleton table, `email_delivery_settings` (id = 1), holding the active provider (`resend` or `ses`), sender address, encrypted credential columns and `updated_by`/timestamps. It adds no seed row, template, index or trigger and changes no existing table. The target after this migration is 40 tables (later raised to 41 by `20261223100000_pipeline_notes_history_notifications`).
+
+| # | Table | Domain | Owner module | Purpose |
+| --- | --- | --- | --- | --- |
+| 40 | `email_delivery_settings` | Notifications | `notifications` | Admin-managed global transactional email provider, sender and encrypted credentials. |
+
+### 0.4.10 Target after pipeline gaps (41)
+
+`20261223100000_pipeline_notes_history_notifications` adds two nullable columns to `requirement_teachers` (`interview_notes` and `interview_feedback`), creates `pipeline_status_history`, inserts four `notification_templates` rows (two keys x email/in_app) and seeds six per-type `notification_channel_settings` rows. It adds no other table, drops nothing and changes no trigger. The marketplace target after this migration is 41 tables (raised to 43 by `20261225100000_requirement_master_options`).
+
+| # | Table | Domain | Owner module | Purpose |
+| --- | --- | --- | --- | --- |
+| 41 | `pipeline_status_history` | Pipeline | `pipeline` | Admin status-resync history (old/new status, actor, timestamp) for a `requirement_teachers` row. |
+
+### 0.4.11 Target after requirement master options (43)
+
+`20261225100000_requirement_master_options` adds two reference tables, `hiring_types` and `experience_levels`, each with a UUID PK, unique `name`, `is_active`, `display_order`, timestamps and an `(is_active, display_order, name)` index. It seeds four active defaults per table, maps existing `requirements.experience_required` `2 years` (trimmed, case-insensitive) to `2–5 years`, canonicalises existing requirement values to matching master names case-insensitively and adds any remaining distinct non-empty values as active options at `display_order = 100`. It adds no FK to `requirements`, no column to any existing table and no trigger. The marketplace target after all migrations is 43 tables.
+
+| # | Table | Domain | Owner module | Purpose |
+| --- | --- | --- | --- | --- |
+| 42 | `hiring_types` | Reference | `master` | Admin-managed hiring types for requirement selection; active/display order; no requirement FK. |
+| 43 | `experience_levels` | Reference | `master` | Admin-managed experience levels with optional unique `min_months` band start for requirement selection and teacher filtering; active/display order; no requirement FK. |
+
+### 0.4.12 Experience month bands migration
+
+`20261225120000_experience_level_ranges` adds `experience_levels.min_months INTEGER NULL` with a unique index and `CHECK (min_months IS NULL OR min_months >= 0)`. It adds no table, FK or trigger, so the target remains 43 tables. It deactivates legacy `Fresher`, `0–2 years`, `2–5 years` and any other active row with null `min_months`, inserts (`ON CONFLICT (name) DO NOTHING`) and configures six active bands: `Fresher (less than 1 year)` 0, `1–2 years` 12, `2–3 years` 24, `3–4 years` 36, `4–5 years` 48, `5+ years` 60. Existing requirement snapshots are not rewritten.
+
+### 0.4.13 Target after admin RBAC and audit (`20261226100000_admin_rbac_audit`, 46)
+
+`20261226100000_admin_rbac_audit` adds three tables and admin columns on `users`, seeds built-in Owner and Admin roles with all 18 page permissions (Owner and Admin receive the same page allowlist; fixed capabilities are role-checked by `builtin_key`), and backfills every existing admin to the built-in Admin role with `member_status` derived from account/token state. It adds no template rows, no notification setting rows, no trigger and no CHECK constraints. The marketplace target is 46 tables.
+
+| # | Table | Domain | Owner module | Purpose |
+| --- | --- | --- | --- | --- |
+| 44 | `admin_roles` | Admin identity | `admin-rbac` | Built-in (`owner`, `admin`) and custom admin roles; unique name and builtin key; archive flag. |
+| 45 | `admin_role_permissions` | Admin identity | `admin-rbac` | Page-permission allowlist per role; composite PK `(role_id, permission)`; fixed capabilities are not rows. |
+| 46 | `admin_audit_logs` | Audit | `audit` | Redacted admin action/read evidence with actor, category, action, entity, before/after JSON, IP, user agent, request id and 2-year retention. |
+
 ### 0.5 Where v9 comments overclaim the DDL
 
 These are not reasons to change the SQL in this document. They are reasons the service layer must not assume enforcement that is not there.
@@ -183,7 +240,7 @@ These are not reasons to change the SQL in this document. They are reasons the s
 | Comment says | DDL actually says | Consequence |
 | --- | --- | --- |
 | "A commission can never be created without [an acceptance]." | `commissions.agreement_acceptance_id` is nullable; it is added by `ALTER TABLE` with no `NOT NULL`. | The service must require the acceptance; the database does not. |
-| "All 13 keys are seeded." | Baseline `apps/api/prisma/seed.sql` seeds 15 keys / 40 rows; `0003_auth_templates` adds 3 email-only keys, `0008_onboarding_improvements` adds 2 email + in-app keys and school verification adds 2 keys / 3 rows for 22/50. | The baseline comment is stale; use the migration target 22/50. |
+| "All 13 keys are seeded." | Baseline `apps/api/prisma/seed.sql` seeds 15 keys / 40 rows; `0003_auth_templates` adds 3 email-only keys, `0008_onboarding_improvements` adds 2 email + in-app keys, school verification adds 2 keys / 3 rows, `20261222120000_school_interview_response_template` adds 1 key / 2 rows, and `20261223100000_pipeline_notes_history_notifications` adds 2 keys / 4 rows for 25 keys / 56 rows. | The baseline comment is stale; use the migration target 25/56. |
 | "`min_commission` is the floor." | `commissions.min_commission NUMERIC DEFAULT 6000` is nullable and has no `>= 6000` check. | A commission can be created with a NULL or lower floor. |
 | "Every cancellation records who, when and why." | `commissions` has `cancel_reason`, `cancelled_at`, `cancelled_by`; `invoices` has only `cancel_reason`. | Invoice cancellation has no actor or timestamp. |
 | "`added_by = NULL` is legal for exactly one type: `no_show`." | `chk_strike_has_actor_or_reason` only requires `added_by` or `reason`, for any strike type. | A system strike can be recorded for any type if a reason is supplied. |
@@ -354,6 +411,66 @@ Allowed `event_name`: `onboarding_started`, `step_viewed`, `step_saved`, `valida
 
 Indexes: `(event_name, created_at)`, `(user_id, created_at)`, `(teacher_id, created_at)`. Never store names, mobile numbers, emails, document filenames or free text in `properties`.
 
+### 1.6 Admin roles, permissions and audit (`20261226100000_admin_rbac_audit`)
+
+Admin columns added to `users` (all nullable except booleans/integer with defaults):
+
+| Column | Type | Null | Default | Notes |
+| --- | --- | --- | --- | --- |
+| `full_name` | TEXT | yes | - | Admin display name; existing admins may remain null. |
+| `admin_role_id` | UUID | yes | - | FK `admin_roles(id)` `ON DELETE RESTRICT`; null for non-admins. Index `users_admin_role_id_idx`. |
+| `member_status` | TEXT | yes | - | Service-checked `invited | active | suspended | revoked`; index `(role, member_status)`. |
+| `must_change_password` | BOOLEAN | no | `false` | Blocks admin APIs except 4.2/4.14 until 4.14 succeeds. |
+| `access_version` | INTEGER | no | `0` | Bumped on access-affecting changes; admin JWT carries `av`. |
+| `revoked_at` | TIMESTAMPTZ | yes | - | Set when revoked; cleared on reactivation. |
+
+#### `admin_roles`
+
+| Column | Type | Null | Default | Notes |
+| --- | --- | --- | --- | --- |
+| `id` | UUID | no | `gen_random_uuid()` | PK. |
+| `name` | TEXT | no | - | Unique `admin_roles_name_key`; service checks case-insensitive uniqueness. |
+| `description` | TEXT | yes | - | Optional. |
+| `builtin_key` | TEXT | yes | - | Unique `admin_roles_builtin_key_key`; `owner`, `admin` or null for custom roles. |
+| `is_archived` | BOOLEAN | no | `false` | Built-ins cannot be archived; custom roles archive only when unassigned. |
+| `created_at` | TIMESTAMPTZ | no | `CURRENT_TIMESTAMP` | - |
+| `updated_at` | TIMESTAMPTZ | no | `CURRENT_TIMESTAMP` | Service-managed. |
+
+Index `(is_archived, name)`. Seeded fixed ids: Owner `00000000-0000-4000-8000-000000000001`, Admin `00000000-0000-4000-8000-000000000002`.
+
+#### `admin_role_permissions`
+
+| Column | Type | Null | Default | Notes |
+| --- | --- | --- | --- | --- |
+| `role_id` | UUID | no | - | FK `admin_roles(id)` `ON DELETE CASCADE`; composite PK with `permission`. |
+| `permission` | TEXT | no | - | One of the 18 page keys; service-validated, no DB CHECK. |
+
+No rows represent fixed capabilities: `team_access` and `audit_log` are derived from `builtin_key IN ('owner','admin')`.
+
+#### `admin_audit_logs`
+
+| Column | Type | Null | Default | Notes |
+| --- | --- | --- | --- | --- |
+| `id` | UUID | no | `gen_random_uuid()` | PK. |
+| `actor_user_id` | UUID | yes | - | FK `users(id)` `ON DELETE SET NULL`; survives actor deletion. |
+| `actor_email` | TEXT | yes | - | Snapshotted actor email. |
+| `actor_name` | TEXT | yes | - | Snapshotted admin full name. |
+| `action` | TEXT | no | - | Dotted action key (e.g. `team.member_invited`). |
+| `category` | TEXT | no | - | Service-validated closed category set. |
+| `entity_type` | TEXT | yes | - | e.g. `admin_user`, `admin_role`, `teacher_document`, `message_thread`. |
+| `entity_id` | TEXT | yes | - | String entity key, not a FK. |
+| `summary` | TEXT | no | - | Human-readable, redacted summary. |
+| `before_data` | JSONB | yes | - | Redacted snapshot; sensitive keys become `[redacted]`. |
+| `after_data` | JSONB | yes | - | Redacted snapshot; booleans/null preserved. |
+| `ip_address` | TEXT | yes | - | Request source; sensitive. |
+| `user_agent` | TEXT | yes | - | Request agent; truncated/stored as text; sensitive. |
+| `request_id` | TEXT | yes | - | Correlates with request logs. |
+| `created_at` | TIMESTAMPTZ | no | `CURRENT_TIMESTAMP` | Retention clock; purged after 2 years by the daily job. |
+
+Indexes: `(created_at DESC)`, `(category, created_at DESC)`, `(actor_user_id, created_at DESC)`, `(entity_type, entity_id)`. No update/delete API; only the daily retention purge deletes rows.
+
+**Backfill:** existing admins receive the built-in Admin role; `member_status` is `active` for active accounts, `suspended` for suspended accounts, `invited` when a valid unused `admin_invite` token exists, otherwise `revoked` with `revoked_at`. Audit rows are written by the service in the same transaction as the business write (or immediately for reads); there is no DB trigger.
+
 ## 2. Location and master data
 
 ### 2.1 `states`
@@ -432,17 +549,33 @@ Index gap: the PK supports `class_id` lookups; there is no separate `subject_id`
 
 Same shape as `boards`. `schools.school_type_id` references this table. The service rejects case-insensitive duplicate names even though only `name` is database-unique.
 
+### 2.8a `hiring_types`
+
+Added by `20261225100000_requirement_master_options`. Same shape as `boards` (UUID PK, unique `name`, `is_active`, `display_order`, `created_at`/`updated_at`, active/order/name index). No foreign key joins it to `requirements`; `requirements.hiring_type` stores the selected name snapshot and the service validates new or changed values against active rows.
+
+Seed defaults: `Full time` (10), `Part time` (20), `Contract` (30), `Visiting` (40). Existing requirement values are canonicalised case-insensitively where they match a master name; unknown distinct values are inserted as active options at display order 100.
+
+### 2.8b `experience_levels`
+
+Added by `20261225100000_requirement_master_options`. Same shape and indexes as `boards`/`hiring_types`, plus `min_months INT NULL` with a unique index and `CHECK (min_months IS NULL OR min_months >= 0)` added by `20261225120000_experience_level_ranges`. No foreign key joins it to `requirements`; `requirements.experience_required` stores the selected name snapshot and the service validates new or changed values against active rows.
+
+`min_months` defines the start of a teacher experience band based on stored `teachers.experience_months`. The service requires `min_months` (0–1200) when creating a level or reactivating an unconfigured level, rejects duplicate starting months, and retains the value on deactivation. The next higher configured `min_months` is the exclusive upper boundary; the highest configured band is unbounded. The column stays nullable because inactive legacy rows without a start must be preserved. Sequencing `experience_levels` does not assign bands to teachers and never rewrites `requirements.experience_required`.
+
+Active seed defaults: `Fresher (less than 1 year)` (10, 0 months), `1–2 years` (20, 12), `2–3 years` (30, 24), `3–4 years` (40, 36), `4–5 years` (50, 48) and `5+ years` (60, 60). Existing `requirements.experience_required` values matching `2 years` (trimmed, case-insensitive) were backfilled to `2–5 years` by the earlier master-options migration; other legacy known master names were canonicalised and unknown distinct values remain as inactive saved options after the ranges migration. Existing `5+ years` is reused and configured at 60 months.
+
 ### 2.9 Master-data rules
 
-- `boards`, `school_types`, `states`, `districts`, `subjects`, `classes`, `qualifications` and `class_subjects` are reference data. Seeds install the launch rows; admins maintain them through 5.15/5.16.
+- `boards`, `school_types`, `hiring_types`, `experience_levels`, `states`, `districts`, `subjects`, `classes`, `qualifications` and `class_subjects` are reference data. Seeds install the launch rows; admins maintain them through 5.15/5.16.
 - `class_subjects` is the only mapping table; it is admin-managed through the API, never hand-edited after deployment.
 - Every reference table except `class_subjects` has `is_active` and `display_order`. Public reads return active rows only, ordered by `display_order` then `name`.
 - `districts.is_launched` marks serviceable districts. It is independent of `is_active`: an inactive district is hidden everywhere; an active but unlaunched district exists in master data but is not a live service area.
 - Master rows are deactivated, not deleted. `DELETE` is not mounted for master rows. Deactivation hides a row from public reads and new selections but leaves it attached to existing schools, teachers and requirements.
 - `class_subjects` rows can be added and removed; removing an inactive class or subject is still allowed. Public class-subject reads require both sides active.
-- `subjects.name` and `classes.name` are not database-unique; the service rejects duplicates case-insensitively. `qualifications.name`, `boards.name` and `school_types.name` are database-unique.
+- `subjects.name` and `classes.name` are not database-unique; the service rejects duplicates case-insensitively. `qualifications.name`, `boards.name`, `school_types.name`, `hiring_types.name`, `experience_levels.name` and configured `experience_levels.min_months` values are database-unique.
 - `qualifications.category` is not constrained to a list.
 - Renaming a board or school type updates `schools.board`/`schools.school_type` for attached schools in the same transaction; those text columns are display caches, and `board_id`/`school_type_id` are the source of truth.
+- Renaming a hiring type or experience level updates matching `requirements.hiring_type` / `requirements.experience_required` snapshot rows in the same transaction. Deactivation leaves existing requirement snapshots unchanged; the requirement API allows an unchanged saved value on update even when that option is inactive, while any changed value must match an active option.
+- Experience-level bands are derived from active configured `min_months` values at query time. A saved `requirements.experience_required` snapshot is not linked to teacher bands, and deactivating or reordering an experience level never rewrites teacher `experience_months`.
 
 ### 2.10 `pincodes`
 
@@ -523,6 +656,7 @@ Notes:
 - A teacher who is not `approved`, or who is banned or deleted, is not requestable and not in the admin pool. The database does not enforce that projection.
 - `agreement_terms_version` and `agreement_accepted_at` are a convenience pointer. Do not treat them as proof; the acceptance table is the evidence.
 - The pending review queue is covered by `idx_teacher_review_queue` on `(approval_status, submitted_for_review_at) WHERE approval_status = 'pending'`; all-status filters still lack `(is_banned, is_deleted)`. See S-21.
+- `teachers.experience_months` remains the source of truth for teacher experience. Admin experience-band filters derive their lower and exclusive upper bounds from active configured `experience_levels.min_months`; teachers with null `experience_months` are excluded from band filters. Teachers do not select an experience level.
 
 ### 3.2 `teacher_districts`
 
@@ -784,10 +918,10 @@ Notes:
 | `district_id` | UUID | yes | — | FK `districts(id)`. Nullable; see S-05. |
 | `pincode` | TEXT | yes | — | 6-digit PIN. When provided, validated against `pincodes`; the server derives and locks `district_id` from the PIN master. |
 | `address` | TEXT | yes | — | Posting location address (can differ from school profile). |
-| `experience_required` | TEXT | yes | — | Free text. |
+| `experience_required` | TEXT | yes | — | Admin-managed experience-level name snapshot. API requires a value matching an active `experience_levels.name` on create, or the unchanged saved value on update; max 200 in the API; no DB FK or CHECK. |
 | `salary_min` | NUMERIC | yes | — | No positive or min<=max check. |
 | `salary_max` | NUMERIC | yes | — | No positive check. |
-| `hiring_type` | TEXT | yes | — | Free text; no enum. |
+| `hiring_type` | TEXT | yes | — | Admin-managed hiring-type name snapshot. API requires a value matching an active `hiring_types.name` on create, or the unchanged saved value on update; max 100 in the API; no DB FK, CHECK or enum. |
 | `extra_notes` | TEXT | yes | — | — |
 | `number_of_teachers` | INT | yes | — | No `> 0` check. |
 | `status` | TEXT | yes | `'open'` | `draft`, `open`, `on_hold`, `closed`. New rows are written explicitly; API drafts are owner-only. |
@@ -811,6 +945,7 @@ Notes:
 - A `draft` row is visible only to its owning school. Admin list/detail queries must exclude `draft`; publishing moves it to `open`.
 - No `created_by`, `closed_at` or `closed_by`; requirement status changes have no actor or timestamp beyond `updated_at`. See S-29.
 - No CHECK prevents a closed requirement from receiving a new pipeline row; service-only.
+- `experience_required` and `hiring_type` remain nullable `TEXT` in PostgreSQL; create/update validation, required-field errors, inactive-option preservation, rename synchronisation and max lengths are service rules. Master option renames update matching requirement snapshots in the same transaction.
 
 ## 6. Pipeline
 
@@ -832,6 +967,8 @@ Notes:
 | `interview_time` | TIME | yes | — | — |
 | `interview_mode` | TEXT | yes | — | `online`, `offline`. |
 | `interview_status` | TEXT | yes | — | `scheduled`, `completed`, `no_show`. |
+| `interview_notes` | TEXT | yes | — | Nullable notes persisted by schedule-interview (8.17). |
+| `interview_feedback` | TEXT | yes | — | Nullable feedback persisted by complete-interview (8.18). |
 | `joined_on` | DATE | yes | — | Set by mark-joined. |
 | `salary_confirmed` | BOOLEAN | yes | `FALSE` | — |
 | `salary_amount` | NUMERIC | yes | — | — |
@@ -858,10 +995,35 @@ Notes:
 - `POST /v1/admin/requests` creates the row directly in `sent`; the request delivery is the send. The 48h clock and expiry job therefore always apply.
 - `sourced` is an optional admin pool entry and carries no `expires_at`.
 - A teacher's YES/NO is stored in `response` as `yes`/`no`; `status` moves to `interested` on YES. Do not store "interested" in `response`.
-- `short_code` is 6 characters from an unambiguous alphabet (no `O/0`, `I/1`, `S/5`). A reused row for re-sourcing gets a fresh code. Collisions are retried, never silently accepted.
-- Re-inviting a teacher whose row is `rejected` or `expired` reuses the row: clear response, responded_at, reason, reason_source, rejected_at and expires_at, then set status back to `sent`. A row that reached `joined` must never be reused; use the mark-teacher-left commission action instead.
-- No `updated_at` and no transition-history table. Status is overwritten in place. See S-30.
+- `short_code` is 6 characters from an unambiguous alphabet (no `O/0`, `I/1`, `S/5`). It is generated once at send; rows are never reused, so each `(requirement, teacher)` pair keeps one code. Collisions are retried, never silently accepted.
+- One `(requirement, teacher)` pair has at most one row for its lifetime. 8.1 never reuses, updates or re-sends an existing row, including `rejected`, `expired` and `joined`; any repeat returns `409 ALREADY_REQUESTED`. Replacement must use a different teacher with no existing row for the requirement.
+- Status is still overwritten in place; only `admin 8.22` status resync appends to `pipeline_status_history` when the status actually changes. Other transitions are not recorded in that table. See S-30.
 - The database does not enforce transition legality, required fields per status, the 48h window, the 6-character alphabet, or the one-row-per-send semantics. All are service rules.
+
+### 6.1a `pipeline_status_history`
+
+Added by `20261223100000_pipeline_notes_history_notifications`.
+
+| Column | Type | Null | Default | Notes |
+| --- | --- | --- | --- | --- |
+| `id` | UUID | no | `gen_random_uuid()` | PK. |
+| `requirement_teacher_id` | UUID | no | — | FK `requirement_teachers(id)` `ON DELETE CASCADE`. |
+| `previous_status` | TEXT | yes | — | Old status when the admin resync changed it; nullable for a first observed state. |
+| `new_status` | TEXT | no | — | Resulting status; same 11-value vocabulary as `requirement_teachers.status`. |
+| `changed_by` | UUID | yes | — | FK `users(id)` `ON DELETE SET NULL`; authenticated admin actor for the resync. |
+| `created_at` | TIMESTAMP(6) | no | `CURRENT_TIMESTAMP` | Append time. |
+
+Constraints and indexes:
+
+- `chk_pipeline_status_history_previous_status`: `previous_status` is NULL or one of the 11 pipeline statuses.
+- `chk_pipeline_status_history_new_status`: `new_status` must be one of the 11 pipeline statuses.
+- `idx_pipeline_status_history_row_created` on `(requirement_teacher_id, created_at DESC)` for newest-first history.
+- `idx_pipeline_status_history_changed_by` on `(changed_by)`.
+
+Notes:
+
+- Rows are appended only by admin status resync (`POST /v1/admin/pipeline/{id}/resync-status`, 8.22) when the status differs from the stored value; a no-op resync writes no row.
+- The table is intentionally not a full transition audit for teacher/school actions; see S-30.
 
 ### 6.2 `messages`
 
@@ -953,8 +1115,8 @@ Constraints:
 
 Notes:
 
-- Only approved WhatsApp templates may be sent. The sender skips an unapproved WhatsApp template before the provider call and uses the email variant when one exists.
-- Email and in-app rows are `not_required` and always sendable.
+- Every notification template row must be active for its channel to send; the outbox applies role/type channel settings for non-protected keys and does not fall back automatically to another channel.
+- Email and in-app template rows are `not_required`. Email requires an active template with non-empty `subject` and `body`; in-app requires an active template with non-empty `body`; WhatsApp requires an active template with `approval_status = approved`.
 - `provider` is set per channel in the seed: `meta` for WhatsApp, `resend` for email, `internal` for in-app. Do not rely on the column default for non-WhatsApp rows.
 - The schema has no `language`, `category` (Meta marketing/utility/authentication), structured components (header/footer/buttons) or `reviewed_by`. These are needed for a real Meta submission/audit; see S-09 and S-13.
 - No CHECK validates placeholder names in `body`; `MESSAGES.md` owns the variable contract.
@@ -976,12 +1138,18 @@ Notes:
 | `sent_at` | TIMESTAMP | yes | — | — |
 | `created_at` | TIMESTAMP | yes | `NOW()` | — |
 | `entity_ref` | TEXT | yes | — | Per-send scoped key for idempotency. |
+| `locked_until` | TIMESTAMP | yes | — | Added by the notification-management migration; worker claim lease (S-08). |
+| `read_at` | TIMESTAMP | yes | — | Added by `20261225130000_notification_history_read_state`; when the recipient marked an eligible in-app row read. |
 
 Constraints:
 
 - Composite FK `(template_key, channel) -> notification_templates("key", channel)`. A template row must exist for the key+channel, including `in_app`.
-- `idx_notification_logs_pending` on `(status, created_at)` where `status = 'pending'`, for the drain.
+- `idx_notification_logs_pending` on `(status, created_at)` where `status = 'pending'`, for backward-compatible pending scans.
+- `idx_notification_logs_claimable` on `(status, created_at)` where `status = 'pending' AND locked_until IS NULL`, added by the notification-management migration for the drain.
+- `idx_notification_logs_provider_ref` on `(provider_ref)` for webhook matching, added by the notification-management migration.
 - `idx_notification_logs_status` on `(status, created_at)`.
+- `idx_notification_logs_user_created` on `(user_id, created_at DESC)` for own in-app history.
+- `idx_notification_logs_created` on `(created_at DESC)` for the admin delivery log.
 - `uq_notification_idempotency` unique partial index on `(template_key, channel, entity_ref)` where `entity_ref IS NOT NULL`.
 
 Notes:
@@ -991,17 +1159,66 @@ Notes:
   - one-shot: `<entity_id>` (for example an invoice id)
   - repeating: `<entity_id>:<bucket>` (for example an invoice id plus a date bucket for daily reminders)
   - strike warnings: `<strike_id>`
+  - pipeline notifications: `teacher_selected` uses `<requirement_teacher_id>`; `admin_interview_no_show` uses `<requirement_teacher_id>:no_show:<admin_id>`, one per active admin
   - NULL means an ad-hoc send and is excluded from the unique index.
-- There is no `processing` status in v9. The approved S-08 pre-launch migration adds `locked_until`, a claimable-row index and a `provider_ref` index; workers claim through the lease and update in the same transaction, or two drainers can double-send.
-- `to_address` is NOT NULL even for `in_app`. Define the convention (user id, email, or a literal such as `in_app`) in `MESSAGES.md`, or make it nullable for in-app in a migration.
-- There is no `user_id` index for `GET /v1/notifications`; in-app history queries scan. See S-10.
-- There is no `delivered_at`, `read_at` or `dismissed_at`; a `delivered` row has no distinct delivery timestamp, and in-app unread state is not modelled. See S-28.
-- `payload` is the per-send content snapshot. It may contain PII; treat it as sensitive.
+- `notification_logs.status` has no `processing` value. The `locked_until` lease is set on claim and cleared in the same worker transaction; an expired lease is reclaimable. Manual email retry clears `locked_until` when it requeues the same row.
+- `to_address` is NOT NULL even for `in_app`. The convention is the recipient `users.id` rendered as text (documented in `API.md` §10).
+- `notification_logs(user_id, created_at DESC)` supports own in-app history; `notification_logs(created_at DESC)` supports the admin delivery log. The notification-management migration adds both indexes.
+- `notification_channel_settings` controls whether non-protected sends for a role/type/channel proceed. The worker cancels a pending row before the provider call with `status = cancelled` and truncated `error_message = 'Channel disabled for role.'`; it never inserts an alternate channel row. Protected keys ignore these settings.
+- `read_at` records in-app read/unread state for own-history endpoints 10.1/10.1a/10.1b; 10.1 counts eligible rows with `read_at IS NULL` as unread. It is unrelated to delivery status. There is no `delivered_at` or `dismissed_at`; a `delivered` row has no distinct delivery timestamp. See S-28.
+- `payload` is the per-send content snapshot. It may contain PII; treat it as sensitive and never return it from the admin or own-history projections.
 
-### 8.3 Template seed counts
+### 8.3 `notification_channel_settings`
 
-- Baseline `apps/api/prisma/seed.sql` v8 seeds **15 keys / 40 rows** across `whatsapp`, `email` and `in_app`; `0003_auth_templates` adds `auth_verify_email`, `auth_reset_password` and `auth_admin_invite` for **18 keys / 43 rows**; `0008_onboarding_improvements` adds `teacher_approved` and `teacher_rejected` (email + in_app) for **20 keys / 47 rows**; school verification adds `admin_school_submitted` (email + in_app) and `school_contact_verify` (email) for **22 keys / 50 rows**.
-- The SQL comment saying "All 13 keys" is stale. Use 22/50 as the target after all migrations.
+| Column | Type | Null | Default | Notes |
+| --- | --- | --- | --- | --- |
+| `id` | UUID | no | `gen_random_uuid()` | PK. |
+| `role` | TEXT | no | — | CHECK `role IN ('admin','teacher','school')`. |
+| `template_key` | TEXT | no | `''` | Empty string is the role-level default row; otherwise a notification type key. |
+| `channel` | TEXT | no | — | CHECK `channel IN ('email','in_app','whatsapp')`. |
+| `is_enabled` | BOOLEAN | no | `TRUE` | Role/type channel switch. |
+| `updated_at` | TIMESTAMP(6) | no | `CURRENT_TIMESTAMP` | Set by the service on every update. |
+
+Constraints and notes:
+
+- `UNIQUE (role, template_key, channel)`; index `idx_notification_channel_settings_role_template` on `(role, template_key)`.
+- `20261222130000_notification_management_core` seeded nine role/channel rows (`template_key = ''`): `admin`, `teacher`, `school` x `email`, `in_app`, `whatsapp`, all enabled.
+- `20261222160000_notification_type_settings` added `template_key`, dropped the old `(role, channel)` unique index, and seeded per-type rows for 27 role/type pairs x 3 channels. `20261223100000_pipeline_notes_history_notifications` added two more pairs (`teacher`/`teacher_selected` and `admin`/`admin_interview_no_show`) x 3 channels. The current schema has 96 rows: 9 role defaults plus 87 per-type rows.
+- `channel` is closed to `email`, `in_app`, `whatsapp` in this slice; web push and SMS require a later migration.
+- Five protected keys ignore these settings: `otp_verification`, `auth_verify_email`, `auth_reset_password`, `auth_admin_invite` and `school_contact_verify`.
+- Resolution for a non-protected key uses the specific `(role, template_key, channel)` row, falling back to the role default `(role, '', channel)` row when no per-type row exists.
+- No user, template, actor or audit column; setting changes log the acting admin in the application log.
+- Some per-type setting rows exist even where no template row exists for that channel; template availability is derived from live template state, not from settings existence.
+
+### 8.4 `email_delivery_settings`
+
+Singleton global transactional email configuration added by `20261223090000_email_delivery_settings`.
+
+| Column | Type | Null | Default | Notes |
+| --- | --- | --- | --- | --- |
+| `id` | INTEGER | no | `1` | PK; CHECK `id = 1` enforces one row. |
+| `provider` | TEXT | no | `'resend'` | CHECK `provider IN ('resend','ses')`. |
+| `from_address` | TEXT | yes | — | Sender `From` header; falls back to `EMAIL_FROM` in the service. |
+| `resend_api_key` | TEXT | yes | — | AES-256-GCM encrypted value (`enc:v1:` prefix). |
+| `ses_region` | TEXT | yes | — | AWS region such as `ap-south-1`; no env fallback. |
+| `ses_access_key_id` | TEXT | yes | — | AES-256-GCM encrypted value. |
+| `ses_secret_access_key` | TEXT | yes | — | AES-256-GCM encrypted value. |
+| `updated_by` | TEXT | yes | — | Admin `users.id` string recorded by the service; no FK. |
+| `updated_at` | TIMESTAMP(6) | no | `CURRENT_TIMESTAMP` | Set by the service on update. |
+| `created_at` | TIMESTAMP(6) | no | `CURRENT_TIMESTAMP` | Row creation time. |
+
+Constraints and notes:
+
+- No seed row. The API reads an absent row as provider `resend` with environment/default fields, and upserts `id = 1` on first save.
+- Credentials are never stored in plaintext by the API; they are encrypted with `EMAIL_CREDENTIALS_KEY` (or the documented fallback key) and masked on read.
+- `from_address` and `resend_api_key` may fall back to `EMAIL_FROM` and `RESEND_API_KEY`; SES values are database-only.
+- An absent or unconfigured active provider does not block business writes: the outbox leaves email rows `pending` and makes no provider call.
+- Changing/rotating the encryption key without re-entering credentials makes old encrypted values unreadable; there is no key-version column.
+
+### 8.5 Template seed counts
+
+- Baseline `apps/api/prisma/seed.sql` v8 seeds **15 keys / 40 rows** across `whatsapp`, `email` and `in_app`; `0003_auth_templates` adds `auth_verify_email`, `auth_reset_password` and `auth_admin_invite` for **18 keys / 43 rows**; `0008_onboarding_improvements` adds `teacher_approved` and `teacher_rejected` (email + in_app) for **20 keys / 47 rows**; school verification adds `admin_school_submitted` (email + in_app) and `school_contact_verify` (email) for **22 keys / 50 rows**; `20261222120000_school_interview_response_template` adds `school_interview_response` (email + in_app) for **23 keys / 52 rows**; `20261223100000_pipeline_notes_history_notifications` adds `teacher_selected` and `admin_interview_no_show` (each email + in_app) for **25 keys / 56 rows** (11 WhatsApp, 24 email, 21 in_app).
+- The SQL comment saying "All 13 keys" is stale. Use 25/56 as the target after all migrations.
 - WhatsApp rows are seeded `draft`; only an admin review can set `approved`. Email and in-app rows are `not_required`.
 - `school_invoice_reminder` is a tombstone: never seed it, never send it. The school pays nothing.
 - `otp_verification` email is not used for auth. WhatsApp OTP verifies mobile; email verification/password reset use the three dedicated auth email keys.
@@ -1259,6 +1476,8 @@ If the accountant requires any of these, add them in an additive migration and b
 | `requirements` | `requirement_teachers` | 1 -> N | `ON DELETE CASCADE`. |
 | `requirements` | `commissions`, `messages` | 1 -> N | `NO ACTION`. A hard delete is blocked if rows exist. |
 | `requirement_teachers` | `messages` | 1 -> N | `ON DELETE CASCADE` via `requirement_teacher_id`. |
+| `requirement_teachers` | `pipeline_status_history` | 1 -> N | `ON DELETE CASCADE` via `requirement_teacher_id`. |
+| `users` | `pipeline_status_history` | 1 -> N | `ON DELETE SET NULL` via `changed_by`; admin actor deleted leaves the history row. |
 | `requirement_teachers` | `commissions` | 1 -> 0..1 | No FK to the pipeline row; unique `(requirement_id, teacher_id)` on commissions. |
 | `commissions` | `invoices` | 1 -> 0..N | `NO ACTION`; one active invoice via partial unique index. |
 | `users` | `notification_logs`, `otp_logs` | 1 -> N | `NO ACTION`. |
@@ -1320,6 +1539,8 @@ These are the constraints the database actually enforces. Do not re-implement th
 | Approved template has a review timestamp | `chk_template_approved_reviewed`. |
 | WhatsApp template cannot be `not_required` | `chk_template_approval_channel`. |
 | A notification send is idempotent per scoped key | `uq_notification_idempotency` partial unique index. |
+| One channel setting per role, type and channel | `uq_notification_channel_settings_role_template_channel` UNIQUE on `(role, template_key, channel)`, with role/channel CHECKs. |
+| Pipeline history statuses are valid | `chk_pipeline_status_history_previous_status` (NULL or 11 values) and `chk_pipeline_status_history_new_status`. |
 | A system strike still carries evidence | `chk_strike_has_actor_or_reason`. |
 | OTP channel is WhatsApp only | `otp_logs.channel` CHECK. |
 | Document types are from the allowed list | `teacher_documents.document_type` CHECK. |
@@ -1347,9 +1568,17 @@ Not enforced by the database (service-only): transition legality, required field
 | `idx_messages_thread` | `messages` | `requirement_teacher_id, sent_at` | Per-candidate thread reads. |
 | `idx_messages_requirement` | `messages` | `requirement_id, sent_at` | Requirement-level thread reads. |
 | `idx_template_approval` | `notification_templates` | `"key", approval_status` | Template approval lookup. |
-| `idx_notification_logs_pending` | `notification_logs` | `status, created_at` WHERE `status = 'pending'` | Cheap outbox drain. |
+| `idx_notification_logs_pending` | `notification_logs` | `status, created_at` WHERE `status = 'pending'` | Legacy pending outbox scan. |
+| `idx_notification_logs_claimable` | `notification_logs` | `status, created_at` WHERE `status = 'pending' AND locked_until IS NULL` | S-08 claimable outbox drain. |
+| `idx_notification_logs_provider_ref` | `notification_logs` | `provider_ref` | Webhook callback matching. |
 | `idx_notification_logs_status` | `notification_logs` | `status, created_at` | Status reporting. |
+| `idx_notification_logs_user_created` | `notification_logs` | `user_id, created_at DESC` | Own in-app notification history (S-10). |
+| `idx_notification_logs_created` | `notification_logs` | `created_at DESC` | Admin delivery log ordering. |
 | `uq_notification_idempotency` | `notification_logs` | `template_key, channel, entity_ref` WHERE `entity_ref IS NOT NULL` | Per-send idempotency. |
+| `uq_notification_channel_settings_role_template_channel` | `notification_channel_settings` | `role, template_key, channel` | One setting per role, key and channel (empty `template_key` is the role default). |
+| `idx_notification_channel_settings_role_template` | `notification_channel_settings` | `role, template_key` | Lookup by role/type settings. |
+| `idx_pipeline_status_history_row_created` | `pipeline_status_history` | `requirement_teacher_id, created_at DESC` | Newest-first status-resync history. |
+| `idx_pipeline_status_history_changed_by` | `pipeline_status_history` | `changed_by` | Admin actor lookup. |
 | `idx_commission_teacher` | `commissions` | `teacher_id` | Teacher commission list. |
 | `idx_commission_eligibility` | `commissions` | `commission_eligible, status` | Eligibility queue. |
 | `uq_invoice_active_per_commission` | `invoices` | `commission_id` WHERE `status <> 'cancelled'` | One active invoice per commission. |
@@ -1386,7 +1615,6 @@ These are not blockers at pilot scale but will show up as sequential scans. See 
 | `teacher_verification_history(teacher_id, created_at)` | Approval history. |
 | `teacher_qualifications(teacher_id)` | Profile read. |
 | `otp_logs(user_id, created_at)` / `otp_logs(expires_at)` | OTP verify/rate-limit and cleanup. `created_at` is missing entirely. |
-| `notification_logs(user_id, created_at)` | In-app notification history. |
 | `messages(seen_at)` / `messages(to_role)` | Unread counts, if added. |
 | `class_subjects(subject_id)` | Subject -> classes. Low volume. |
 | `schools(district_id)` | School search. Low volume. |
@@ -1419,6 +1647,10 @@ The database stores these values and rejects anything else. It does not enforce 
 | `notification_templates.approval_status` | `draft`, `pending`, `approved`, `rejected`, `not_required` | `draft` | WhatsApp cannot be `not_required`. |
 | `notification_logs.channel` | `whatsapp`, `email`, `in_app` | — | — |
 | `notification_logs.status` | `pending`, `sent`, `delivered`, `failed`, `cancelled` | `pending` | No `processing` state. |
+| `notification_channel_settings.role` | `admin`, `teacher`, `school` | — | Role-level settings only. |
+| `notification_channel_settings.channel` | `email`, `in_app`, `whatsapp` | — | Web push/SMS excluded from this slice. |
+| `email_delivery_settings.provider` | `resend`, `ses` | `resend` | Global transactional email provider. |
+| `email_delivery_settings.id` | `1` only | `1` | Singleton CHECK. |
 | `teacher_documents.document_type` | `aadhaar`, `photo`, `qualification_certificate`, `resume`, `experience_letter`, `police_verification`, `demo_video` | — | MVP app accepts 3. |
 | `legal_documents.document_type` | `terms`, `privacy` | — | Current row is the latest effective version per type. |
 | `teacher_documents.verification_status` | `pending`, `verified`, `rejected` | `pending` | — |
@@ -1460,7 +1692,7 @@ The database stores these values and rejects anything else. It does not enforce 
 - Human-facing codes:
   - `teachers.teacher_code` — unique, NOT NULL; generation service-side.
   - `schools.school_code` — unique, NOT NULL; generation service-side.
-  - `requirement_teachers.short_code` — unique, nullable until send; 6 characters from an unambiguous alphabet; generated at send time; refreshed on re-source.
+  - `requirement_teachers.short_code` — unique, nullable until send; 6 characters from an unambiguous alphabet; generated once at send and never refreshed because rows are never reused.
   - `invoices.invoice_number` — `RBM-INV-{YYYY}-{6-digit sequence}`; system-generated via `invoice_number_counters`.
 - No `public_id` or slug columns. Do not expose raw UUIDs beyond authorised API responses.
 
@@ -1468,9 +1700,9 @@ The database stores these values and rejects anything else. It does not enforce 
 
 ### 15.1 Fresh install
 
-1. Apply all migrations with `pnpm --filter @rbm/api db:deploy`; the chain is `0001_baseline` through `0008_onboarding_improvements`, then the school onboarding/verification migrations, `20261206070000_school_updated_at_trigger`, `20261206080000_admin_master_data` and `20261206081000_drop_school_type_check`.
+1. Apply all migrations with `pnpm --filter @rbm/api db:deploy`; the marketplace chain is `0001_baseline` through `0008_onboarding_improvements`, the school/pincode/address migrations through `20261218120000_teacher_address`, then `20261222120000_school_interview_response_template`, `20261222130000_notification_management_core`, `20261222160000_notification_type_settings`, `20261223090000_email_delivery_settings` and `20261223100000_pipeline_notes_history_notifications`. The separate WhatsApp module applies its own migrations in the same database.
 2. Apply `apps/api/prisma/seed.sql` v8 with `pnpm --filter @rbm/api db:seed`. The admin-master migration seeds boards, school types and the reference-data order/active defaults; it does not replace the baseline seed.
-3. Verify 38 tables, 1 trigger and 22 notification keys / 50 rows.
+3. Verify 41 marketplace tables (excluding the separate WhatsApp module), 1 trigger and 25 notification keys / 56 rows; verify the 96 `notification_channel_settings` rows (9 role defaults plus 87 per-type rows) seeded enabled. `email_delivery_settings` has no seed row.
 4. Do not run the seed twice. It has no `ON CONFLICT`, `TRUNCATE` or idempotency guard; a second run violates unique constraints.
 
 ### 15.2 Seed content
@@ -1478,7 +1710,9 @@ The database stores these values and rejects anything else. It does not enforce 
 - States and districts: Delhi, Haryana and UP; a superset of the launch geography. Delhi has 11 administrative districts; Haryana and UP blocks include NCR and nearby districts. Eligibility is district overlap >= 1, so out-of-ring rows are inert.
 - `qualifications`, `classes`, `subjects`, `class_subjects`: reference data for onboarding, with `is_active` and `display_order` defaults.
 - `boards` and `school_types`: admin-managed school reference data; the admin-master migration seeds CBSE, ICSE, IB, IGCSE and State Board, plus Government, Private, Semi-private and International, and backfills existing schools.
-- `notification_templates`: 15 baseline keys / 40 rows, plus 3 auth email keys after `0003_auth_templates`, 2 approval-result keys after `0008_onboarding_improvements` and 2 school-verification keys after the school migration (22/50 target); WhatsApp `draft`, email/in-app `not_required`; provider set per channel.
+- `notification_templates`: 15 baseline keys / 40 rows, plus 3 auth email keys after `0003_auth_templates`, 2 approval-result keys after `0008_onboarding_improvements`, 2 school-verification keys after the school migration, 1 school-interview-response key after `20261222120000_school_interview_response_template`, and 2 pipeline-notification keys after `20261223100000_pipeline_notes_history_notifications` (25 keys / 56 rows); WhatsApp `draft`, email/in-app `not_required`; provider set per channel.
+- `notification_channel_settings`: nine role/default rows seeded by `20261222130000_notification_management_core`, per-type rows added by `20261222160000_notification_type_settings` (27 role/type pairs x 3 channels) and `20261223100000_pipeline_notes_history_notifications` (2 pairs x 3 channels), all `is_enabled = true`; 96 rows at target.
+- `email_delivery_settings`: no seed row; created on first admin save via the API.
 - `platform_settings`: one initial version with the 30-50 band, 40% applicable rate, INR 6,000 minimum and rendered terms. `published_by` is NULL because the row is installed by the seed.
 - No users, teachers, schools, requirements, commissions or invoices are seeded. The seed is reference data, not fixtures.
 - `school_invoice_reminder` is a tombstone: never seed it, never send it.
@@ -1495,6 +1729,11 @@ The database stores these values and rejects anything else. It does not enforce 
 - `0003_auth_templates` adds the three email-only auth templates and their `notification_templates` rows; it changes no existing template.
 - `0004_signup_consents` creates `legal_documents` and `user_consents`, inserts placeholder terms/privacy rows version `2026-12-01`, and changes no existing table. Real document URLs and hashes replace the placeholders before launch.
 - `0008_onboarding_improvements` adds `users.pending_mobile`/`pending_mobile_requested_at`, document metadata and `is_current` with the current-row partial unique index, the admin review-queue index, `onboarding_events` and its indexes, and the `teacher_approved`/`teacher_rejected` template rows. It does not delete existing teacher documents; where legacy duplicate current rows exist, it keeps only the newest current row per type and leaves null metadata until replacement.
+- `20261222130000_notification_management_core` creates `notification_channel_settings` with role/channel CHECKs and a unique `(role, channel)`, seeds nine enabled role defaults, adds `notification_logs.locked_until`, the claimable/provider-ref/user-history/admin-list indexes, and changes no template or provider configuration. It closes S-08 and S-10.
+- `20261222160000_notification_type_settings` adds `template_key` (NOT NULL default `''`), replaces the `(role, channel)` unique index with `uq_notification_channel_settings_role_template_channel` on `(role, template_key, channel)`, adds the role/template lookup index and seeds 81 per-type rows for 27 role/type pairs x 3 channels.
+- `20261223090000_email_delivery_settings` creates singleton `email_delivery_settings` with `id = 1` and provider CHECKs; it adds no seed row, template or index and changes no existing table.
+- `20261223100000_pipeline_notes_history_notifications` adds nullable `requirement_teachers.interview_notes` and `interview_feedback`; creates `pipeline_status_history` with status CHECKs, FKs (`ON DELETE CASCADE` to pipeline rows, `SET NULL` to users) and two indexes; inserts four template rows (`teacher_selected` and `admin_interview_no_show`, email + in_app, `not_required`); and seeds six enabled per-type channel-setting rows.
+- `20261225130000_notification_history_read_state` adds nullable `notification_logs.read_at` (`TIMESTAMP(6)`); no table, template, index or backfill. It closes the in-app read-state part of S-28; `delivered_at`/`dismissed_at` remain absent.
 - No down migration: roll forward with a corrective migration.
 
 - No RLS policies in Phase 1. The API is the only database client; tenant scoping, role checks and response projections are service-layer. Adding direct client access or RLS requires a security design and a new decision.
@@ -1522,7 +1761,8 @@ The scheduler must never auto-confirm a commission, auto-source a requirement, a
 - **Ban revokes sessions.** Set local state and revoke all `auth_sessions` rows for the user in the same transaction. Unban does not restore sessions.
 - **PII.** `users.email`/`mobile`, `teacher_documents.file_url`/`original_filename`, `messages.message_body`, `notification_logs.to_address`/`payload`, `otp_logs.otp` (v9) / `otp_logs.otp_hash` (after S-07) and `teacher_agreement_acceptances.ip_address`/`user_agent` are sensitive. Never log them in full. Documents are private; presigned URLs are short-lived and never school-facing. `onboarding_events.properties` must stay PII-free and allowlisted.
 - **OTP.** `otp_logs.otp` is plaintext in v9. The S-07 pre-launch migration replaces it with a salted `scrypt` hash and adds `created_at`/`kind`, so the documented limits are computed from Postgres.
-- **Audit gaps.** There is no general audit log. Money actions have actor/timestamp columns; invoice cancellation and school verification do not. Requirement and pipeline transitions are not fully audited. See §18.
+- **Admin audit.** `admin_audit_logs` records admin writes, login/logout, failed login, sensitive reads and message thread views with redacted before/after JSON, actor snapshot, IP, user agent and request id; retention is 2 years via the daily purge. It is admin-action evidence, not a trigger-based database audit of direct SQL or non-admin writes. Money actions also keep their actor/timestamp columns; school verification keeps `school_verification_history`.
+- **Admin roles.** `admin_roles`/`admin_role_permissions` store dynamic page permissions; fixed capabilities (`team_access`, `audit_log`) derive from built-in Owner/Admin roles. `users.access_version` plus `member_status`, `must_change_password` and `revoked_at` gate admin sessions. Legacy admins may have null `full_name`/`mobile`; new/invited admins require both.
 - **No DB-level tenant isolation.** Every query must scope by the authenticated actor. A school must never read another school's requirement, candidate or message. A 404 is preferred over a 403 for a candidate the caller may not see.
 - **No `is_banned` on users.** Use `users.account_status = 'suspended'` plus `teachers.is_banned` for teachers. Do not add `users.is_banned` in application code.
 
@@ -1539,9 +1779,9 @@ These are documented, not fixed. Each fix is a new migration and a `DECISIONS.md
 | S-05 | `requirements.school_id`, `subject_id`, `class_id`, `district_id` are nullable. | A requirement can exist without a school or matching attributes. | Add `NOT NULL` for the core fields; audit existing rows. | P0 |
 | S-06 | `teacher_documents.file_url` vs the architecture's `storage_key`; the column name implies a URL, not an object key. | A public URL could be stored; presigning needs a key. | Standardise on a private object key (rename/add `storage_key`), mint presigned URLs at read time. | P0 |
 | S-07 | `otp_logs` has no `created_at`, stores `otp` plaintext, and has no `user_id`/`expires_at` index. | The 3/hour and 5/day limits cannot be computed; OTPs are exposed; cleanup scans. | Approved S-07 pre-launch migration: add `created_at`, `kind`, `otp_hash` (salted `scrypt`) and `(user_id, created_at)`; retain 48 hours and purge by `created_at`. | P0 |
-| S-08 | `notification_logs` has no `processing`/lock state. | Two drainers can double-send unless they use row locks. | Approved S-08 pre-launch migration: add `locked_until`, a claimable-row index and a `provider_ref` index; workers claim through the lease. | P0 |
+| S-08 | `notification_logs` has no `processing`/lock state in v9. | Two drainers can double-send unless they use row locks. | Closed by the approved notification-management migration: adds `locked_until`, a claimable-row index and a `provider_ref` index; workers claim through the lease. | Closed |
 | S-09 | `notification_templates` has no `language`, Meta `category`, or structured components. | Meta template submission/send needs these; body-only is insufficient for some templates. | Add `language`, `category` and optional `components JSONB` before WhatsApp go-live. | P1 |
-| S-10 | `notification_logs` has no `user_id` index. | In-app notification history scans. | Add `(user_id, created_at)`. | P2 |
+| S-10 | `notification_logs` has no `user_id` index in v9. | In-app notification history scans. | Closed by the approved notification-management migration: adds `idx_notification_logs_user_created` on `(user_id, created_at DESC)`. | Closed |
 | S-11 | `invoices` cancellation has only `cancel_reason`; no `cancelled_at`/`cancelled_by`; no CHECK requiring a reason. | Invoice cancellation is not auditable to the standard the PRD states. | Add `cancelled_at`, `cancelled_by`, and a CHECK for reason when cancelled. | P1 |
 | S-12 | Closed. `schools` now has `submitted_at`, `verification_required` and `rejection_reason`; `school_verification_history` stores actor, previous/new status, reason and timestamp. | School verification decisions are auditable. | Implemented by the school-verification migration. | Closed |
 | S-13 | `notification_templates` has no `reviewed_by`; approval actor is not stored. | Meta approval audit is incomplete. | Add `reviewed_by` and set it with `reviewed_at`. | P2 |
@@ -1552,16 +1792,16 @@ These are documented, not fixed. Each fix is a new migration and a `DECISIONS.md
 | S-18 | `teacher_strikes` allows `added_by = NULL` for any type with a reason; no FK to the pipeline row/interview; `strike_count` is not trigger-synced. | System-only no-show is not enforced; duplicate no-show strikes are possible; the counter can drift. | Add a CHECK `added_by IS NOT NULL OR strike_type = 'no_show'`; add `requirement_teacher_id`; update the counter atomically in the service. | P1 |
 | S-19 | `teacher_agreement_acceptances.terms_text_snapshot` is nullable; `min_commission_shown` has no `>= 6000` check; no `is_current`/`superseded_at` consistency check. | The evidence can be incomplete; the floor can be wrong; current state can contradict the timestamp. | Add NOT NULL for the snapshot, a floor CHECK, and a consistency CHECK. | P1 |
 | S-20 | `messages` columns are mostly nullable; `messages.requirement_id` has no cascade, so a requirement with messages cannot be hard-deleted. | Empty/orphan messages; delete order surprises. | Add NOT NULL for the thread's required fields; add `ON DELETE CASCADE` or `SET NULL` for `requirement_id`. | P2 |
-| S-21 | Missing indexes, including `requirements(school_id, status)`, `requirements(status, district_id)`, `requirement_teachers(teacher_id)`, `teacher_qualifications(teacher_id)`, `teacher_strikes(teacher_id)`, `teacher_verification_history(teacher_id)`, `otp_logs(user_id, created_at)` and `notification_logs(user_id, created_at)`. `0008_onboarding_improvements` adds the pending review-queue, current-document and onboarding-event indexes. | Sequential scans on remaining dashboards and jobs. | Add the remaining indexes in one migration after measuring. | P1/P2 |
+| S-21 | Missing indexes, including `requirements(school_id, status)`, `requirements(status, district_id)`, `requirement_teachers(teacher_id)`, `teacher_qualifications(teacher_id)`, `teacher_strikes(teacher_id)`, `teacher_verification_history(teacher_id)` and `otp_logs(user_id, created_at)`. The notification-management migration adds notification history/admin-list indexes; `0008_onboarding_improvements` adds the pending review-queue, current-document and onboarding-event indexes. | Sequential scans on remaining dashboards and jobs. | Add the remaining indexes in one migration after measuring. | P1/P2 |
 | S-22 | No CHECK ties teacher approval to `approved_by`/`approved_at`/`rejection_reason`; no CHECK ties `is_banned`/`strike_count >= 3`/`account_status`. | Approval and ban states can contradict their evidence. | Add CHECKs or enforce in one service transaction; add a ban history if needed. | P2 |
 | S-23 | `teacher_documents.teacher_id`, `teacher_qualifications.teacher_id` and `teacher_verification_history.teacher_id` are nullable. | Orphan documents/qualifications/history. | Add `NOT NULL` after a data audit. | P1 |
 | S-24 | `subjects.name` and `classes.name` are not database-unique; only `is_active`/`display_order` were added. | Duplicate master names remain possible if writes bypass the service; in-use rows cannot be hard-deleted. | Service rejects case-insensitive duplicates; add unique indexes after a data dedupe. | Partially closed |
 | S-25 | `users.email` is case-sensitive; `users.mobile` has no E.164/format check. | Email casing is fixed by `0002_custom_auth`; mobile format remains service-only. | `uq_users_email_lower` plus lower-case normalisation; validate E.164 in the service. | Partially closed |
 | S-26 | No GST-compliant invoice fields: billing name/address, GSTIN, place of supply, HSN/SAC, taxable amount, CGST/SGST/IGST, line items. | The first real invoice cannot be tax-compliant. | Additive migration after the accountant decision (D2). | P1 (blocked) |
 | S-27 | No credit-note/refund table; a paid invoice can only be cancelled by status. | Reversing a paid invoice has no accounting record. | Add a credit-note/refund table or document the manual accounting process (D2). | P2 |
-| S-28 | `notification_logs` has no `delivered_at`, `read_at` or `dismissed_at`. | Delivery time and in-app unread state are not modelled. | Add `delivered_at`; add `read_at`/`dismissed_at` if the app needs badges. | P2 |
-| S-29 | No general audit log; school block has no `blocked_by`; requirement status changes have no actor/timestamp; pipeline transitions are overwritten in place. | Several NFR audit claims are not enforceable from the schema. | Add a general `audit_log` or targeted history tables; write in the same transaction. | P2 |
-| S-30 | `requirement_teachers` has no `updated_at` and no transition-history table. | Pipeline history is lost; only selected timestamps survive. | Add `updated_at` and a `requirement_teacher_status_history` table if audit is required. | P2 |
+| S-28 | In-app read state resolved by `20261225130000_notification_history_read_state` adding `notification_logs.read_at`; `delivered_at` and `dismissed_at` remain absent. | Delivery time and dismissal are not modelled; a `delivered` row has no distinct delivery timestamp. In-app read/unread is modelled. | Closed for read state; add `delivered_at`/`dismissed_at` only if needed. | Closed (read state) |
+| S-29 | Admin actions resolved by `admin_audit_logs` (migration `20261226100000_admin_rbac_audit`), including school block and requirement status actor evidence with 2-year retention. `schools` still has no `blocked_by` and `requirements` no status-actor column; pipeline transitions are still overwritten except admin resync history. | Legacy tables still lack direct actor columns; admin evidence lives in the audit log, not those rows. | Keep audit-log writes in the same transaction as the admin write; do not assume direct SQL is audited. | Closed for admin audit |
+| S-30 | `requirement_teachers` has no `updated_at`; only admin 8.22 resync history is persisted in `pipeline_status_history`. Other transitions are overwritten in place and only selected timestamps survive. | Pipeline history is partially lost; stage history remains synthesised, not a complete audit trail. | Add `updated_at` and, if full audit is required, append every transition to a history table. | P2 (partially closed) |
 | S-31 | `commissions` and `invoices` `updated_at` are nullable with no default; no trigger updates them. | Stale `updated_at` unless the service remembers. | Set `updated_at` in every service update, or add a trigger with a decision. | P2 |
 | S-32 | `requirements.salary_min`/`salary_max` have no positivity or min<=max checks; `number_of_teachers` has no `> 0` check; `commissions.total_salary` has no positivity check. | Nonsensical amounts/seats can be stored. | Add CHECKs after a data audit. | P1 |
 | S-33 | `invoices` has no `issued_by`; `commissions` has no `created_by`. | Issuance/creation actor is not recorded. | System-generated issuance may not need it; document the decision, or add actor columns. | P2 |
@@ -1582,7 +1822,7 @@ These are documented, not fixed. Each fix is a new migration and a `DECISIONS.md
 
 Until these are decided, the service layer must enforce the documented rule and the database must not be assumed to enforce it.
 
-D6 (rate-limit enforcement), D9 (notification drain location) and S-07 (OTP storage) are closed by the approved blueprint. S-07 and S-08 are required pre-launch migrations in `docs/TECHNOLOGY.md` §25.3.
+D6 (rate-limit enforcement), D9 (notification drain location) and S-07 (OTP storage) are closed by the approved blueprint. S-07 remains a required pre-launch migration in `docs/TECHNOLOGY.md` §25.3; S-08 is closed by the notification-management migration.
 
 ## 20. Version pins and change log
 
@@ -1592,25 +1832,34 @@ D6 (rate-limit enforcement), D9 (notification drain location) and S-07 (OTP stor
 | --- | --- |
 | `apps/api/prisma/migrations/0001_baseline/migration.sql` | v9 (27 tables; baseline) |
 | `apps/api/prisma/seed.sql` | v8 (15 template keys, 40 rows) |
-| `docs/PRD.md` | v1.5 |
-| `docs/BUSINESS_RULES.md` | v1.2 |
-| `docs/ADMIN_SOP.md` | v1.2 |
-| `docs/API_ERROR_SPECIFICATION.md` | v2.7 |
-| `docs/API.md` | v1.5 (125 endpoint ids, 124 live) |
-| `docs/TECHNOLOGY.md` | v1.0 (approved 2026-11-24) |
-| `docs/DECISIONS.md` | v1.6 (decision register) |
-| `docs/PERMISSIONS.md` | v1.7 (access-control reference) |
-| `docs/PIPELINE.md` | v1.2 (pipeline state and transition reference) |
-| `docs/JOBS.md` | v1.4 (scheduled jobs and recurring process reference) |
-| `docs/MESSAGES.md` | v1.4 (message templates and channel reference) |
-| `docs/SCREENS.md` | v1.7 (screen inventory and navigation reference) |
-| `docs/UI_DESIGN.md` | v1.6 (visual system and component-styling reference) |
+| `docs/PRD.md` | v1.7 |
+| `docs/BUSINESS_RULES.md` | v1.4 |
+| `docs/ADMIN_SOP.md` | v1.8 |
+| `docs/API_ERROR_SPECIFICATION.md` | v2.14 |
+| `docs/API.md` | v1.14 (157 endpoint ids, 156 live) |
+| `docs/TECHNOLOGY.md` | v1.6 |
+| `docs/DECISIONS.md` | v1.13 (decision register) |
+| `docs/PERMISSIONS.md` | v1.14 (access-control reference) |
+| `docs/PIPELINE.md` | v1.5 (pipeline state and transition reference) |
+| `docs/JOBS.md` | v1.8 (scheduled jobs and recurring process reference) |
+| `docs/MESSAGES.md` | v1.11 (message templates and channel reference) |
+| `docs/SCREENS.md` | v2.6 (screen inventory and navigation reference) |
+| `docs/UI_DESIGN.md` | v2.2 (visual system and component-styling reference) |
 | `SYSTEM_ARCHITECTURE.md` | v1.1 (superseded 2026-11-24) |
 
 ### 20.2 Change log
 
 | Version | Date | Change |
 | --- | --- | --- |
+| v1.14 (admin RBAC and audit) | 2026-12-26 | `20261226100000_admin_rbac_audit` adds `admin_roles`, `admin_role_permissions` and `admin_audit_logs` (46-table target), admin columns on `users` (`full_name`, `admin_role_id`, `member_status`, `must_change_password`, `access_version`, `revoked_at`) with indexes/FKs, seeds built-in Owner and Admin roles with the 18 page permissions, and backfills existing admins to Admin. Closes S-29 for admin actions. No template, setting, trigger or CHECK change. |
+| v1.13 (notification read state) | 2026-12-25 | `20261225130000_notification_history_read_state` adds nullable `notification_logs.read_at` for own in-app read/unread state used by 10.1/10.1a/10.1b; no table, template, index or backfill; target remains 43 tables; partially closes S-28. |
+| v1.12 (experience month bands) | 2026-12-25 | `20261225120000_experience_level_ranges` adds nullable unique `experience_levels.min_months` with non-negative check, deactivates legacy active unconfigured levels while preserving snapshots, and seeds/configures six active yearly bands. Stores no band on teachers; target remains 43 tables. |
+| v1.11 (requirement master options) | 2026-12-25 | Added 43-table target, `hiring_types` and `experience_levels` reference tables with seed defaults, case-insensitive snapshot canonicalisation, `2 years` -> `2–5 years` backfill, unknown legacy values preserved as active options at display order 100, and service-only validation notes on `requirements`. No requirement FK, notification template, error code or baseline edit. |
+| v1.10 (strict single-request rule) | 2026-12-24 | Documented that `requirement_teachers` rows are never reused or re-sent; `short_code` is generated once; 8.1 rejects any existing `(requirement, teacher)` row with `ALREADY_REQUESTED`. No SQL migration or schema change. |
+| v1.9 (pipeline gaps) | 2026-12-23 | Added 41-table marketplace target, `pipeline_status_history`, nullable `requirement_teachers.interview_notes`/`interview_feedback`, four pipeline notification template rows (25 keys / 56 rows), per-type settings rows (96 total) and S-30 partial closure. Documented the two-step notification settings migration and excluded separate WhatsApp module tables from the count. |
+| v1.8 (email delivery settings) | 2026-12-23 | Added 40-table target and singleton `email_delivery_settings` (`provider` CHECK, encrypted credential columns, `updated_by`/timestamps) for admin 10.12-10.13 settings and runtime email delivery. No seed row, template, trigger or baseline edit. |
+| v1.7 (notification management) | 2026-12-22 | Added 39-table target, `notification_channel_settings` (nine seeded role/channel rows) and `notification_logs.locked_until` plus claim/provider-ref/user/admin-list indexes. Closed S-08 and S-10. No template or SQL baseline edit. |
+| v1.6 (8.6 school interview response) | 2026-12-22 | `20261222120000_school_interview_response_template` adds two `notification_templates` rows (`school_interview_response` email + in_app) for 23 keys / 52 rows. No table, column or trigger change. |
 | v1.6 (admin master data) | 2026-12-06 | Added 38-table target, `boards`/`school_types`, active/order columns on reference data, `schools.board_id`/`school_type_id` FKs with text display caches, the `schools.updated_at` trigger, and the dropped school-type CHECK. S-24 partially closed. No SQL baseline edit. |
 | v1.5 (school verification) | 2026-12-06 | Added 35-table target, `school_documents`, `school_verification_history`, `schools` contact/verification columns, `draft` requirement status and 22/50 template target; closed S-12. Existing schools backfill `onboarding_version = 1`. No SQL baseline edit. |
 | v1.4 (exact pairs) | 2026-12-06 | Added `teacher_class_subjects` with a composite FK to `class_subjects`; teacher subject/class rows are derived unions. Restored `idx_teacher_review_queue` after the generated pair migration dropped it. 33-table target. No SQL baseline edit. |

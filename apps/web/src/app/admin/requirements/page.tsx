@@ -1,6 +1,6 @@
 'use client';
 
-import type { RequirementListQuery, RequirementStatus } from '@rbm/contracts';
+import type { RequirementListQuery, RequirementStatus, RequirementSummary } from '@rbm/contracts';
 import { useQuery } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useState } from 'react';
@@ -8,6 +8,7 @@ import { useState } from 'react';
 import { AppShell } from '@/components/app-shell';
 import { RoleGuard } from '@/components/auth-guard';
 import { StateDistrictAreaFields } from '@/components/location/state-district-fields';
+import { BulkSourceSheet } from '@/components/requests/bulk-source-sheet';
 import { RequirementStatusBadge } from '@/components/requirements/requirement-status-badge';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -33,6 +34,7 @@ function AdminRequirementsContent() {
   const [districtId, setDistrictId] = useState('');
   const [pincode, setPincode] = useState('');
   const [page, setPage] = useState(1);
+  const [bulkRequirement, setBulkRequirement] = useState<RequirementSummary | null>(null);
   const { stateNameById } = useLocationNames();
 
   const filterCount = [stateId, districtId, pincode, status, subjectId].filter(
@@ -213,12 +215,29 @@ function AdminRequirementsContent() {
                         <RequirementStatusBadge status={requirement.status} />
                       </td>
                       <td className="px-4 py-3">
-                        <Link
-                          className="font-semibold text-primary underline"
-                          href={`/admin/requirements/${requirement.id}/edit`}
-                        >
-                          Edit
-                        </Link>
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                          {requirement.status === 'open' ? (
+                            <button
+                              type="button"
+                              className="inline-flex min-h-11 items-center font-semibold text-primary underline"
+                              onClick={() => setBulkRequirement(requirement)}
+                            >
+                              Bulk source
+                            </button>
+                          ) : null}
+                          <Link
+                            className="inline-flex min-h-11 items-center font-semibold text-primary underline"
+                            href={`/admin/requests?requirement_id=${encodeURIComponent(requirement.id)}`}
+                          >
+                            Requests
+                          </Link>
+                          <Link
+                            className="inline-flex min-h-11 items-center font-semibold text-primary underline"
+                            href={`/admin/requirements/${requirement.id}/edit`}
+                          >
+                            Edit
+                          </Link>
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -254,6 +273,29 @@ function AdminRequirementsContent() {
                       {salaryLabel(requirement.salary_min, requirement.salary_max)} ·{' '}
                       {requirement.source_count} sent · {requirementDate(requirement.created_at)}
                     </p>
+                    <div className="flex flex-wrap items-center gap-x-4 pt-1">
+                      {requirement.status === 'open' ? (
+                        <button
+                          type="button"
+                          className="inline-flex min-h-11 items-center font-semibold text-primary underline"
+                          onClick={() => setBulkRequirement(requirement)}
+                        >
+                          Bulk source
+                        </button>
+                      ) : null}
+                      <Link
+                        className="inline-flex min-h-11 items-center font-semibold text-primary underline"
+                        href={`/admin/requests?requirement_id=${encodeURIComponent(requirement.id)}`}
+                      >
+                        Requests
+                      </Link>
+                      <Link
+                        className="inline-flex min-h-11 items-center font-semibold text-primary underline"
+                        href={`/admin/requirements/${requirement.id}/edit`}
+                      >
+                        Edit
+                      </Link>
+                    </div>
                   </CardContent>
                 </Card>
               ))}
@@ -285,6 +327,12 @@ function AdminRequirementsContent() {
           </div>
         ) : null}
       </div>
+      <BulkSourceSheet
+        open={bulkRequirement !== null}
+        initialRequirement={bulkRequirement}
+        lockRequirement
+        onClose={() => setBulkRequirement(null)}
+      />
     </AppShell>
   );
 }

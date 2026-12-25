@@ -1,6 +1,6 @@
 'use client';
 
-import type { TeacherRequest } from '@rbm/contracts';
+import type { MessageListResponse, TeacherRequest } from '@rbm/contracts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft } from 'lucide-react';
 import Link from 'next/link';
@@ -9,15 +9,23 @@ import { useState } from 'react';
 
 import { AppShell } from '@/components/app-shell';
 import { RoleGuard } from '@/components/auth-guard';
+import { MessageItem } from '@/components/messages/message-item';
 import { RequestExpiry } from '@/components/requests/request-expiry';
 import { RequestStatusBadge } from '@/components/requests/request-status-badge';
 import { ShortCode } from '@/components/requests/short-code';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { PageLoader } from '@/components/ui/page-loader';
 import { useSnackbar } from '@/components/ui/snackbar';
+import { Spinner } from '@/components/ui/spinner';
 import { ApiError, api } from '@/lib/api-client';
+import {
+  messageActionErrorMessage,
+  replaceMessageInList,
+  teacherRequestMessagesQueryKey,
+} from '@/lib/messages';
 import {
   formatClockTime,
   formatIstDate,
@@ -52,6 +60,9 @@ function readOnlyGuidance(request: TeacherRequest): string {
     if (request.rejection.reason_source === 'teacher') {
       return 'You answered NO. This request is closed for you, with no penalty.';
     }
+    if (request.responded_at === null) {
+      return 'This request closed before you replied. It cannot be answered now.';
+    }
     return 'This request was closed at a later stage. You cannot change your response here.';
   }
   return 'This request is now in the school process. You cannot change your response here.';
@@ -62,16 +73,50 @@ function TeacherRequestDetailContent() {
   const queryClient = useQueryClient();
   const snackbar = useSnackbar();
   const [respondFeedback, setRespondFeedback] = useState<RespondFeedback | null>(null);
+  const [pendingResponse, setPendingResponse] = useState<'yes' | 'no' | null>(null);
+  const [threadError, setThreadError] = useState<string | null>(null);
+  const [threadStatus, setThreadStatus] = useState<string | null>(null);
 
   const requestQuery = useQuery({
     queryKey: ['teacher', 'requests', params.id],
     queryFn: () => api.teacher.requests.get(params.id),
   });
 
+  const messagesKey = teacherRequestMessagesQueryKey(params.id);
+  const messagesQuery = useQuery({
+    queryKey: messagesKey,
+    queryFn: () => api.teacher.requests.messages(params.id),
+    enabled: requestQuery.isSuccess,
+  });
+
+  const markSeenMutation = useMutation({
+    mutationFn: (messageId: string) => api.messages.markSeen(messageId),
+    onSuccess: (updated) => {
+      setThreadError(null);
+      setThreadStatus('Message marked as seen.');
+      queryClient.setQueryData<MessageListResponse>(messagesKey, (current) =>
+        replaceMessageInList(current, updated),
+      );
+    },
+    onError: async (error) => {
+      setThreadStatus(null);
+
+      if (error instanceof ApiError && error.code === 'NOT_FOUND') {
+        setThreadError('This message is no longer available. The thread has been refreshed.');
+        await messagesQuery.refetch();
+        return;
+      }
+
+      setThreadError(
+        messageActionErrorMessage(error, 'Could not mark the message as seen. Try again.'),
+      );
+    },
+  });
+
   const respondMutation = useMutation({
-    mutationFn: (response: 'yes' | 'no') =>
-      api.teacher.requests.respond(params.id, { response }),
+    mutationFn: (response: 'yes' | 'no') => api.teacher.requests.respond(params.id, { response }),
     onSuccess: async (updated) => {
+      setPendingResponse(null);
       setRespondFeedback(null);
       queryClient.setQueryData(['teacher', 'requests', params.id], updated);
       snackbar.success(
@@ -86,6 +131,8 @@ function TeacherRequestDetailContent() {
       });
     },
     onError: async (error) => {
+      setPendingResponse(null);
+
       if (error instanceof ApiError && error.code === 'INVALID_STAGE_TRANSITION') {
         setRespondFeedback({
           variant: 'warning',
@@ -131,16 +178,12 @@ function TeacherRequestDetailContent() {
   }
 
   if (requestQuery.isError) {
-    const notFound =
-      requestQuery.error instanceof ApiError && requestQuery.error.status === 404;
+    const notFound = requestQuery.error instanceof ApiError && requestQuery.error.status === 404;
 
     return (
       <AppShell>
         <div className="space-y-4">
-          <Alert
-            variant="error"
-            title={notFound ? 'Request not found' : 'Could not load request'}
-          >
+          <Alert variant="error" title={notFound ? 'Request not found' : 'Could not load request'}>
             {notFound
               ? 'This request does not exist or is not available to your account.'
               : 'Check your connection and try again.'}
@@ -194,11 +237,12 @@ function TeacherRequestDetailContent() {
   const interviewTime = formatClockTime(request.interview?.time);
   const canRespond = request.status === 'sent';
   const statusLabel = teacherStatusLabel(request.status, request.rejection.reason_source);
+  const messages = messagesQuery.data?.items ?? [];
 
   return (
     <AppShell>
       <div className="space-y-6">
-        <header className="sticky top-0 z-20 space-y-3 rounded-card border border-line bg-surface/95 p-4 shadow-card backdrop-blur">
+        <header className="sticky top-0 z-20 space-y-3 rounded-card border border-line bg-surface/95 p-3 shadow-card backdrop-blur sm:p-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <Link
               className="inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-primary underline"
@@ -218,7 +262,7 @@ function TeacherRequestDetailContent() {
               <p className="text-xs font-semibold uppercase tracking-[0.16em] text-accent-text">
                 Request details
               </p>
-              <h1 className="break-words font-serif text-3xl font-semibold leading-tight text-primary">
+              <h1 className="break-words font-serif text-2xl font-semibold leading-tight text-primary sm:text-3xl">
                 {request.requirement.title ?? 'Untitled requirement'}
               </h1>
             </div>
@@ -346,7 +390,7 @@ function TeacherRequestDetailContent() {
         {request.status === 'rejected' ? (
           <Card>
             <CardHeader>
-              <h2 className="text-lg font-semibold text-ink">Response outcome</h2>
+              <h2 className="text-lg font-semibold text-ink">Request outcome</h2>
             </CardHeader>
             <CardContent>
               <dl className="grid gap-4 sm:grid-cols-2">
@@ -404,7 +448,7 @@ function TeacherRequestDetailContent() {
                     disabled={respondMutation.isPending}
                     onClick={() => {
                       setRespondFeedback(null);
-                      respondMutation.mutate('yes');
+                      setPendingResponse('yes');
                     }}
                   >
                     YES, I am interested
@@ -417,7 +461,7 @@ function TeacherRequestDetailContent() {
                     disabled={respondMutation.isPending}
                     onClick={() => {
                       setRespondFeedback(null);
-                      respondMutation.mutate('no');
+                      setPendingResponse('no');
                     }}
                   >
                     NO, not interested
@@ -431,10 +475,122 @@ function TeacherRequestDetailContent() {
             )}
 
             {respondedAt !== null ? (
-              <p className="text-xs text-ink-secondary">Your response was recorded {respondedAt} IST.</p>
+              <p className="text-xs text-ink-secondary">
+                Your response was recorded {respondedAt} IST.
+              </p>
             ) : null}
           </CardContent>
         </Card>
+
+        <Card>
+          <CardHeader>
+            <h2 className="text-lg font-semibold text-ink">Messages</h2>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <p className="text-sm leading-6 text-ink-secondary">
+              Messages from the school and the admin team appear here. You can mark messages as
+              seen, but replies are handled by the admin team.
+            </p>
+
+            <p role="status" aria-live="polite" className="min-h-5 text-sm text-ink-secondary">
+              {threadStatus}
+            </p>
+
+            {threadError !== null ? (
+              <Alert variant="error" title="Could not update the message">
+                {threadError}
+              </Alert>
+            ) : null}
+
+            {messagesQuery.isLoading ? (
+              <p role="status" className="flex items-center gap-2 text-sm text-ink-secondary">
+                <Spinner className="size-4" />
+                Loading messages...
+              </p>
+            ) : messagesQuery.isError ? (
+              <Alert variant="error" title="Could not load messages">
+                <p>
+                  {messagesQuery.error instanceof ApiError &&
+                  messagesQuery.error.code === 'NOT_FOUND'
+                    ? 'Messages are not available for this request.'
+                    : 'Check your connection and try again.'}
+                </p>
+                {messagesQuery.error instanceof ApiError &&
+                messagesQuery.error.code === 'NOT_FOUND' ? null : (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="mt-3 min-h-11"
+                    onClick={() => void messagesQuery.refetch()}
+                  >
+                    Try again
+                  </Button>
+                )}
+              </Alert>
+            ) : messages.length === 0 ? (
+              <p className="text-sm leading-6 text-ink-secondary">
+                No messages on this request yet.
+              </p>
+            ) : (
+              <ol className="space-y-3">
+                {messages.map((message) => (
+                  <MessageItem
+                    key={message.id}
+                    body={message.message_body}
+                    sentAt={message.sent_at}
+                    incoming
+                    seenAt={message.seen_at}
+                    markSeenPending={
+                      markSeenMutation.isPending && markSeenMutation.variables === message.id
+                    }
+                    onMarkSeen={() => {
+                      if (markSeenMutation.isPending) {
+                        return;
+                      }
+
+                      setThreadStatus(null);
+                      setThreadError(null);
+                      markSeenMutation.mutate(message.id);
+                    }}
+                  />
+                ))}
+              </ol>
+            )}
+          </CardContent>
+        </Card>
+
+        <ConfirmDialog
+          open={pendingResponse !== null}
+          title={pendingResponse === 'no' ? 'Send NO response?' : 'Send YES response?'}
+          description={
+            pendingResponse === 'no'
+              ? 'This tells the admin you are not interested and closes the request for you with no penalty. You cannot change your response after sending.'
+              : 'This tells the admin you are interested. You can answer only once and cannot change your response after sending.'
+          }
+          confirmLabel={pendingResponse === 'no' ? 'Send NO response' : 'Send YES response'}
+          cancelLabel="Go back"
+          tone={pendingResponse === 'no' ? 'danger' : 'primary'}
+          loading={respondMutation.isPending}
+          onCancel={() => {
+            if (!respondMutation.isPending) {
+              setPendingResponse(null);
+            }
+          }}
+          onConfirm={() => {
+            if (pendingResponse !== null && !respondMutation.isPending) {
+              respondMutation.mutate(pendingResponse);
+            }
+          }}
+        >
+          <p className="font-semibold text-ink">
+            {request.requirement.title ?? 'Untitled requirement'}
+          </p>
+          <p>
+            {request.requirement.class.name} · {request.requirement.subject.name} ·{' '}
+            {request.requirement.district.name}
+          </p>
+        </ConfirmDialog>
       </div>
     </AppShell>
   );

@@ -1,6 +1,5 @@
 'use client';
 
-import type { TeacherRequest } from '@rbm/contracts';
 import { useQuery } from '@tanstack/react-query';
 import { useState, type KeyboardEvent } from 'react';
 
@@ -11,22 +10,25 @@ import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { PageLoader } from '@/components/ui/page-loader';
 import { api } from '@/lib/api-client';
+import {
+  answeredRequests,
+  responseFilterOf,
+  visibleTeacherRequests,
+  type TeacherResponseFilter,
+} from '@/lib/teacher-request-lists';
 import { cn } from '@/lib/utils';
 
-type ResponseTab = 'all' | 'interested' | 'not_interested' | 'waiting' | 'later';
-
-const tabs: { value: ResponseTab; label: string }[] = [
+const tabs: { value: TeacherResponseFilter; label: string }[] = [
   { value: 'all', label: 'All' },
   { value: 'interested', label: 'Interested' },
   { value: 'not_interested', label: 'Not interested' },
-  { value: 'waiting', label: 'Waiting' },
   { value: 'later', label: 'Later' },
 ];
 
-const emptyCopy: Record<ResponseTab, { title: string; description: string }> = {
+const emptyCopy: Record<TeacherResponseFilter, { title: string; description: string }> = {
   all: {
-    title: 'No teaching requests yet',
-    description: 'Requests shared with you will appear here.',
+    title: 'No responses yet',
+    description: 'Once you answer YES or NO to a request, it will appear here.',
   },
   interested: {
     title: 'No interested responses yet',
@@ -36,50 +38,34 @@ const emptyCopy: Record<ResponseTab, { title: string; description: string }> = {
     title: 'No not-interested responses',
     description: 'Requests you decline with NO will be tracked here.',
   },
-  waiting: {
-    title: 'No requests waiting for your reply',
-    description: 'New requests appear here with a 48-hour reply window.',
-  },
   later: {
-    title: 'No later-stage requests',
-    description: 'Requests in progress or closed will appear here.',
+    title: 'No later-stage responses yet',
+    description: 'Requests that move past Interested will appear here.',
   },
 };
 
-function responseTabOf(request: TeacherRequest): Exclude<ResponseTab, 'all'> {
-  if (request.status === 'sent') return 'waiting';
-  if (request.status === 'interested') return 'interested';
-  if (request.status === 'rejected' && request.rejection.reason_source === 'teacher') {
-    return 'not_interested';
-  }
-  return 'later';
-}
-
 function TeacherResponsesContent() {
-  const [activeTab, setActiveTab] = useState<ResponseTab>('all');
+  const [activeTab, setActiveTab] = useState<TeacherResponseFilter>('all');
   const requestsQuery = useQuery({
     queryKey: ['teacher', 'requests'],
     queryFn: () => api.teacher.requests.list(),
   });
 
-  const visibleRequests = (requestsQuery.data?.items ?? []).filter(
-    (request) => request.status !== 'sourced',
-  );
-  const counts: Record<ResponseTab, number> = {
+  const visibleRequests = answeredRequests(visibleTeacherRequests(requestsQuery.data?.items));
+  const counts: Record<TeacherResponseFilter, number> = {
     all: visibleRequests.length,
     interested: 0,
     not_interested: 0,
-    waiting: 0,
     later: 0,
   };
   for (const request of visibleRequests) {
-    counts[responseTabOf(request)] += 1;
+    counts[responseFilterOf(request)] += 1;
   }
 
   const filteredRequests =
     activeTab === 'all'
       ? visibleRequests
-      : visibleRequests.filter((request) => responseTabOf(request) === activeTab);
+      : visibleRequests.filter((request) => responseFilterOf(request) === activeTab);
   const activeLabel = tabs.find((tab) => tab.value === activeTab)?.label ?? 'All';
   const empty = emptyCopy[activeTab];
 
@@ -117,7 +103,7 @@ function TeacherResponsesContent() {
             My responses
           </h1>
           <p className="text-base leading-7 text-ink-secondary">
-            Track what you answered and where each request stands now.
+            Requests you have answered, and where each one stands now.
           </p>
         </header>
 
@@ -170,9 +156,7 @@ function TeacherResponsesContent() {
                     <span
                       className={cn(
                         'rounded-full px-2 py-0.5 text-xs font-semibold tabular-nums',
-                        selected
-                          ? 'bg-primary-soft text-primary'
-                          : 'bg-subtle text-ink-secondary',
+                        selected ? 'bg-primary-soft text-primary' : 'bg-subtle text-ink-secondary',
                       )}
                     >
                       {counts[tab.value]}
@@ -191,7 +175,7 @@ function TeacherResponsesContent() {
               {activeTab !== 'all' ? (
                 <p className="text-sm text-ink-secondary">
                   Filtered by {activeLabel}: showing {filteredRequests.length} of{' '}
-                  {visibleRequests.length} request{visibleRequests.length === 1 ? '' : 's'}.
+                  {visibleRequests.length} response{visibleRequests.length === 1 ? '' : 's'}.
                 </p>
               ) : null}
 
@@ -205,7 +189,7 @@ function TeacherResponsesContent() {
                     <TeacherRequestCard
                       key={request.id}
                       request={request}
-                      showRespondedAt
+                      variant="response"
                       onExpired={() => void requestsQuery.refetch()}
                     />
                   ))}

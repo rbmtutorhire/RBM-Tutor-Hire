@@ -35,6 +35,10 @@ async function createUser(
 ): Promise<{ id: string; email: string; mobile: string }> {
   const email = uniqueEmail(role);
   const mobile = uniqueMobile();
+  const adminRole =
+    role === 'admin'
+      ? await db.admin_roles.findUniqueOrThrow({ where: { builtin_key: 'admin' } })
+      : null;
   const user = await db.users.create({
     data: {
       email,
@@ -45,6 +49,9 @@ async function createUser(
       email_verified_at: new Date(),
       is_active: true,
       whatsapp_verified: true,
+      ...(adminRole === null
+        ? {}
+        : { admin_role_id: adminRole.id, member_status: 'active' }),
     },
   });
   createdUserIds.add(user.id);
@@ -325,6 +332,8 @@ describe.runIf(config.DATABASE_URL !== undefined)('school profile and requiremen
         pincode: testPincode,
         district_id: masters.districtId,
         number_of_teachers: 1,
+        hiring_type: 'Full time',
+        experience_required: '1–2 years',
         salary_min: 24000,
       })
       .expect(409);
@@ -387,11 +396,135 @@ describe.runIf(config.DATABASE_URL !== undefined)('school profile and requiremen
         pincode: testPincode,
         district_id: masters.districtId,
         number_of_teachers: 1,
+        hiring_type: 'Full time',
+        experience_required: '1–2 years',
         salary_min: 30000,
       })
       .expect(404);
 
     expect(response.body.error.code).toBe('NOT_FOUND');
+  });
+
+  it('requires active admin-managed hiring type and experience level', async () => {
+    const missing = await supertest(app)
+      .post('/v1/requirements')
+      .set(auth(primary.accessToken))
+      .send({
+        title: 'Missing options',
+        subject_id: masters.subjectId,
+        class_id: masters.classId,
+        pincode: testPincode,
+        district_id: masters.districtId,
+        number_of_teachers: 1,
+        salary_min: 30000,
+      })
+      .expect(400);
+
+    expect(missing.body.error.code).toBe('VALIDATION_ERROR');
+    expect(missing.body.error.fields).toEqual(
+      expect.arrayContaining([
+        { field: 'experience_required', issue: 'Choose an experience level.' },
+        { field: 'hiring_type', issue: 'Choose a hiring type.' },
+      ]),
+    );
+
+    const unknown = await supertest(app)
+      .post('/v1/requirements')
+      .set(auth(primary.accessToken))
+      .send({
+        title: 'Unknown options',
+        subject_id: masters.subjectId,
+        class_id: masters.classId,
+        pincode: testPincode,
+        district_id: masters.districtId,
+        number_of_teachers: 1,
+        salary_min: 30000,
+        experience_required: '20 years',
+        hiring_type: 'Gig',
+      })
+      .expect(400);
+
+    expect(unknown.body.error.code).toBe('VALIDATION_ERROR');
+    expect(unknown.body.error.fields).toEqual(
+      expect.arrayContaining([
+        {
+          field: 'experience_required',
+          issue: 'Choose an experience level from the list.',
+        },
+        { field: 'hiring_type', issue: 'Choose a hiring type from the list.' },
+      ]),
+    );
+  });
+
+  it('keeps an inactive option on unchanged requirement updates', async () => {
+    const suffix = Date.now();
+    const hiringType = await db.hiring_types.create({
+      data: { name: `Legacy Hiring ${suffix}`, is_active: false },
+    });
+    const experienceLevel = await db.experience_levels.create({
+      data: { name: `Legacy Experience ${suffix}`, is_active: false },
+    });
+    const created = await db.requirements.create({
+      data: {
+        school_id: primary.schoolId,
+        title: 'Legacy options',
+        hiring_type: hiringType.name,
+        experience_required: experienceLevel.name,
+        status: 'draft',
+      },
+    });
+    createdRequirementIds.add(created.id);
+
+    try {
+      const update = await supertest(app)
+        .put(`/v1/requirements/${created.id}`)
+        .set(auth(primary.accessToken))
+        .send({
+          title: 'Legacy options updated',
+          subject_id: masters.subjectId,
+          class_id: masters.classId,
+          pincode: testPincode,
+          district_id: masters.districtId,
+          number_of_teachers: 1,
+          hiring_type: hiringType.name,
+          experience_required: experienceLevel.name,
+          salary_min: 30000,
+        })
+        .expect(200);
+
+      expect(update.body.data).toMatchObject({
+        title: 'Legacy options updated',
+        hiring_type: hiringType.name,
+        experience_required: experienceLevel.name,
+      });
+
+      const changed = await supertest(app)
+        .put(`/v1/requirements/${created.id}`)
+        .set(auth(primary.accessToken))
+        .send({
+          title: 'Legacy options changed',
+          subject_id: masters.subjectId,
+          class_id: masters.classId,
+          pincode: testPincode,
+          district_id: masters.districtId,
+          number_of_teachers: 1,
+          hiring_type: hiringType.name,
+          experience_required: 'Unknown level',
+          salary_min: 30000,
+        })
+        .expect(400);
+
+      expect(changed.body.error.fields).toEqual([
+        {
+          field: 'experience_required',
+          issue: 'Choose an experience level from the list.',
+        },
+      ]);
+    } finally {
+      await db.requirements.deleteMany({ where: { id: created.id } });
+      await db.hiring_types.deleteMany({ where: { id: hiringType.id } });
+      await db.experience_levels.deleteMany({ where: { id: experienceLevel.id } });
+    }
   });
 
   it('creates a requirement, enqueues admin notification and lists it', async () => {
@@ -405,10 +538,10 @@ describe.runIf(config.DATABASE_URL !== undefined)('school profile and requiremen
         pincode: testPincode,
         district_id: masters.districtId,
         number_of_teachers: 2,
+        hiring_type: 'Full time',
+        experience_required: '1–2 years',
         salary_min: 30000,
         salary_max: 45000,
-        experience_required: '2 years',
-        hiring_type: 'full_time',
         extra_notes: 'Immediate joining',
         status: 'open',
       })
@@ -467,6 +600,8 @@ describe.runIf(config.DATABASE_URL !== undefined)('school profile and requiremen
           pincode: testPincode,
           district_id: masters.districtId,
           number_of_teachers: 1,
+          hiring_type: 'Full time',
+          experience_required: '1–2 years',
           salary_min: 30000,
           status: 'open',
         })
@@ -483,6 +618,8 @@ describe.runIf(config.DATABASE_URL !== undefined)('school profile and requiremen
           pincode: testPincode,
           district_id: masters.districtId,
           number_of_teachers: 1,
+          hiring_type: 'Full time',
+          experience_required: '1–2 years',
           salary_min: 30000,
           status: 'draft',
         })
@@ -541,6 +678,8 @@ describe.runIf(config.DATABASE_URL !== undefined)('school profile and requiremen
           pincode: testPincode,
           district_id: masters.districtId,
           number_of_teachers: 1,
+          hiring_type: 'Full time',
+          experience_required: '1–2 years',
           salary_min: 25000,
           status: 'open',
         })
@@ -558,6 +697,8 @@ describe.runIf(config.DATABASE_URL !== undefined)('school profile and requiremen
           pincode: unlaunchedPincode,
           district_id: unlaunched.id,
           number_of_teachers: 1,
+          hiring_type: 'Full time',
+          experience_required: '1–2 years',
           salary_min: 25000,
         })
         .expect(409);
@@ -613,6 +754,8 @@ describe.runIf(config.DATABASE_URL !== undefined)('school profile and requiremen
         pincode: testPincode,
         district_id: masters.districtId,
         number_of_teachers: 1,
+        hiring_type: 'Full time',
+        experience_required: '1–2 years',
         salary_min: 40000,
         salary_max: 30000,
       })
@@ -637,6 +780,8 @@ describe.runIf(config.DATABASE_URL !== undefined)('school profile and requiremen
         pincode: testPincode,
         district_id: masters.districtId,
         number_of_teachers: 1,
+        hiring_type: 'Full time',
+        experience_required: '1–2 years',
         salary_min: 25000,
         status: 'open',
       })
@@ -654,9 +799,10 @@ describe.runIf(config.DATABASE_URL !== undefined)('school profile and requiremen
         pincode: testPincode,
         district_id: masters.districtId,
         number_of_teachers: 3,
+        hiring_type: 'Full time',
+        experience_required: '1–2 years',
         salary_min: 28000,
         salary_max: 38000,
-        hiring_type: 'full_time',
       })
       .expect(200);
     expect(updated.body.data.title).toBe('Senior Maths teacher');
@@ -679,6 +825,8 @@ describe.runIf(config.DATABASE_URL !== undefined)('school profile and requiremen
         pincode: testPincode,
         district_id: masters.districtId,
         number_of_teachers: 1,
+        hiring_type: 'Full time',
+        experience_required: '1–2 years',
         salary_min: 25000,
       })
       .expect(409);
@@ -708,6 +856,8 @@ describe.runIf(config.DATABASE_URL !== undefined)('school profile and requiremen
         pincode: testPincode,
         district_id: masters.districtId,
         number_of_teachers: 1,
+        hiring_type: 'Full time',
+        experience_required: '1–2 years',
         salary_min: 25000,
       })
       .expect(409);
@@ -732,6 +882,8 @@ describe.runIf(config.DATABASE_URL !== undefined)('school profile and requiremen
         pincode: testPincode,
         district_id: masters.districtId,
         number_of_teachers: 1,
+        hiring_type: 'Full time',
+        experience_required: '1–2 years',
         salary_min: 22000,
         status: 'open',
       })
@@ -757,6 +909,8 @@ describe.runIf(config.DATABASE_URL !== undefined)('school profile and requiremen
         pincode: testPincode,
         district_id: masters.districtId,
         number_of_teachers: 1,
+        hiring_type: 'Full time',
+        experience_required: '1–2 years',
         salary_min: 21000,
         status: 'open',
       })
@@ -792,6 +946,8 @@ describe.runIf(config.DATABASE_URL !== undefined)('school profile and requiremen
         pincode: testPincode,
         district_id: masters.districtId,
         number_of_teachers: 1,
+        hiring_type: 'Full time',
+        experience_required: '1–2 years',
         salary_min: 21000,
       })
       .expect(409);
@@ -914,6 +1070,8 @@ describe.runIf(config.DATABASE_URL !== undefined)('school profile and requiremen
         pincode: testPincode,
         district_id: masters.districtId,
         number_of_teachers: 1,
+        hiring_type: 'Full time',
+        experience_required: '1–2 years',
         salary_min: 24000,
       })
       .expect(201);
@@ -931,6 +1089,8 @@ describe.runIf(config.DATABASE_URL !== undefined)('school profile and requiremen
         pincode: testPincode,
         district_id: masters.districtId,
         number_of_teachers: 1,
+        hiring_type: 'Full time',
+        experience_required: '1–2 years',
         salary_min: 24000,
         status: 'open',
       })
@@ -1103,6 +1263,8 @@ describe.runIf(config.DATABASE_URL !== undefined)('school profile and requiremen
         pincode: testPincode,
         district_id: masters.districtId,
         number_of_teachers: 1,
+        hiring_type: 'Full time',
+        experience_required: '1–2 years',
         salary_min: 26000,
         status: 'open',
       })

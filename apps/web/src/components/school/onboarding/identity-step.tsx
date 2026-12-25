@@ -14,7 +14,6 @@ export function IdentityStep({ school }: { school: SchoolSummary }) {
       school={school}
       section="identity"
       submitLabel="Save and continue"
-      stickyActions
       hideHeading
       onSaved={() => navigate(schoolOnboardingPath('location'), { force: true })}
       onSaveExit={() => navigate('/school', { force: true })}

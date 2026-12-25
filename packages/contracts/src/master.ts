@@ -18,10 +18,32 @@ export const masterSchoolTypesResponseSchema = z.object({
   items: z.array(schoolTypeReferenceSchema),
 });
 
+export const hiringTypeReferenceSchema = z.object({
+  id: z.uuid(),
+  name: z.string(),
+});
+
+export const experienceLevelReferenceSchema = z.object({
+  id: z.uuid(),
+  name: z.string(),
+});
+
+export const masterHiringTypesResponseSchema = z.object({
+  items: z.array(hiringTypeReferenceSchema),
+});
+
+export const masterExperienceLevelsResponseSchema = z.object({
+  items: z.array(experienceLevelReferenceSchema),
+});
+
 export type BoardReference = z.infer<typeof boardReferenceSchema>;
 export type SchoolTypeReference = z.infer<typeof schoolTypeReferenceSchema>;
+export type HiringTypeReference = z.infer<typeof hiringTypeReferenceSchema>;
+export type ExperienceLevelReference = z.infer<typeof experienceLevelReferenceSchema>;
 export type MasterBoardsResponse = z.infer<typeof masterBoardsResponseSchema>;
 export type MasterSchoolTypesResponse = z.infer<typeof masterSchoolTypesResponseSchema>;
+export type MasterHiringTypesResponse = z.infer<typeof masterHiringTypesResponseSchema>;
+export type MasterExperienceLevelsResponse = z.infer<typeof masterExperienceLevelsResponseSchema>;
 
 export const adminMasterTypeSchema = z.enum([
   'board',
@@ -31,6 +53,8 @@ export const adminMasterTypeSchema = z.enum([
   'subject',
   'class',
   'qualification',
+  'hiring_type',
+  'experience_level',
 ]);
 
 export type AdminMasterType = z.infer<typeof adminMasterTypeSchema>;
@@ -38,6 +62,7 @@ export type AdminMasterType = z.infer<typeof adminMasterTypeSchema>;
 export const adminMasterItemSchema = z.object({
   id: z.uuid(),
   name: z.string(),
+  min_months: z.number().int().min(0).nullable().optional(),
   is_active: z.boolean(),
   display_order: z.number().int(),
   state_id: z.uuid().optional(),
@@ -62,6 +87,8 @@ export const adminMasterListResponseSchema = z.object({
   subjects: z.array(adminMasterItemSchema),
   classes: z.array(adminMasterItemSchema),
   qualifications: z.array(adminMasterItemSchema),
+  hiring_types: z.array(adminMasterItemSchema),
+  experience_levels: z.array(adminMasterItemSchema),
   class_subjects: z.array(adminMasterClassSubjectSchema),
 });
 
@@ -71,6 +98,7 @@ export const adminMasterWriteRequestSchema = z.object({
   name: z.string().trim().min(1).max(200).optional(),
   state_id: z.uuid().optional(),
   category: z.string().trim().min(1).max(100).optional(),
+  min_months: z.number().int().min(0).max(1200).optional(),
   is_active: z.boolean().optional(),
   is_launched: z.boolean().optional(),
   display_order: z.number().int().min(0).max(10000).optional(),

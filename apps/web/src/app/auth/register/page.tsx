@@ -69,7 +69,7 @@ export default function RegisterPage() {
 
   useEffect(() => {
     if (status === 'authenticated' && user !== null) {
-      router.replace(roleHome(user.role));
+      router.replace(roleHome(user.role, user.admin));
     }
   }, [status, user, router]);
 
@@ -107,7 +107,7 @@ export default function RegisterPage() {
 
       if (process.env.NODE_ENV !== 'production') {
         const session = await login({ email: values.email, password: values.password });
-        router.replace(roleHome(session.role));
+        router.replace(roleHome(session.role, session.admin));
         return;
       }
 

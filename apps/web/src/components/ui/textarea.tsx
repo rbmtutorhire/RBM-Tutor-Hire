@@ -11,6 +11,7 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(function 
   return (
     <textarea
       ref={ref}
+      data-slot="textarea"
       className={cn(
         'min-h-28 w-full rounded-control border border-line-strong bg-surface px-3 py-2 text-base text-ink',
         'placeholder:text-ink-muted',

@@ -153,6 +153,9 @@ describe('auth contracts', () => {
         email: 'admin@example.com',
         role: 'admin',
         account_status: 'inactive',
+        full_name: 'Admin User',
+        mobile: '9876543210',
+        admin_role_id: '00000000-0000-4000-8000-000000000002',
         invite_expires_at: '2026-12-08T00:00:00.000Z',
       }),
     ).toMatchObject({ role: 'admin', account_status: 'inactive' });

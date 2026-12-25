@@ -6,8 +6,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 
 import { useOnboardingSaveExit } from '@/components/onboarding/save-exit';
-import { SchoolStatusBanner } from '@/components/school/school-status-banner';
-import { Alert } from '@/components/ui/alert';
+import { SchoolStatusCard } from '@/components/school/school-status-card';
 import { Card, CardContent } from '@/components/ui/card';
 import { REVIEW_SLA_HOURS } from '@/lib/schools';
 
@@ -46,16 +45,10 @@ export function SubmittedState({ school }: { school: SchoolSummary }) {
         </p>
       </header>
 
-      <SchoolStatusBanner school={school} />
+      <SchoolStatusCard school={school} />
 
       <Card>
         <CardContent className="space-y-4">
-          {rejected && school.rejection_reason !== null ? (
-            <Alert variant="warning" title="Admin note">
-              {school.rejection_reason}
-            </Alert>
-          ) : null}
-
           <ol className="space-y-3 text-sm text-ink-secondary">
             <li className="flex items-start gap-3">
               <CheckCircle2 aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-success" />
@@ -105,14 +98,7 @@ export function SubmittedState({ school }: { school: SchoolSummary }) {
           </ol>
 
           <div className="flex flex-wrap gap-3">
-            {rejected ? (
-              <Link
-                className="inline-flex min-h-11 w-full items-center justify-center rounded-control bg-accent px-4 text-sm font-semibold text-accent-contrast shadow-sm hover:bg-accent-hover sm:w-auto"
-                href="/school/profile"
-              >
-                Fix profile and resubmit
-              </Link>
-            ) : (
+            {rejected ? null : (
               <Link
                 className="inline-flex min-h-11 w-full items-center justify-center rounded-control bg-accent px-4 text-sm font-semibold text-accent-contrast shadow-sm hover:bg-accent-hover sm:w-auto"
                 href="/school/requirements"
@@ -128,12 +114,14 @@ export function SubmittedState({ school }: { school: SchoolSummary }) {
                 Post a requirement
               </Link>
             ) : null}
-            <Link
-              className="inline-flex min-h-11 w-full items-center justify-center rounded-control border border-line-strong bg-surface px-4 text-sm font-semibold text-ink hover:bg-subtle sm:w-auto"
-              href="/school/profile"
-            >
-              View profile
-            </Link>
+            {rejected ? null : (
+              <Link
+                className="inline-flex min-h-11 w-full items-center justify-center rounded-control border border-line-strong bg-surface px-4 text-sm font-semibold text-ink hover:bg-subtle sm:w-auto"
+                href="/school/profile"
+              >
+                View profile
+              </Link>
+            )}
             <Link
               className="inline-flex min-h-11 w-full items-center justify-center rounded-control border border-line-strong bg-surface px-4 text-sm font-semibold text-ink hover:bg-subtle sm:w-auto"
               href="/school"

@@ -92,6 +92,8 @@ async function main(): Promise<void> {
         address: null,
         pincode: null,
         district_id: null,
+        school_type_id: null,
+        board_id: null,
         school_type: null,
         board: null,
         website: null,

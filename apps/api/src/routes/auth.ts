@@ -20,9 +20,12 @@ import {
   readCookie,
   setRefreshCookie,
 } from '../lib/auth.js';
+import { getDb } from '../lib/db.js';
 import { ApiError } from '../lib/errors.js';
+import { markRequestAudited } from '../lib/request-context.js';
 import { parseBody } from '../lib/validation.js';
 import { requireAuth } from '../middleware/auth.js';
+import { recordAdminAudit } from '../services/audit.js';
 import {
   acceptAdminInvite,
   changePassword,
@@ -97,7 +100,24 @@ authRouter.post('/refresh', async (request, response) => {
 authRouter.post('/logout', async (request, response) => {
   assertAllowedOrigin(request);
   const refreshToken = readCookie(request, config.AUTH_COOKIE_NAME);
-  await logoutSession(refreshToken);
+  const loggedOut = await logoutSession(refreshToken);
+
+  if (loggedOut !== null && loggedOut.role === 'admin') {
+    await recordAdminAudit(getDb(), {
+      action: 'auth.logout',
+      category: 'security',
+      entityType: 'admin_user',
+      entityId: loggedOut.userId,
+      summary: 'Admin signed out',
+      actor: {
+        userId: loggedOut.userId,
+        email: loggedOut.email,
+        full_name: loggedOut.full_name,
+      },
+    });
+    markRequestAudited();
+  }
+
   clearRefreshCookie(response);
   response.status(204).send();
 });

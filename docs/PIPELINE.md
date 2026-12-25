@@ -1,14 +1,14 @@
 # Pipeline Specification
 
-Version: Final v1.2 (2026-12-06)
+Version: Final v1.5 (2026-12-24)
 
 | Field | Value |
 | --- | --- |
-| Status | Final v1.2. This document owns pipeline state, transition legality and stage semantics. |
-| Scope | The 11-state requirement-teacher pipeline, transition guards, school visibility, rejection/no-show rules, notification events and the reveal boundary. |
+| Status | Final v1.5. This document owns pipeline state, transition legality and stage semantics. |
+| Scope | The 11-state requirement-teacher pipeline, transition guards, school visibility, rejection/no-show rules, notification events, interview notes/feedback and the reveal boundary. |
 | One line | The pipeline is a legal-transition model; school verification and teacher approval gate sharing, the school name reaches the teacher only at `joined`, and no stage is inferred from UI copy. |
 | Authority | `docs/API.md` owns routes, guards, payloads and errors. This document owns pipeline state and transition semantics. |
-| Derived from | `docs/API.md` v1.5; `docs/API_ERROR_SPECIFICATION.md` v2.7; `apps/api/prisma/migrations/0001_baseline/migration.sql` v9; `apps/api/prisma/seed.sql` v8; `docs/PRD.md` v1.5; `docs/BUSINESS_RULES.md` v1.2; `docs/PERMISSIONS.md` v1.7; `docs/ADMIN_SOP.md` v1.2; `docs/MESSAGES.md` v1.4; `docs/TECHNOLOGY.md` v1.0. |
+| Derived from | `docs/API.md` v1.14 (157 endpoint ids; 156 live); `docs/API_ERROR_SPECIFICATION.md` v2.14; `apps/api/prisma/migrations/0001_baseline/migration.sql` v9; `apps/api/prisma/seed.sql` v8; `docs/PRD.md` v1.7; `docs/BUSINESS_RULES.md` v1.4; `docs/PERMISSIONS.md` v1.14; `docs/ADMIN_SOP.md` v1.8; `docs/MESSAGES.md` v1.11; `docs/TECHNOLOGY.md` v1.6. |
 
 ## 0. How to use this document
 
@@ -20,7 +20,7 @@ Version: Final v1.2 (2026-12-06)
 4. `docs/PERMISSIONS.md` owns role scopes and projections. This document invokes those rules; it does not redefine them.
 5. `docs/BUSINESS_RULES.md` owns the product and commercial intent. Where it disagrees with the API, this document records the conflict and follows the API unless stated otherwise.
 6. `docs/JOBS.md` will own schedules and job internals. This document only names the pipeline effect of the expiry job.
-7. `docs/MESSAGES.md` will own final notification copy. This document names which events fire and which template keys exist; it does not add templates.
+7. `docs/MESSAGES.md` owns final notification copy. This document names which events fire and which template keys exist; it does not add templates.
 8. `docs/TECHNOLOGY.md` owns the approved build blueprint. It does not add pipeline behaviour.
 9. `docs/DECISIONS.md` records A, D, O and ADR IDs. New statuses, routes, codes or fields require a decision record and a contract update.
 10. Endpoint numbers match `docs/API.md`. Older source numbers in the `.txt` files are not used here.
@@ -31,7 +31,7 @@ Version: Final v1.2 (2026-12-06)
 - Not a UI specification. Screen names and visual masking belong in `SCREENS.md` and `UI_DESIGN.md`.
 - Not a permission matrix. See `docs/PERMISSIONS.md`.
 - Not a money lifecycle specification. See `docs/API.md` section 9 and `docs/BUSINESS_RULES.md` section 3.
-- Not an audit log. v9 has no pipeline transition table and no `requirement_teachers.updated_at`; see S-30.
+- Not an audit log. The v9 baseline has no pipeline transition table and no `requirement_teachers.updated_at`; `pipeline_status_history` records admin resync changes only, so `stage_history` remains synthesised (S-30).
 - Not a promise that every business sentence is implemented. Section 14 records the gaps.
 
 ### 0.3 Source conflicts and interpretations
@@ -45,9 +45,9 @@ Version: Final v1.2 (2026-12-06)
 | `docs/BUSINESS_RULES.md` requires `salary_confirmed = true` at mark-joined; API 8.21 accepts a boolean. | Service must refuse `false`. With no dedicated code in the registry, use `400 VALIDATION_ERROR`. Flagged in section 14. |
 | The 48-hour deadline is strict in prose, but the expiry job is daily and 8.5 gates only on `status = sent`. | Follow API: a row remains answerable until the job changes it. If a strict cutoff is required, 8.5 must check `expires_at`; that is a contract change. Flagged in section 14. |
 | API 8.12 does not re-check `requirements.status = 'open'`. | Follow API as written. Closing a requirement after a teacher said YES does not cancel the row or prevent 8.12. Flag for confirmation. |
-| API 8.6, 8.15 and 8.19 promise notifications with no seeded template. | Do not invent template keys. The state remains visible through the API and the missing notifications are logged as gaps for `MESSAGES.md`. |
+| 8.15 and 8.19 promise notifications. | Resolved by `20261223100000_pipeline_notes_history_notifications`: 8.15 enqueues `teacher_selected` (email + in-app to the teacher, no school name) and 8.19 enqueues `admin_interview_no_show` (email + in-app, one row per active admin). Neither key has a WhatsApp template. 8.6 is resolved by `school_interview_response` (email + in-app to the school user only). |
 | API guard order names teacher ban/deletion, but 8.1 has no banned-teacher code and a banned teacher has no dedicated refusal code anywhere. | Exclude banned teachers from the pool and refuse the send as a state conflict. Do not invent `TEACHER_BANNED`. Flagged in section 14. |
-| `stage_history` is synthesised, not stored. | Show only what surviving timestamps support. Do not fabricate times or claim a complete audit trail. See S-30. |
+| `stage_history` is synthesised, not stored; `status_history` is persisted for admin resync only. | Show only what surviving timestamps support and do not fabricate times or claim a complete audit trail. Admin resync history is read from `pipeline_status_history`. See S-30 and section 3.4. |
 
 ## 1. Scope and invariants
 
@@ -57,8 +57,8 @@ Version: Final v1.2 (2026-12-06)
 4. `sourced` is an optional pool entry. It has no `expires_at` and no school visibility. No API route creates it and no API route moves it to `sent`; use 8.1 to create a delivered request.
 5. Sending a request creates the row directly in `sent` and sets `expires_at = now() + 48h`. Delivery is the send; there is no separate delivery step.
 6. A teacher can appear once per requirement. `UNIQUE (requirement_id, teacher_id)` exists, but both columns are nullable in v9 (S-04); the service must reject nulls and rely on the constraint as a backstop.
-7. Only a rejected or expired row may be re-sourced through 8.1. The row is reused, not duplicated, with a fresh `short_code` and `expires_at`.
-8. A row that reached `joined` is never reused. Teacher departure is recorded on the commission through 9.15, then a replacement is sourced manually through 8.1.
+7. One `(requirement, teacher)` pair has at most one pipeline row for its lifetime. 8.1 never reuses or updates an existing row, whatever its status. Any repeat, including rejected or expired, returns `409 ALREADY_REQUESTED`.
+8. Teacher departure is recorded on the commission through 9.15, then a replacement teacher is sourced manually through 8.1. The replacement must be a different teacher who has no existing row for the requirement.
 9. There is no auto-source, no auto-replacement, no `replacement` status and no `left` status.
 10. A school sees a candidate only from `sent_to_school` onward, plus its own rejected candidates. There is no global teacher pool and no school-side teacher search.
 11. `reason_source` is always derived from the authenticated actor. It is never read from the request body.
@@ -121,7 +121,7 @@ Visible:
 - Pipeline cards at `sent_to_school`, `selected`, `interview_scheduled`, `interview_completed`, `final_selected` and `joined`.
 - Rejected candidates only when `reason_source = school`.
 - Candidate placement profile: name, photo, subjects, classes, districts, experience, salary expectation and verification status.
-- Interview detail, synthesised `stage_history` and the candidate message thread.
+- Interview detail, stored interview notes and feedback, synthesised `stage_history` and the candidate message thread.
 - Own in-app notifications.
 
 Not visible:
@@ -135,24 +135,30 @@ A blocked school keeps read access. Its enumerated writes return `409 SCHOOL_BLO
 
 ### 3.3 Admin view
 
-An admin reads all requests and pipeline cards through 8.2 and the admin dashboard. Admin responses may include school and teacher identities, documents, verification history and strikes. Admin may correct status through 8.22, but 8.22 does not change money, reason fields, interview fields or rejection metadata.
+An admin reads all requests and pipeline cards through 8.2 and the admin dashboard. Admin cards may include school and teacher identities, documents, verification history, strikes, stored interview notes and feedback, and persisted admin resync `status_history`. Admin may correct status through 8.22, but 8.22 does not change money, reason fields, interview fields or rejection metadata.
 
-### 3.4 Stage history
+### 3.4 Stage and resync history
 
 `stage_history` is synthesised from surviving timestamps: `created_at`, `responded_at`, `rejected_at`, interview timing and `joined_on`.
 
 Limitations:
 
-- There is no `updated_at` and no transition-history table on `requirement_teachers` (S-30).
+- There is no `updated_at`; only admin resync changes are persisted in `pipeline_status_history`, not the full set of pipeline transitions (S-30).
 - `sent_to_school`, `selected`, `interview_completed`, `final_selected` and `expired` have no dedicated transition timestamp.
 - A status with no surviving time may be shown with a null time, but a time must never be fabricated.
-- 8.22 logs a correction to the application log only. The database does not retain the old pipeline state.
+
+Admin resync history:
+
+- `pipeline_status_history` is written by 8.22 only when the existing status differs from the requested status. A same-status resync writes no history row.
+- Each row stores `requirement_teacher_id`, nullable `previous_status`, `new_status`, nullable `changed_by` (the authenticated admin user), and `created_at`.
+- `AdminRequestCard.status_history` returns this persisted history newest-first. It is separate from the synthesised `stage_history`.
+- Moving away from `joined` or to `joined` through 8.22 records only status history; it does not create or cancel a commission or rewrite rejection, expiry or interview fields.
 
 ## 4. Actors and authority
 
 | Actor | Pipeline actions | Boundaries |
 | --- | --- | --- |
-| Admin | Send and re-source requests through 8.1; share a candidate through 8.12; resync status through 8.22; read all requests; record departure through 9.15; issue strikes through 7.5 | No money amount or invoice number through pipeline routes. No persisted admin rejection reason. No route creates `sourced`. |
+| Admin | Send requests to teachers who have no existing row for the requirement through 8.1; share a candidate through 8.12; resync status through 8.22; read all requests; record departure through 9.15; issue strikes through 7.5 | No money amount or invoice number through pipeline routes. No persisted admin rejection reason. No route creates `sourced`. |
 | Teacher | Read own requests; respond YES or NO through 8.5; accept or decline an interview through 8.6; read and mark own messages | No free-text send route. No pipeline overview. No school name before joined. No other candidate's data. |
 | School | Read own pipeline; select, reject, schedule, complete, report no-show, final-select and mark joined through 8.15-8.21; write a school note through 8.10; mark a message seen through 8.11 | No global pool. No teacher contact details. No commission or invoice access. Writes are refused with `SCHOOL_BLOCKED` when blocked. |
 | System jobs | Expire `sent` rows; mark 30-day retention; send reminders; drain notifications | Internal only. Jobs do not create candidates, confirm commissions or rewrite reasons. |
@@ -168,8 +174,6 @@ An unlisted transition is illegal. Where an API route applies, an illegal move r
 | --- | --- | --- | --- | --- |
 | none | `sent` | Admin | 8.1 | New row. Creates `expires_at`, `short_code` and increments `source_count`. |
 | `sourced` | `sent` | None | No route | Not implemented. Do not use 8.22 to fake a send. |
-| `rejected` | `sent` | Admin | 8.1 re-source | Reuses row, clears response and rejection fields, fresh code and expiry. |
-| `expired` | `sent` | Admin | 8.1 re-source | Reuses row, clears fields, fresh code and expiry. |
 | `sent` | `interested` | Teacher | 8.5 `yes` or inbound `YES <code>` | Sets `response = yes`, `responded_at`, clears `expires_at`. |
 | `sent` | `rejected` | Teacher | 8.5 `no` or inbound `NO <code>` | Reason `declined by teacher`, `reason_source = teacher`; no strike. |
 | `sent` | `expired` | System | Daily expiry job | `expires_at < now()`; no strike; job is idempotent. |
@@ -179,7 +183,7 @@ An unlisted transition is illegal. Where an API route applies, an illegal move r
 | From | To | Actor | Route | Notes |
 | --- | --- | --- | --- | --- |
 | `interested` | `sent_to_school` | Admin | 8.12 | First school-visible stage. Requires school and teacher approval. |
-| `sent_to_school` | `selected` | School | 8.15 | Teacher sees the stage; no seeded teacher selection template. |
+| `sent_to_school` | `selected` | School | 8.15 | Enqueues `teacher_selected` (email + in-app); no school name. |
 | `selected` | `interview_scheduled` | School | 8.17 | Writes date, time, mode and `interview_status = scheduled`. |
 | `interview_scheduled` | `interview_completed` | School | 8.18 with `result = selected` | Sets `interview_status = completed`. |
 | `interview_completed` | `final_selected` | School | 8.20 | Final hiring intent. |
@@ -198,19 +202,19 @@ An unlisted transition is illegal. Where an API route applies, an illegal move r
 | `interview_scheduled` | `rejected` | School | 8.18 with `result = rejected` | Feedback stored as `reason`; `reason_source = school`. |
 | `interview_scheduled` | `rejected` | School | 8.19 no-show | One automatic `no_show` strike in the same transaction. |
 | `interview_scheduled` | `rejected` | Teacher | 8.6 `accept = false` | Reason `declined interview`; no strike. |
-| any status | `rejected` | Admin | 8.22 | Status-only correction. Reason is logged, not persisted. Needs confirmation. |
+| any status | any status | Admin | 8.22 | Status-only correction. Records `pipeline_status_history` only when the status changes; reason is not persisted. Needs confirmation. |
 
 ### 5.4 In-stage and override actions
 
 | From | To | Actor | Route | Notes |
 | --- | --- | --- | --- | --- |
-| `interview_scheduled` | `interview_scheduled` | Teacher | 8.6 `accept = true` | Confirms attendance; no status change; no seeded notification. |
-| any of the 11 | any of the 11 | Admin | 8.22 | Bypasses the graph after verification. No reason, expiry, code, interview, rejection or money side effects. |
+| `interview_scheduled` | `interview_scheduled` | Teacher | 8.6 `accept = true` | Confirms attendance; no status change; enqueues `school_interview_response` (email + in-app) to the school user only. |
+| any of the 11 | any of the 11 | Admin | 8.22 | Bypasses the graph after verification. No reason, expiry, code, interview, rejection or money side effects. Records `pipeline_status_history` only when status changes. |
 | `joined` | no pipeline change | Admin | 9.15 | Records departure on the commission; the old row is never reused. |
 
 ## 6. Endpoint stage rules
 
-### 6.1 8.1 Send or re-source a request
+### 6.1 8.1 Send a request
 
 Guards run in this order before body validation:
 
@@ -219,9 +223,9 @@ Guards run in this order before body validation:
 3. Teacher not soft-deleted else `409 TEACHER_DELETED`.
 4. Current agreement accepted else `409 AGREEMENT_REQUIRED`.
 5. Requirement `status = open` else `409 REQUIREMENT_CLOSED`.
-6. No live row for the pair else `409 ALREADY_REQUESTED`.
+6. No existing row for the pair, regardless of status, else `409 ALREADY_REQUESTED`.
 
-New send writes:
+Send writes:
 
 - `requirement_teachers.status = sent`.
 - `expires_at = now() + 48h`.
@@ -229,13 +233,7 @@ New send writes:
 - `requirements.source_count` incremented atomically.
 - `teacher_new_request` enqueued to the teacher; no school name.
 
-Re-source writes:
-
-- Only a `rejected` or `expired` row may be reused.
-- Clear `response`, `responded_at`, `reason`, `reason_source`, `rejected_at` and `expires_at`.
-- Set `status = sent`, fresh `expires_at` and fresh `short_code`.
-- Increment `source_count` and send a new `teacher_new_request`.
-- Success is `200`; a new row is `201`.
+An existing row is never updated or re-sent, regardless of status. Rejected, expired and joined rows all return `409 ALREADY_REQUESTED` before body validation, with no new code, counter increment or notification. Success is always `201`; concurrency is resolved by `UNIQUE (requirement_id, teacher_id)` and the duplicate maps to `ALREADY_REQUESTED`.
 
 Block and ban notes:
 
@@ -257,7 +255,7 @@ Block and ban notes:
 - Requires current `status = interview_scheduled`; otherwise `409 INVALID_STAGE_TRANSITION`.
 - `accept = true` leaves `status = interview_scheduled` and `interview_status = scheduled`. It is an acknowledgement, not a transition.
 - `accept = false` writes `status = rejected`, `reason = declined interview`, `reason_source = teacher` and `rejected_at = now()`. No strike.
-- The contract says the school and admin are notified on acceptance, but v8 has no template for this event. Do not invent one; the state is visible in 8.3, 8.4 and 8.14.
+- Both accept and decline enqueue `school_interview_response` on email + in-app to the school user only, with `entity_ref = <requirement_teacher_id>:interview:<accepted|declined>`; no admin row is enqueued.
 
 ### 6.4 8.12 Share a candidate with the school
 
@@ -273,11 +271,11 @@ Block and ban notes:
 
 | Endpoint | Source stage | Required input | Atomic writes |
 | --- | --- | --- | --- |
-| 8.15 select | `sent_to_school` | None | `status = selected` |
+| 8.15 select | `sent_to_school` | None | `status = selected`; enqueues `teacher_selected` |
 | 8.16 reject | Shared, pre-joined stage | Non-empty `reason` | `status = rejected`, reason, `reason_source = school`, `rejected_at` |
-| 8.17 schedule | `selected` | `scheduled_at`, `mode`; optional `notes` | `status = interview_scheduled`, date, time, mode, `interview_status = scheduled` |
-| 8.18 complete | `interview_scheduled` | `result`; optional `feedback` | `interview_completed` or `rejected`, `interview_status = completed` |
-| 8.19 no-show | `interview_scheduled` | None | `interview_status = no_show`, `rejected`, no-show strike |
+| 8.17 schedule | `selected` | `scheduled_at`, `mode`; optional `notes` | `status = interview_scheduled`, date, time, mode, `interview_status = scheduled`, `interview_notes` |
+| 8.18 complete | `interview_scheduled` | `result`; optional `feedback` | `interview_completed` or `rejected`, `interview_status = completed`, `interview_feedback` |
+| 8.19 no-show | `interview_scheduled` | None | `interview_status = no_show`, `rejected`, no-show strike; enqueues `strike_warning` and `admin_interview_no_show` |
 | 8.20 final-select | `interview_completed` | None | `status = final_selected` |
 | 8.21 mark-joined | `final_selected` | `joined_on`, `salary_confirmed`, `salary_amount` | `joined`, salary facts, commission |
 
@@ -290,9 +288,9 @@ Every school write:
 
 Interview result rules:
 
-- `result = selected` moves to `interview_completed` and sets `interview_status = completed`.
-- `result = rejected` moves to `rejected`, stores feedback in `reason` when provided, sets `reason_source = school` and `rejected_at`, and sets `interview_status = completed`.
-- There is no interview feedback column. Feedback on a selected result has nowhere to persist; log it and flag the gap.
+- `result = selected` moves to `interview_completed`, sets `interview_status = completed` and stores optional feedback in `interview_feedback`.
+- `result = rejected` moves to `rejected`, stores feedback in `reason` when provided and also in `interview_feedback` when provided, sets `reason_source = school` and `rejected_at`, and sets `interview_status = completed`.
+- `interview_notes` stores the optional scheduling notes from 8.17; both fields are nullable on `requirement_teachers` and exposed on school pipeline cards, school candidate detail and admin request cards.
 
 No-show rules:
 
@@ -300,8 +298,9 @@ No-show rules:
 - In one transaction: set `interview_status = no_show`, `status = rejected`, `reason_source = school`, `rejected_at`, and insert one `teacher_strikes` row with `strike_type = no_show`, `added_by = NULL` and a reason naming the interview.
 - Increment `teachers.strike_count` atomically. At 3, invoke the same ban service as 4.6.
 - Enqueue `strike_warning` to the teacher without naming the reporting school.
+- Enqueue `admin_interview_no_show` on email + in-app to every active admin, one row per admin, with `entity_ref = <requirement_teacher_id>:no_show:<admin_id>`. It may include the school, teacher, subject, class and strike count in the admin payload only.
 - The third-strike ban sets local flags and revokes all `auth_sessions` rows in the same transaction. There is no provider call and no `AUTH_PROVIDER_ERROR`.
-- The admin must not issue a second `no_show` strike for the same interview. A wrong record is corrected with a note in `teacher_verification_history`; the counter is not silently decremented.
+- The admin must not issue a second `no_show` strike for the same interview. A wrong record is corrected with a note in `teacher_verification_history`; the counter is not silently decremented. A repeat 8.19 returns `409 INVALID_STAGE_TRANSITION` and enqueues no notification.
 
 ### 6.6 8.21 Mark joined
 
@@ -340,7 +339,8 @@ Notification:
 - Accepts any of the 11 statuses.
 - Is the only endpoint allowed to bypass the normal graph; use it only after verifying both sides.
 - Updates `requirement_teachers.status` only. It does not write reason, rejection metadata, interview fields, expiry, short code or commission fields.
-- Logs the change to the application log; v9 has no pipeline history table.
+- When the status actually changes, inserts one `pipeline_status_history` row with `previous_status`, `new_status`, `changed_by` (the authenticated admin user) and `created_at`, in the same transaction as the status write. Repeating the same status writes no history row.
+- The admin response is the refreshed Admin request card, including newest-first `status_history`; the route propagates the authenticated admin id as `changed_by`.
 - Setting `joined` here does not create a commission. Use 8.21.
 - Moving away from `joined` does not cancel a commission. Use 9.15 for departure or 9.16 to cancel the commission.
 - Do not use it to fake a `sent` row: it does not set `expires_at` or `short_code`, so such a row escapes the expiry job.
@@ -354,7 +354,7 @@ Notification:
 - Already confirmed, invoiced or paid: the commission stands and remains collectable.
 - Within 30 days of `joined_on`: returns `strike_required: true`; the admin must issue one `left_within_30_days` strike through 7.5. 9.15 never auto-strikes.
 - The old `joined` row is never reused.
-- Re-source is manual through 8.1. There is no new requirement and no auto-pick.
+- Re-source is manual through 8.1 to a different teacher who has no existing row for the requirement; the departed teacher cannot be sent again for that requirement. There is no new requirement and no auto-pick.
 - The replacement-commission rule is unresolved; see section 14.1.
 
 ### 6.9 Daily expiry job
@@ -406,7 +406,7 @@ Departure outcomes are in section 6.8. The replacement-commission conflict is in
 
 ## 9. Notification events
 
-Sending is asynchronous. The business write and `notification_logs` insert are in one transaction; the worker delivers after commit. A provider failure does not fail the pipeline action. An unapproved WhatsApp template is skipped, with email fallback where one exists. `MESSAGES.md` owns final copy and `entity_ref` rules.
+Sending is asynchronous. The business write and `notification_logs` insert are in one transaction; the worker delivers after commit. A provider failure does not fail the pipeline action. An unapproved WhatsApp template is skipped before the provider call; channels are independent and there is no automatic cross-channel fallback. Role channel settings gate delivery and disabled pending rows are cancelled. `MESSAGES.md` owns final copy and `entity_ref` rules.
 
 | Event | Route | Template key | Receiver | Notes |
 | --- | --- | --- | --- | --- |
@@ -418,27 +418,28 @@ Sending is asynchronous. The business write and `notification_logs` insert are i
 | No-show strike | 8.19 | `strike_warning` | Teacher | One per strike; no school name. |
 | Joined | 8.21 | `teacher_joined` | Admin | No school name; commission pending. |
 | Joined reveal | 8.21 | `teacher_joined_reveal` | Teacher | Only teacher template allowed to name the school. |
-| Selection | 8.15 | None | Teacher | No seeded template; state is visible in app. Gap. |
-| Interview accepted | 8.6 | None | School and admin | No seeded template; state is visible in app. Gap. |
-| No-show admin notice | 8.19 | None | Admin | No seeded template; admin sees strike and pipeline state. Gap. |
+| Selection | 8.15 | `teacher_selected` | Teacher | Email + in-app. No school name. |
+| Interview accepted | 8.6 | `school_interview_response` | School | Email + in-app to the school user; no admin notice. |
+| No-show admin notice | 8.19 | `admin_interview_no_show` | Admin | Email + in-app, one row per active admin. May name school. |
 | Rejection | 8.16 and 8.18 rejected | None | Teacher | Teacher can see own rejection reason in 8.3 or 8.4. |
 | Final select | 8.20 | None | Teacher | No seeded template. |
 | Expiry | Daily job | None | Teacher | No template; status changes silently. |
 
-Do not add a 16th template key or invent a channel to satisfy prose. Record the gap instead.
+Each row is delivered only on its own channel: channels are independent and there is no automatic cross-channel fallback. `teacher_selected` and `admin_interview_no_show` exist only as email and in-app rows; their settings rows for WhatsApp do not create a template and no WhatsApp message is sent.
+
+Do not add a new template key or invent a channel to satisfy prose. Record any remaining gap instead.
 
 ## 10. Idempotency and concurrency
 
 | Action | Repeat or race behaviour |
 | --- | --- |
-| 8.1 new send | `UNIQUE (requirement_id, teacher_id)` and the live-row guard must make one send win; the other returns `409 ALREADY_REQUESTED`. |
-| 8.1 re-source | Rejected or expired row is reused with a fresh code and expiry; success is `200`. |
+| 8.1 send | `UNIQUE (requirement_id, teacher_id)` and the any-status row guard make one send win; every duplicate or concurrent repeat returns `409 ALREADY_REQUESTED`. Success is always `201`. |
 | 8.5 response | Not idempotent. A second response sees a non-`sent` status and returns `409 INVALID_STAGE_TRANSITION`. |
-| 8.6 interview response | `accept = true` leaves the stage unchanged; notification entity refs must prevent duplicate sends. `accept = false` makes the row terminal. |
+| 8.6 interview response | `accept = true` leaves the stage unchanged; school notification `entity_ref = <requirement_teacher_id>:interview:<accepted|declined>` prevents duplicate sends for the same response. `accept = false` makes the row terminal. No admin notification. |
 | 8.15 through 8.20 | Each has a strict source stage; a repeat after the stage moved returns `409 INVALID_STAGE_TRANSITION`. |
 | 8.19 no-show | A repeat after rejection returns `409` and must not create a second strike. |
 | 8.21 mark joined | Commission uniqueness prevents a second commission; repeat returns `200` and no duplicate reveal. |
-| 8.22 resync | Same status is a no-op state write; application log may still record the attempt. |
+| 8.22 resync | Same status is a no-op state write and a no-op `status_history` write; a changed status inserts one history row. |
 | 9.15 departure | Repeat applies the same facts and does not issue a duplicate strike. This endpoint never auto-strikes. |
 | Expiry job | Safe to run twice; only `sent` rows with past deadlines are changed. |
 | WhatsApp reply | Dedupe by provider message id; unknown or stale codes are ignored with `200`. |
@@ -454,7 +455,7 @@ Do not add a 16th template key or invent a channel to satisfy prose. Record the 
 | 403 | `NO_LOCAL_ACCOUNT`, `FORBIDDEN` | No local user row or wrong role |
 | 404 | `NOT_FOUND`, `CANDIDATE_NOT_FOUND` | Unknown, cross-school or invisible candidate |
 | 409 | `INVALID_STAGE_TRANSITION` | Illegal pipeline move or terminal stage |
-| 409 | `ALREADY_REQUESTED` | Live pair already exists on 8.1 |
+| 409 | `ALREADY_REQUESTED` | Any pair row already exists on 8.1, regardless of status |
 | 409 | `SCHOOL_NOT_VERIFIED` | School not approved at 8.1 or 8.12 |
 | 409 | `TEACHER_NOT_APPROVED` | Teacher not approved at 8.1 or 8.12 |
 | 409 | `TEACHER_DELETED` | Soft-deleted teacher at 8.1 |
@@ -473,10 +474,10 @@ There is no `TEACHER_BANNED`, no `422`, and no admin-rejection reason code. Do n
 | AC-P01 | Admin sends a new teacher to an open requirement | Row created in `sent`, code and 48h expiry set, `source_count` incremented |
 | AC-P02 | Admin sends to an unapproved school | `409 SCHOOL_NOT_VERIFIED`; no row, code or counter change |
 | AC-P03 | Admin sends a teacher without current agreement | `409 AGREEMENT_REQUIRED`; no write |
-| AC-P04 | Admin sends the same live pair twice | Second call `409 ALREADY_REQUESTED` |
-| AC-P05 | Admin re-sources a rejected row | Same row returns to `sent`, rejection fields cleared, fresh code and expiry |
-| AC-P06 | Admin re-sources an expired row | Same row returns to `sent`, fresh code and expiry |
-| AC-P07 | Admin tries to reuse a joined row | Refused; use 9.15 then a new 8.1 send |
+| AC-P04 | Admin sends the same pair twice | Second call `409 ALREADY_REQUESTED`; the original row is unchanged |
+| AC-P05 | Admin sends a teacher whose row is rejected | `409 ALREADY_REQUESTED`; rejected row unchanged, no new code or notification |
+| AC-P06 | Admin sends a teacher whose row is expired | `409 ALREADY_REQUESTED`; expired row unchanged, no new code or notification |
+| AC-P07 | Admin sends a teacher whose old row is joined | `409 ALREADY_REQUESTED`; use 9.15 and send a different teacher through 8.1 |
 | AC-P08 | Teacher replies YES while `sent` | `interested`, response `yes`, expiry cleared |
 | AC-P09 | Teacher replies NO while `sent` | `rejected`, reason source `teacher`, no strike |
 | AC-P10 | Daily job finds a `sent` row past expiry | `expired`; no strike and no reason |
@@ -504,33 +505,35 @@ There is no `TEACHER_BANNED`, no `422`, and no admin-rejection reason code. Do n
 | AC-P32 | School reads a candidate at `sent_to_school` | No phone, email, documents, strikes, agreement or commission fields |
 | AC-P33 | Blocked school reads its pipeline | `200` with shared stages |
 | AC-P34 | Blocked school calls 8.15 through 8.21 | `409 SCHOOL_BLOCKED` |
-| AC-P35 | Admin resyncs status | Status changes; no expiry, code, reason, interview or money side effect |
-| AC-P36 | Admin resyncs to `joined` | No commission is created; use 8.21 for a real join |
+| AC-P35 | Admin resyncs status | Status changes; one history row with old/new status, admin actor and timestamp; no expiry, code, reason, interview or money side effect |
+| AC-P36 | Admin resyncs to `joined` | No commission is created; history row records the admin override; use 8.21 for a real join |
 | AC-P37 | Admin marks a teacher left before first salary | Commission cancelled; `strike_required` follows the 30-day rule; no auto-strike |
 | AC-P38 | Admin issues the 30-day strike after 9.15 | One `left_within_30_days` strike; no new commission by this action |
-| AC-P39 | Stage history is read | No fabricated timestamps; S-30 limitation is respected |
-| AC-P40 | Notification worker sees an unapproved WhatsApp template | WhatsApp skipped; email fallback used where present; business state unchanged |
+| AC-P39 | Stage history is read | Synthesised `stage_history` fabricates no timestamps; admin `status_history` returns only persisted resync rows newest-first |
+| AC-P40 | Notification worker sees an unapproved WhatsApp template | WhatsApp skipped before provider call; no automatic cross-channel fallback; business state unchanged |
+| AC-P41 | School schedules with notes or completes with feedback | `interview_notes` and `interview_feedback` persist as nullable columns; feedback is stored on both selected and rejected results |
+| AC-P42 | School selects at `sent_to_school` | One `teacher_selected` outbox row each for email and in-app to the teacher; payload does not contain the school name |
+| AC-P43 | School reports a no-show | One `admin_interview_no_show` email row and one in-app row per active admin; WhatsApp is not enqueued; entity ref is `<requirement_teacher_id>:no_show:<admin_id>` |
 
 ## 13. Data fields written by stage
 
 | Stage or action | Fields written on `requirement_teachers` |
 | --- | --- |
-| 8.1 new send | `status`, `expires_at`, `short_code`, `created_at` |
-| 8.1 re-source | `status`, `expires_at`, `short_code`; clears `response`, `responded_at`, `reason`, `reason_source`, `rejected_at` |
+| 8.1 send | `status`, `expires_at`, `short_code`, `created_at` |
 | 8.5 YES | `status`, `response`, `responded_at`; clears `expires_at` |
 | 8.5 NO | `status`, `response`, `reason`, `reason_source`, `rejected_at`; clears `expires_at` |
 | 8.12 | `status` |
 | 8.15 | `status` |
 | 8.16 | `status`, `reason`, `reason_source`, `rejected_at` |
-| 8.17 | `status`, `interview_date`, `interview_time`, `interview_mode`, `interview_status` |
-| 8.18 | `status`, `interview_status`; on rejection also `reason`, `reason_source`, `rejected_at` |
+| 8.17 | `status`, `interview_date`, `interview_time`, `interview_mode`, `interview_status`, `interview_notes` |
+| 8.18 | `status`, `interview_status`, `interview_feedback`; on rejection also `reason`, `reason_source`, `rejected_at` |
 | 8.19 | `status`, `interview_status`, `reason_source`, `rejected_at` plus a `teacher_strikes` row |
 | 8.20 | `status` |
 | 8.21 | `status`, `joined_on`, `salary_confirmed`, `salary_amount`, `joined_at` plus commission fields |
 | Expiry job | `status` |
-| 8.22 | `status` only |
+| 8.22 | `status`; plus one `pipeline_status_history` row when the value changes (or a no-op when unchanged) |
 
-No stage writes `updated_at` because v9 has no such column. No pipeline route writes `reason_source` from the body.
+No stage writes `updated_at` because the column does not exist. No pipeline route writes `reason_source` from the body. `interview_notes` is written only by 8.17 and `interview_feedback` by 8.18; neither is overwritten by 8.22. The columns are nullable so omitted inputs clear to `NULL` on those actions.
 
 ## 14. Open items and risks
 
@@ -540,16 +543,16 @@ No stage writes `updated_at` because v9 has no such column. No pipeline route wr
 | 14.2 | No `sourced` pool route | PRD ADM-3 cannot be implemented with current routes; 8.1 sends directly to `sent` | P0. Do not invent a route. Add a decision before exposing pool management. |
 | 14.3 | Admin rejection has no persisted reason | 8.22 body has only `status`; `reason_source = admin` cannot be stored | P1. Log the reason now. Add a route field only with a contract change. |
 | 14.4 | Joined rejection ambiguity | Literal 8.16 wording includes `joined`; this doc treats joined as terminal | P1. Confirm; until then forbid school rejection after joined. |
-| 14.5 | Missing pipeline templates | Selection, interview acceptance and no-show admin notice are promised but unseeded | P1. Do not add keys silently. Resolve in `MESSAGES.md` with a decision. |
+| 14.5 | Pipeline templates | Resolved by `20261223100000_pipeline_notes_history_notifications`: `teacher_selected` and `admin_interview_no_show` seeded on email + in-app only | P1. No WhatsApp row; no automatic fallback. |
 | 14.6 | Strict 48h versus daily job | A late response can be accepted before the job runs | P1. Either accept as MVP behaviour or add an `expires_at` gate to 8.5. |
 | 14.7 | `salary_confirmed = false` | API accepts a boolean; business requires true | P1. Service refuses false with `400 VALIDATION_ERROR`; confirm the code. |
 | 14.8 | Banned teacher direct send | No dedicated code; guard order names ban but 8.1 error list does not | P1. Exclude from pool; do not invent a code. |
 | 14.9 | 8.12 does not re-check requirement open | A closed requirement can still receive a shared candidate | P2. Follow API; decide whether to add a guard. |
 | 14.10 | S-04 nullable FKs | Duplicate orphan rows are possible in v9 | P2. Service must reject null requirement and teacher ids. |
 | 14.11 | S-18 strike integrity | Duplicate no-show strikes and counter drift are possible in v9 | P2. Atomic increment and service-side duplicate check; no trigger exists. |
-| 14.12 | S-30 no transition history | `stage_history` is not an audit trail | P2. Log external corrections; add history only with a migration and decision. |
+| 14.12 | Partial transition history | `pipeline_status_history` records admin resync only; `stage_history` is not a complete audit trail | P2. Other transitions still rely on surviving timestamps; add full history only with a contract decision and migration. |
 | 14.13 | Counters have no triggers | `source_count` and `strike_count` can drift | P2. Increment atomically in the service. |
-| 14.14 | Interview notes and feedback have no columns | Selected-result feedback is not persisted | P2. Log it; do not invent a column. |
+| 14.14 | Interview notes and feedback | Resolved: nullable `requirement_teachers.interview_notes` and `interview_feedback` columns added | P2. School and admin cards expose both; no arbitrary extra columns. |
 | 14.15 | 9.15 has no departure-date column | Historical late entry uses current date for the 30-day window | P2. Admin must correct explicitly. |
 | 14.16 | Admin sends to blocked schools | 8.1 and 8.12 do not assign `SCHOOL_BLOCKED` | P2. Known source gap; school cannot act afterwards. |
 | 14.17 | D2 and D10 | Tax treatment and floor cap are commercial, not pipeline states | Keep tax null and the floor in force until decided. |
@@ -568,28 +571,31 @@ No stage writes `updated_at` because v9 has no such column. No pipeline route wr
 
 | Document | Version | Role |
 | --- | --- | --- |
-| `docs/PIPELINE.md` | v1.2 | This document |
-| `docs/JOBS.md` | v1.4 | Scheduled jobs, expiry job and recurring process reference |
-| `docs/MESSAGES.md` | v1.4 | Message templates, channel presence and content rules |
-| `docs/SCREENS.md` | v1.7 | Screen inventory, navigation and screen-to-API mapping |
-| `docs/UI_DESIGN.md` | v1.6 | Visual system and component-styling reference |
-| `docs/API.md` | v1.5 | Routes, guards, payloads and errors |
-| `docs/PERMISSIONS.md` | v1.7 | Roles, scopes and projections |
-| `docs/PRD.md` | v1.5 | Product scope |
-| `docs/SCHEMA.md` | v1.6 | v9 baseline plus onboarding, verification and admin-master target schema |
-| `docs/TECHNOLOGY.md` | v1.0 | Approved technology blueprint |
-| `docs/DECISIONS.md` | v1.6 | Decision register |
-| `docs/API_ERROR_SPECIFICATION.md` | v2.7 | Envelope and error registry |
+| `docs/PIPELINE.md` | v1.5 | This document |
+| `docs/PRD.md` | v1.7 | Product scope and business requirements |
+| `docs/BUSINESS_RULES.md` | v1.4 | Pipeline, commission and strike rules |
+| `docs/ADMIN_SOP.md` | v1.8 | Operator remedies |
+| `docs/JOBS.md` | v1.8 | Scheduled jobs, expiry job and recurring process reference |
+| `docs/MESSAGES.md` | v1.11 | Message templates, channel presence and content rules |
+| `docs/SCREENS.md` | v2.6 | Screen inventory, navigation and screen-to-API mapping |
+| `docs/UI_DESIGN.md` | v2.2 | Visual system and component-styling reference |
+| `docs/API.md` | v1.14 (157 endpoint ids; 156 live) | Routes, guards, payloads and errors |
+| `docs/PERMISSIONS.md` | v1.14 | Roles, scopes and projections |
+| `docs/SCHEMA.md` | v1.14 (46-table target) | v9 baseline plus approved target schema and migrations |
+| `docs/TECHNOLOGY.md` | v1.6 | Approved technology blueprint |
+| `docs/DECISIONS.md` | v1.13 | Decision register |
+| `docs/API_ERROR_SPECIFICATION.md` | v2.14 | Envelope and 101-code error registry |
 | `apps/api/prisma/migrations/0001_baseline/migration.sql` | v9 | Baseline schema |
 | `apps/api/prisma/seed.sql` | v8 | Reference data |
-| `docs/PRD.md` | v1.5 | Canonical product source |
-| `docs/BUSINESS_RULES.md` | v1.2 | Pipeline, commission and strike rules |
-| `docs/ADMIN_SOP.md` | v1.2 | Operator remedies |
 
 ### 15.3 Change log
 
 | Version | Date | Change |
 | --- | --- | --- |
+| v1.5 (strict single-request rule) | 2026-12-24 | 8.1 never reuses a `requirement_teachers` row. Any existing pair row, including rejected, expired and joined, returns `409 ALREADY_REQUESTED`; rejected/expired to sent transitions removed; replacement must be a different teacher. No new state, route or code. |
+| v1.4 (pipeline gaps) | 2026-12-23 | Added persisted `interview_notes` (8.17) and `interview_feedback` (8.18); admin 8.22 resync now writes `pipeline_status_history` when status changes and returns newest-first `status_history`; seeded `teacher_selected` and `admin_interview_no_show` email + in-app notifications with no WhatsApp rows. No new endpoint or status changed. |
+| v1.3 (notification management) | 2026-12-22 | Aligned notification delivery to role channel settings, disabled-row cancellation and explicit no automatic cross-channel fallback; updated shared pins and removed email-fallback promises. No pipeline transition changed. |
+| v1.2 (8.6 school interview response) | 2026-12-22 | Documented `school_interview_response` (email + in-app to the school user) and its per-response `entity_ref` for 8.6 accept/decline. No stage transition changed; no admin notification. |
 | v1.1 (onboarding alignment) | 2026-12-05 | Pins aligned to the onboarding review loop and approval-result notifications. No pipeline transition changed. |
 | v1.0 (ui design alignment) | 2026-11-25 | Pinned `docs/UI_DESIGN.md` v1.0 as the visual system and component-styling reference. No transition or permission changed. |
 | v1.0 (screens alignment) | 2026-11-25 | Pinned `docs/SCREENS.md` v1.0 as the screen inventory and navigation reference. No transition or permission changed. |

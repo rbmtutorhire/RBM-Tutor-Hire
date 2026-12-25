@@ -2,28 +2,43 @@
 
 import type { TeacherDocument } from '@rbm/contracts';
 import { useMutation } from '@tanstack/react-query';
-import { CheckCircle2, Eye, FileText, Upload } from 'lucide-react';
+import { CheckCircle2, Eye, FileText, RefreshCw, Upload } from 'lucide-react';
 import { useRef, useState } from 'react';
 
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader } from '@/components/ui/card';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { DocumentPreviewDialog } from '@/components/ui/document-preview-dialog';
 import { Label } from '@/components/ui/label';
 import { useSnackbar } from '@/components/ui/snackbar';
 import { api, ApiError } from '@/lib/api-client';
+import { cn } from '@/lib/utils';
 
 interface DocumentUploadProps {
   docType: 'photo' | 'qualification_certificate' | 'resume';
   title: string;
   description: string;
-  required?: boolean;
   accept: string;
   document?: TeacherDocument;
   onUploaded?: () => void;
 }
 
-const dateFormatter = new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium' });
+const dateFormatter = new Intl.DateTimeFormat('en-IN', {
+  dateStyle: 'medium',
+  timeStyle: 'short',
+});
+
+const verificationLabels: Record<TeacherDocument['verification_status'], string> = {
+  pending: 'Pending review',
+  verified: 'Verified',
+  rejected: 'Rejected',
+};
+
+const verificationStyles: Record<TeacherDocument['verification_status'], string> = {
+  pending: 'bg-warning-soft text-warning',
+  verified: 'bg-success-soft text-success',
+  rejected: 'bg-danger-soft text-danger',
+};
 
 function uploadToStorage(
   url: string,
@@ -59,7 +74,6 @@ export function DocumentUpload({
   docType,
   title,
   description,
-  required = false,
   accept,
   document,
   onUploaded,
@@ -67,6 +81,9 @@ export function DocumentUpload({
   const [uploading, setUploading] = useState(false);
   const [progress, setProgress] = useState(0);
   const [uploadedName, setUploadedName] = useState<string | null>(null);
+  const [uploadedAction, setUploadedAction] = useState<'uploaded' | 'replaced'>('uploaded');
+  const [failedFile, setFailedFile] = useState<File | null>(null);
+  const [pendingReplaceFile, setPendingReplaceFile] = useState<File | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
@@ -102,10 +119,16 @@ export function DocumentUpload({
   }
 
   async function upload(file: File): Promise<void> {
+    if (uploading) {
+      return;
+    }
+
     const replacing = document !== undefined;
     setUploading(true);
     setProgress(0);
     setError(null);
+    setFailedFile(null);
+    setUploadedName(null);
 
     try {
       const target = await api.teacher.documents.uploadUrl({
@@ -123,6 +146,7 @@ export function DocumentUpload({
         size_bytes: file.size,
       });
 
+      setUploadedAction(replacing ? 'replaced' : 'uploaded');
       setUploadedName(file.name);
       snackbar.success(replacing ? `${title} replaced` : `${title} uploaded`, file.name);
       onUploaded?.();
@@ -133,72 +157,99 @@ export function DocumentUpload({
           : uploadError instanceof Error
             ? uploadError.message
             : 'The upload failed. Try again.';
+      setFailedFile(file);
       setError(message);
     } finally {
       setUploading(false);
     }
   }
 
+  function chooseFile(file: File): void {
+    if (document === undefined) {
+      void upload(file);
+      return;
+    }
+
+    setPendingReplaceFile(file);
+  }
+
   const id = `document-${docType}`;
+  const statusLabel =
+    document === undefined ? 'Not uploaded' : verificationLabels[document.verification_status];
 
   return (
-    <Card>
-      <CardHeader>
-        <div className="flex items-start justify-between gap-3">
-          <div className="space-y-1">
-            <h2 className="text-lg font-semibold text-ink">{title}</h2>
-            <p className="text-sm leading-6 text-ink-secondary">{description}</p>
-          </div>
-          <span className="shrink-0 rounded-full bg-subtle px-2.5 py-1 text-xs font-semibold text-ink-secondary">
-            {document === undefined ? (required ? 'Required' : 'Optional') : 'Uploaded'}
+    <div className="space-y-3 p-4 sm:p-6">
+      <div className="space-y-1">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <h3 className="text-base font-semibold text-ink">{title}</h3>
+          <span
+            className={cn(
+              'inline-flex rounded-full px-2.5 py-1 text-xs font-semibold',
+              document === undefined
+                ? 'bg-subtle text-ink-secondary'
+                : verificationStyles[document.verification_status],
+            )}
+          >
+            {statusLabel}
           </span>
         </div>
-      </CardHeader>
-      <CardContent className="space-y-3">
-        <Label htmlFor={id}>{document === undefined ? 'Choose a file' : 'Replace file'}</Label>
-        <input
-          ref={inputRef}
-          id={id}
-          type="file"
-          accept={accept}
-          disabled={uploading}
-          tabIndex={document === undefined ? undefined : -1}
-          className="peer sr-only"
-          onChange={(event) => {
-            const input = event.currentTarget;
-            const file = input.files?.[0];
+        <p className="text-sm leading-6 text-ink-secondary">{description}</p>
+      </div>
 
-            if (file !== undefined) {
-              void upload(file).finally(() => {
-                input.value = '';
-              });
-            }
-          }}
-        />
+      <Label htmlFor={id} className="sr-only">
+        {document === undefined ? `Choose ${title.toLowerCase()} file` : `Replace ${title.toLowerCase()} file`}
+      </Label>
+      <input
+        ref={inputRef}
+        id={id}
+        type="file"
+        accept={accept}
+        disabled={uploading}
+        tabIndex={-1}
+        className="peer sr-only"
+        onChange={(event) => {
+          const input = event.currentTarget;
+          const file = input.files?.[0];
+          input.value = '';
 
-        {document === undefined ? (
+          if (file !== undefined) {
+            chooseFile(file);
+          }
+        }}
+      />
+
+      {document === undefined ? (
+        <div className="space-y-2">
+          <p className="text-xs text-ink-muted">No file uploaded yet.</p>
           <label
             htmlFor={id}
-            className="flex min-h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-control border border-dashed border-line-strong px-3 py-2 text-sm font-semibold text-primary hover:bg-subtle peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-primary disabled:cursor-not-allowed disabled:opacity-60"
+            className="inline-flex min-h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-control border border-dashed border-line-strong px-3 py-2 text-sm font-semibold text-primary hover:bg-subtle peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-primary peer-disabled:cursor-not-allowed peer-disabled:opacity-60 sm:w-auto"
           >
             <Upload aria-hidden="true" className="size-4" />
             Choose a file
           </label>
-        ) : (
-          <div className="flex flex-wrap items-start justify-between gap-3 rounded-control border border-line p-3">
+        </div>
+      ) : (
+        <div className="space-y-3 rounded-control border border-line p-3">
+          {document.verification_status === 'rejected' ? (
+            <p className="text-sm font-medium text-danger">
+              This file was rejected. Upload a replacement.
+            </p>
+          ) : null}
+
+          <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div className="flex min-w-0 gap-3">
               <FileText aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-primary" />
-              <div className="min-w-0 space-y-1">
+              <div className="min-w-0 space-y-0.5">
                 <p className="break-all text-sm font-semibold text-ink">
                   {document.original_filename}
                 </p>
                 <p className="text-xs text-ink-muted">
-                  {dateFormatter.format(new Date(document.uploaded_at))} &middot;{' '}
-                  {document.verification_status}
+                  Uploaded {dateFormatter.format(new Date(document.uploaded_at))}
                 </p>
               </div>
             </div>
-            <div className="flex flex-wrap gap-2">
+            <div className="flex shrink-0 flex-wrap gap-2">
               <Button
                 type="button"
                 variant="outline"
@@ -216,50 +267,90 @@ export function DocumentUpload({
                 disabled={uploading}
                 onClick={() => inputRef.current?.click()}
               >
-                Change
+                Replace
               </Button>
             </div>
           </div>
-        )}
-
-        <div className="space-y-2">
-          {uploading ? (
-            <div className="space-y-2">
-              <p className="flex items-center gap-2 text-sm text-ink-secondary">
-                <Upload aria-hidden="true" className="size-4 animate-pulse" />
-                Uploading {progress}%
-              </p>
-              <div
-                role="progressbar"
-                aria-label={`Uploading ${title}`}
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={progress}
-                className="h-2 w-full overflow-hidden rounded-full bg-subtle"
-              >
-                <div
-                  className="h-full rounded-full bg-primary transition-[width]"
-                  style={{ width: `${progress}%` }}
-                />
-              </div>
-            </div>
-          ) : null}
-          {uploadedName !== null && !uploading ? (
-            <p
-              className="flex items-center gap-2 text-sm font-semibold text-success"
-              aria-live="polite"
-            >
-              <CheckCircle2 aria-hidden="true" className="size-4" />
-              {uploadedName} uploaded
-            </p>
-          ) : null}
         </div>
-        {error !== null ? (
+      )}
+
+      {uploading ? (
+        <div className="space-y-2">
+          <p className="flex items-center gap-2 text-sm text-ink-secondary" aria-live="polite">
+            <Upload aria-hidden="true" className="size-4 animate-pulse" />
+            Uploading {progress}%
+          </p>
+          <div
+            role="progressbar"
+            aria-label={`Uploading ${title}`}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={progress}
+            className="h-2 w-full overflow-hidden rounded-full bg-subtle"
+          >
+            <div
+              className="h-full rounded-full bg-primary transition-[width]"
+              style={{ width: `${progress}%` }}
+            />
+          </div>
+        </div>
+      ) : null}
+
+      {uploadedName !== null && !uploading ? (
+        <p
+          className="flex items-center gap-2 break-all text-sm font-semibold text-success"
+          aria-live="polite"
+        >
+          <CheckCircle2 aria-hidden="true" className="size-4 shrink-0" />
+          {uploadedName} {uploadedAction}
+        </p>
+      ) : null}
+
+      {error !== null ? (
+        <div className="space-y-2">
           <Alert variant="error" title="Upload failed">
             {error}
           </Alert>
-        ) : null}
-      </CardContent>
+          {failedFile !== null && !uploading ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              leadingIcon={<RefreshCw aria-hidden="true" className="size-4" />}
+              onClick={() => void upload(failedFile)}
+            >
+              Retry upload
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+
+      <ConfirmDialog
+        open={pendingReplaceFile !== null}
+        title={`Replace ${title.toLowerCase()}?`}
+        description={
+          document !== undefined && pendingReplaceFile !== null
+            ? `${document.original_filename} will no longer be the current file once ${pendingReplaceFile.name} is uploaded.`
+            : undefined
+        }
+        confirmLabel="Replace document"
+        loading={uploading}
+        onCancel={() => setPendingReplaceFile(null)}
+        onConfirm={() => {
+          if (pendingReplaceFile === null || uploading) {
+            return;
+          }
+
+          const file = pendingReplaceFile;
+          setPendingReplaceFile(null);
+          void upload(file);
+        }}
+      >
+        <p>
+          Your existing file is kept in document history. The new file becomes the current version
+          only after it finishes uploading.
+        </p>
+      </ConfirmDialog>
 
       <DocumentPreviewDialog
         open={previewOpen}
@@ -270,6 +361,6 @@ export function DocumentUpload({
         error={previewError}
         onClose={() => setPreviewOpen(false)}
       />
-    </Card>
+    </div>
   );
 }

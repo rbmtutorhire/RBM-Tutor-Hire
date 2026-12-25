@@ -8,6 +8,7 @@ import { useAuth } from '@/components/auth-provider';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
+import { FormField } from '@/components/ui/form-field';
 import { Input } from '@/components/ui/input';
 import { ApiError, api } from '@/lib/api-client';
 import { revealFirstError } from '@/lib/form-feedback';
@@ -85,7 +86,7 @@ function OtpInput({
       <p id={`${id}-label`} className="text-sm font-semibold text-ink">
         {label}
       </p>
-      <div role="group" aria-labelledby={`${id}-label`} className="flex gap-2">
+      <div role="group" aria-labelledby={`${id}-label`} className="grid grid-cols-6 gap-1.5 sm:gap-2">
         {digits.map((digit, index) => (
           <Input
             key={index}
@@ -98,7 +99,7 @@ function OtpInput({
             inputMode="numeric"
             maxLength={1}
             pattern="[0-9]*"
-            className="h-12 min-w-0 px-0 text-center text-lg font-semibold"
+            className="h-14 min-w-0 px-0 text-center text-xl font-semibold"
             disabled={disabled}
             value={digit}
             onChange={(event) => setDigit(index, event.target.value)}
@@ -275,23 +276,14 @@ export function MobileStep() {
 
         <Card>
           <CardHeader>
-            <h2 className="text-lg font-semibold text-ink">Current number</h2>
-          </CardHeader>
-          <CardContent>
-            <p className="text-sm text-ink-secondary">
-              {mobile.length === 0 ? 'No mobile number is on this account.' : maskMobile(mobile)}
-            </p>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader>
-            <h2 className="text-lg font-semibold text-ink">Enter the code</h2>
-            <p className="text-sm text-ink-secondary">
-              We sent a six-digit code to your WhatsApp number.
+            <h2 className="text-lg font-semibold text-ink">Verify on WhatsApp</h2>
+            <p className="text-sm leading-6 text-ink-secondary">
+              {mobile.length === 0
+                ? 'No mobile number is attached to this account.'
+                : `We sent a six-digit code to ${maskMobile(mobile)} on WhatsApp.`}
             </p>
           </CardHeader>
-          <CardContent className="space-y-5">
+          <CardContent className="space-y-5 p-4 sm:p-6">
             <OtpInput
               id="otp"
               label="Six-digit code"
@@ -303,7 +295,7 @@ export function MobileStep() {
             <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
               <Button
                 type="button"
-                variant="ghost"
+                variant="outline"
                 size="sm"
                 loading={busy}
                 disabled={cooldown > 0 || mobile.length === 0}
@@ -347,14 +339,14 @@ export function MobileStep() {
           <h2 className="text-lg font-semibold text-ink">Current number</h2>
         </CardHeader>
         <CardContent className="space-y-4">
-          <p className="text-sm text-ink-secondary">{maskMobile(mobile)}</p>
+          <p className="text-base font-semibold text-ink">{maskMobile(mobile)}</p>
           <Button
             type="button"
             variant="outline"
             size="sm"
             onClick={() => setShowChange((current) => !current)}
           >
-            {showChange ? 'Hide mobile change' : 'Change mobile number'}
+            {showChange ? 'Close mobile change' : 'Change mobile number'}
           </Button>
         </CardContent>
       </Card>
@@ -363,27 +355,22 @@ export function MobileStep() {
         <Card>
           <CardHeader>
             <h2 className="text-lg font-semibold text-ink">Change mobile</h2>
-            <p className="text-sm text-ink-secondary">
+            <p className="text-sm leading-6 text-ink-secondary">
               The new number is not shown as your verified contact until the code is confirmed.
             </p>
           </CardHeader>
-          <CardContent className="space-y-5">
+          <CardContent className="space-y-5 p-4 sm:p-6">
             {pendingMobile === null ? (
               <>
-                <label
-                  className="block space-y-1.5 text-sm font-semibold text-ink"
-                  htmlFor="new_mobile"
-                >
-                  New mobile number
-                </label>
-                <Input
-                  id="new_mobile"
-                  inputMode="numeric"
-                  autoComplete="tel"
-                  maxLength={10}
-                  value={newMobile}
-                  onChange={(event) => setNewMobile(event.target.value.replace(/\D/g, ''))}
-                />
+                <FormField id="new_mobile" label="New mobile number" required>
+                  <Input
+                    inputMode="numeric"
+                    autoComplete="tel"
+                    maxLength={10}
+                    value={newMobile}
+                    onChange={(event) => setNewMobile(event.target.value.replace(/\D/g, ''))}
+                  />
+                </FormField>
                 <Button
                   type="button"
                   variant="outline"
@@ -430,7 +417,7 @@ export function MobileStep() {
         previous={null}
         primaryLabel="Continue"
         primaryLoading={busy}
-        hint="You can change your number later from your profile."
+        hint="You can change your number later from the onboarding steps."
         onPrimary={() => {
           if (next !== null) {
             router.push(teacherOnboardingPath(next));

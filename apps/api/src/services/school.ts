@@ -15,20 +15,16 @@ import type { Prisma } from '../generated/prisma/client.js';
 import { webBaseUrl } from '../config.js';
 import { getDb } from '../lib/db.js';
 import { ApiError } from '../lib/errors.js';
-import { presignTeacherDocumentPreview } from '../lib/storage.js';
+import { notificationChannelAllowed } from './notifications.js';
 import { requirementSummaryInclude, serializeRequirement } from './requirement.js';
+import {
+  pipelineCardInclude,
+  serializePipelineCard,
+  sharedActivePipelineStatuses,
+} from './pipeline.js';
 import { serializeSchoolDocument } from './school-documents.js';
 import { schoolForUser } from './school-access.js';
 import { serializeSchool } from './teacher.js';
-
-const sharedPipelineStatuses = [
-  'sent_to_school',
-  'selected',
-  'interview_scheduled',
-  'interview_completed',
-  'final_selected',
-  'joined',
-];
 
 async function loadSchoolSummary(id: string): Promise<SchoolSummary> {
   const school = await getDb().schools.findUnique({ where: { id } });
@@ -70,31 +66,47 @@ async function enqueueSchoolSubmitted(
   for (const admin of admins) {
     const entityRef = `${input.schoolId}:${input.historyId}:${admin.id}`;
 
-    await tx.notification_logs.create({
-      data: {
-        user_id: admin.id,
+    if (
+      await notificationChannelAllowed(tx, {
+        role: 'admin',
         channel: 'email',
-        template_key: 'admin_school_submitted',
-        to_address: admin.email,
-        payload,
-        status: 'pending',
-        entity_ref: entityRef,
-        created_at: input.now,
-      },
-    });
+        templateKey: 'admin_school_submitted',
+      })
+    ) {
+      await tx.notification_logs.create({
+        data: {
+          user_id: admin.id,
+          channel: 'email',
+          template_key: 'admin_school_submitted',
+          to_address: admin.email,
+          payload,
+          status: 'pending',
+          entity_ref: entityRef,
+          created_at: input.now,
+        },
+      });
+    }
 
-    await tx.notification_logs.create({
-      data: {
-        user_id: admin.id,
+    if (
+      await notificationChannelAllowed(tx, {
+        role: 'admin',
         channel: 'in_app',
-        template_key: 'admin_school_submitted',
-        to_address: admin.id,
-        payload,
-        status: 'pending',
-        entity_ref: entityRef,
-        created_at: input.now,
-      },
-    });
+        templateKey: 'admin_school_submitted',
+      })
+    ) {
+      await tx.notification_logs.create({
+        data: {
+          user_id: admin.id,
+          channel: 'in_app',
+          template_key: 'admin_school_submitted',
+          to_address: admin.id,
+          payload,
+          status: 'pending',
+          entity_ref: entityRef,
+          created_at: input.now,
+        },
+      });
+    }
   }
 }
 
@@ -475,122 +487,16 @@ async function loadBacklog(schoolId: string): Promise<PipelineCard[]> {
   const rows = await db.requirement_teachers.findMany({
     where: {
       requirement_id: { in: requirementIds },
-      status: { in: sharedPipelineStatuses },
+      status: { in: [...sharedActivePipelineStatuses] },
     },
-    include: {
-      teachers: {
-        include: {
-          teacher_class_subjects: {
-            include: {
-              class_subjects: {
-                include: {
-                  classes: { select: { id: true, name: true } },
-                  subjects: { select: { id: true, name: true } },
-                },
-              },
-            },
-          },
-          teacher_districts: {
-            include: { districts: { select: { id: true, name: true } } },
-          },
-          teacher_documents: {
-            where: { is_current: true, document_type: 'photo' },
-            select: { file_url: true },
-          },
-        },
-      },
-      messages: {
-        orderBy: { sent_at: 'asc' },
-        include: { users: { select: { role: true } } },
-      },
-    },
+    include: pipelineCardInclude,
     orderBy: { created_at: 'desc' },
   });
 
   return Promise.all(
-    rows.flatMap((row) => {
-      const teacher = row.teachers;
-
-      if (teacher === null || row.status === null) {
-        return [];
-      }
-
-      const subjects = new Map<string, { id: string; name: string }>();
-      const classes = new Map<string, { id: string; name: string }>();
-
-      for (const pair of teacher.teacher_class_subjects) {
-        const subject = pair.class_subjects.subjects;
-        const teachingClass = pair.class_subjects.classes;
-
-        subjects.set(subject.id, { id: subject.id, name: subject.name });
-        classes.set(teachingClass.id, { id: teachingClass.id, name: teachingClass.name });
-      }
-
-      const districts = teacher.teacher_districts.map((mapping) => ({
-        id: mapping.districts.id,
-        name: mapping.districts.name,
-      }));
-
-      return [
-        (async (): Promise<PipelineCard> => {
-          const photo = teacher.teacher_documents[0];
-          const photoUrl =
-            photo === undefined
-              ? null
-              : (await presignTeacherDocumentPreview(photo.file_url)).previewUrl;
-
-          return {
-            id: row.id,
-            status: row.status as PipelineCard['status'],
-            teacher: {
-              full_name: teacher.full_name,
-              photo_url: photoUrl,
-              subjects: [...subjects.values()],
-              classes: [...classes.values()],
-              districts,
-              experience_months: teacher.experience_months ?? 0,
-              expected_salary: Number(teacher.expected_salary ?? 0),
-              salary_type:
-                teacher.salary_type === 'hourly' ||
-                teacher.salary_type === 'monthly' ||
-                teacher.salary_type === 'both'
-                  ? teacher.salary_type
-                  : null,
-              verification_status: 'verified',
-            },
-            interview: {
-              date:
-                row.interview_date === null ? null : row.interview_date.toISOString().slice(0, 10),
-              time:
-                row.interview_time === null ? null : row.interview_time.toISOString().slice(11, 19),
-              mode:
-                row.interview_mode === 'online' || row.interview_mode === 'offline'
-                  ? row.interview_mode
-                  : null,
-              status:
-                row.interview_status === 'scheduled' ||
-                row.interview_status === 'completed' ||
-                row.interview_status === 'no_show'
-                  ? row.interview_status
-                  : null,
-            },
-            stage_history: [],
-            messages: row.messages.map((message) => ({
-              id: message.id,
-              sent_by_role:
-                message.users?.role === 'teacher' ||
-                message.users?.role === 'school' ||
-                message.users?.role === 'admin'
-                  ? message.users.role
-                  : 'admin',
-              message_body: message.message_body ?? '',
-              sent_at: (message.sent_at ?? new Date()).toISOString(),
-              seen_at: message.seen_at === null ? null : message.seen_at.toISOString(),
-            })),
-          };
-        })(),
-      ];
-    }),
+    rows
+      .filter((row) => row.teachers !== null)
+      .map((row) => serializePipelineCard(row, { role: 'admin' })),
   );
 }
 
@@ -671,7 +577,15 @@ async function enqueueVerificationResult(
   };
   const entityRef = `${input.schoolId}:${input.response}`;
 
-  if (input.email !== null && input.email.length > 0) {
+  if (
+    input.email !== null &&
+    input.email.length > 0 &&
+    (await notificationChannelAllowed(tx, {
+      role: 'school',
+      channel: 'email',
+      templateKey: 'school_verification_result',
+    }))
+  ) {
     await tx.notification_logs.create({
       data: {
         user_id: input.userId,
@@ -686,18 +600,26 @@ async function enqueueVerificationResult(
     });
   }
 
-  await tx.notification_logs.create({
-    data: {
-      user_id: input.userId,
+  if (
+    await notificationChannelAllowed(tx, {
+      role: 'school',
       channel: 'in_app',
-      template_key: 'school_verification_result',
-      to_address: input.userId,
-      payload,
-      status: 'pending',
-      entity_ref: entityRef,
-      created_at: input.now,
-    },
-  });
+      templateKey: 'school_verification_result',
+    })
+  ) {
+    await tx.notification_logs.create({
+      data: {
+        user_id: input.userId,
+        channel: 'in_app',
+        template_key: 'school_verification_result',
+        to_address: input.userId,
+        payload,
+        status: 'pending',
+        entity_ref: entityRef,
+        created_at: input.now,
+      },
+    });
+  }
 }
 
 export async function verifyAdminSchool(

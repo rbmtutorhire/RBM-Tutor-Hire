@@ -126,7 +126,7 @@ function VerifyMobileContent() {
       >
         <Link
           className="font-semibold text-primary underline"
-          href={roleHome(user?.role ?? 'teacher')}
+            href={roleHome(user?.role ?? 'teacher', user?.admin)}
         >
           Continue to your account
         </Link>
@@ -146,7 +146,7 @@ function VerifyMobileContent() {
         <p>
           <Link
             className="font-semibold text-primary underline"
-            href={roleHome(user?.role ?? 'teacher')}
+          href={roleHome(user?.role ?? 'teacher', user?.admin)}
           >
             Skip for now
           </Link>

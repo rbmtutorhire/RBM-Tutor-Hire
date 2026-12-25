@@ -50,11 +50,17 @@ function SummaryCard({
     <Card>
       <CardHeader>
         <div className="flex flex-wrap items-start justify-between gap-2">
-          <div>
+          <div className="min-w-0 flex-1">
             <h2 className="text-lg font-semibold text-ink">{title}</h2>
             <p className="text-sm text-ink-secondary">{description}</p>
           </div>
-          <Button type="button" variant="ghost" size="sm" className="min-h-11" onClick={onEdit}>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="min-h-11 shrink-0"
+            onClick={onEdit}
+          >
             Edit
           </Button>
         </div>

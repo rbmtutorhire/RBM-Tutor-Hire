@@ -31,6 +31,11 @@ const maxBytes = 10 * 1024 * 1024;
 
 const dateFormatter = new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium' });
 
+function verificationLabel(status: SchoolDocument['verification_status']): string {
+  const label = status.replaceAll('_', ' ');
+  return label.charAt(0).toUpperCase() + label.slice(1);
+}
+
 function formatBytes(bytes: number): string {
   if (bytes >= 1024 * 1024) {
     return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
@@ -105,11 +110,13 @@ function DocumentRow({
   });
 
   return (
-    <li className="space-y-3 py-3 first:pt-0 last:pb-0">
+    <li className="space-y-4 rounded-card border border-line bg-canvas/35 p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex gap-3">
-          <FileText aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-primary" />
-          <div className="space-y-1">
+        <div className="flex min-w-0 flex-1 gap-3">
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-control bg-primary-soft text-primary">
+            <FileText aria-hidden="true" className="size-[1.15rem]" />
+          </span>
+          <div className="min-w-0 space-y-1">
             <p className="font-semibold text-ink">
               {documentTypeLabels.get(document.document_type) ?? document.document_type}
             </p>
@@ -123,13 +130,13 @@ function DocumentRow({
         <span
           className={
             document.verification_status === 'verified'
-              ? 'rounded-full bg-success-soft px-2.5 py-1 text-xs font-semibold text-success'
+              ? 'inline-flex shrink-0 whitespace-nowrap rounded-full bg-success-soft px-2.5 py-1 text-xs font-semibold text-success'
               : document.verification_status === 'rejected'
-                ? 'rounded-full bg-danger-soft px-2.5 py-1 text-xs font-semibold text-danger'
-                : 'rounded-full bg-subtle px-2.5 py-1 text-xs font-semibold text-ink-secondary'
+                ? 'inline-flex shrink-0 whitespace-nowrap rounded-full bg-danger-soft px-2.5 py-1 text-xs font-semibold text-danger'
+                : 'inline-flex shrink-0 whitespace-nowrap rounded-full bg-subtle px-2.5 py-1 text-xs font-semibold text-ink-secondary'
           }
         >
-          {document.verification_status.replace('_', ' ')}
+          {verificationLabel(document.verification_status)}
         </span>
       </div>
 
@@ -352,23 +359,43 @@ export function SchoolDocuments({
           </Alert>
         ) : null}
 
-        {documentsQuery.isLoading ? <PageLoader label="Loading documents" /> : null}
+        {documentsQuery.isLoading ? (
+          <div className="rounded-card border border-line bg-canvas/35 p-4">
+            <PageLoader label="Loading documents" />
+          </div>
+        ) : null}
 
         {documentsQuery.isError ? (
-          <Alert variant="error" title="Could not load documents">
-            Refresh the page and try again.
-          </Alert>
+          <div className="space-y-3 rounded-card border border-line bg-canvas/35 p-4">
+            <Alert variant="error" title="Could not load documents">
+              Refresh the page and try again.
+            </Alert>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              loading={documentsQuery.isFetching}
+              onClick={() => void documentsQuery.refetch()}
+            >
+              Retry
+            </Button>
+          </div>
         ) : null}
 
         {documentsQuery.isSuccess && documentsQuery.data.items.length === 0 ? (
-          <p className="text-sm text-ink-secondary">
-            No documents uploaded. Documents are optional, but they help the admin team verify the
-            school.
-          </p>
+          <div className="flex flex-col items-center rounded-card border border-dashed border-line-strong bg-canvas/35 px-4 py-8 text-center">
+            <span className="flex size-11 items-center justify-center rounded-full bg-primary-soft text-primary">
+              <FileText aria-hidden="true" className="size-5" />
+            </span>
+            <p className="mt-3 font-semibold text-ink">No documents uploaded</p>
+            <p className="mt-1 max-w-md text-sm text-ink-secondary">
+              Documents are optional, but they help the admin team verify the school.
+            </p>
+          </div>
         ) : null}
 
         {documentsQuery.isSuccess && documentsQuery.data.items.length > 0 ? (
-          <ul className="divide-y divide-line">
+          <ul className="space-y-3">
             {documentsQuery.data.items.map((document) => (
               <DocumentRow
                 key={document.id}
@@ -381,8 +408,26 @@ export function SchoolDocuments({
           </ul>
         ) : null}
 
-        <div className="space-y-4 rounded-control border border-line p-4">
-          <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+        <section
+          aria-labelledby="school-document-upload-heading"
+          aria-busy={uploading}
+          className="space-y-4 rounded-card border border-line bg-canvas/35 p-4 sm:p-5"
+        >
+          <div className="flex items-start gap-3">
+            <span className="flex size-10 shrink-0 items-center justify-center rounded-control bg-accent-soft text-accent-text">
+              <Upload aria-hidden="true" className="size-[1.15rem]" />
+            </span>
+            <div className="space-y-1">
+              <h3 id="school-document-upload-heading" className="text-sm font-semibold text-ink">
+                Add a document
+              </h3>
+              <p className="text-sm text-ink-secondary">
+                Choose the document type and attach a clear JPEG, PNG or PDF file.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)]">
             <FormField id="school-document-type" label="Document type">
               <Select
                 value={docType}
@@ -391,6 +436,9 @@ export function SchoolDocuments({
                   const nextType = event.target.value as SchoolDocumentType;
                   uploadTypeRef.current = nextType;
                   setDocType(nextType);
+                  setFileError(null);
+                  setUploadError(null);
+                  setSuccess(null);
                 }}
               >
                 {documentTypes.map((item) => (
@@ -413,15 +461,20 @@ export function SchoolDocuments({
                 type="file"
                 accept=".jpg,.jpeg,.png,.pdf,image/jpeg,image/png,application/pdf"
                 disabled={blocked || uploading}
-                className="block w-full rounded-control border border-line-strong bg-surface px-3 py-2 text-sm text-ink file:mr-3 file:rounded-control file:border-0 file:bg-subtle file:px-3 file:py-1.5 file:text-sm file:font-semibold file:text-ink"
+                className="block min-h-11 w-full rounded-control border border-line-strong bg-surface px-3 py-2 text-sm text-ink file:mr-3 file:rounded-control file:border-0 file:bg-subtle file:px-3 file:py-1.5 file:text-sm file:font-semibold file:text-ink"
                 onChange={(event) => void handleFile(event)}
               />
             </FormField>
           </div>
 
           <p className="flex items-center gap-2 text-sm text-ink-secondary">
-            <Upload aria-hidden="true" className="size-4" />
-            {uploading ? 'Uploading and saving the document...' : 'Choose a file to upload it.'}
+            <Upload
+              aria-hidden="true"
+              className={uploading ? 'size-4 animate-pulse text-primary' : 'size-4'}
+            />
+            {uploading
+              ? 'Uploading and saving the document...'
+              : 'The file uploads as soon as you choose it.'}
           </p>
 
           {blocked ? (
@@ -429,7 +482,7 @@ export function SchoolDocuments({
               A blocked school cannot add or remove documents.
             </Alert>
           ) : null}
-        </div>
+        </section>
       </CardContent>
     </Card>
   );

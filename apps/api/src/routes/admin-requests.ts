@@ -2,12 +2,16 @@ import { requestListQuerySchema } from '@rbm/contracts';
 import { Router } from 'express';
 
 import { parseQuery } from '../lib/validation.js';
-import { requireAuth, requireRole } from '../middleware/auth.js';
+import { requireAdmin, requireAuth, requirePagePermission } from '../middleware/auth.js';
 import { listAdminRequests, sendTeacherRequest } from '../services/request.js';
 
 export const adminRequestsRouter: ReturnType<typeof Router> = Router();
 
-adminRequestsRouter.use(requireAuth, requireRole('admin'));
+adminRequestsRouter.use(
+  requireAuth,
+  requireAdmin,
+  requirePagePermission('requirements', 'pipeline'),
+);
 
 adminRequestsRouter.post('/', async (request, response) => {
   const result = await sendTeacherRequest(request.body);

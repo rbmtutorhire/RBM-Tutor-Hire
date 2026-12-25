@@ -43,7 +43,7 @@ function VerifyEmailContent() {
     verifyEmail(token)
       .then(({ next, user }) => {
         setVerified(true);
-        router.replace(safeNextPath(next, roleHome(user.role)));
+        router.replace(safeNextPath(next, roleHome(user.role, user.admin)));
       })
       .catch((failure: unknown) => {
         setError(

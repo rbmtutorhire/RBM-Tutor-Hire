@@ -18,6 +18,7 @@ const environmentSchema = z
     LOG_LEVEL: z
       .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])
       .default('info'),
+    ADMIN_OWNER_EMAIL: z.email().optional(),
     WEB_ORIGINS: z
       .string()
       .default('http://localhost:3000')
@@ -70,6 +71,7 @@ const environmentSchema = z
     RESEND_API_KEY: z.string().min(1).optional(),
     RESEND_API_URL: z.url().default('https://api.resend.com/emails'),
     EMAIL_FROM: z.string().min(3).optional(),
+    EMAIL_CREDENTIALS_KEY: z.string().min(1).optional(),
     OUTBOX_DRAIN_INTERVAL_MS: z.coerce.number().int().min(1000).default(15_000),
     OUTBOX_BATCH_SIZE: z.coerce.number().int().min(1).max(100).default(20),
     INTERNAL_JOB_TOKEN: z.string().min(1).optional(),
@@ -142,6 +144,17 @@ const environmentSchema = z
         message: 'must be 32 bytes encoded as base64 or 64 hex characters',
       });
     }
+
+    if (
+      value.EMAIL_CREDENTIALS_KEY !== undefined &&
+      decodeWhatsappCredentialsKey(value.EMAIL_CREDENTIALS_KEY) === null
+    ) {
+      context.addIssue({
+        code: 'custom',
+        path: ['EMAIL_CREDENTIALS_KEY'],
+        message: 'must be 32 bytes encoded as base64 or 64 hex characters',
+      });
+    }
   });
 
 export type Config = z.infer<typeof environmentSchema>;
@@ -193,6 +206,14 @@ export function whatsappCredentialsKey(): Buffer {
   }
 
   return decodeWhatsappCredentialsKey(config.WHATSAPP_CREDENTIALS_KEY) as Buffer;
+}
+
+export function emailCredentialsKey(): Buffer {
+  if (config.EMAIL_CREDENTIALS_KEY === undefined) {
+    return whatsappCredentialsKey();
+  }
+
+  return decodeWhatsappCredentialsKey(config.EMAIL_CREDENTIALS_KEY) as Buffer;
 }
 
 export function devAuthBypass(): boolean {

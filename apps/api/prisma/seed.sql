@@ -763,3 +763,34 @@ placement and join, a placement commission is charged.
 9. QUESTIONS. Contact support before you accept if anything here is unclear. Once you accept,
    this exact text, this version number and your rate are stored as a record of what you agreed to.'
 );
+
+-- Pipeline notes/history notification templates.
+INSERT INTO notification_templates ("key", channel, subject, body, provider, approval_status) VALUES
+  ('teacher_selected', 'email', 'Your application was selected',
+   'Hello {{teacher_name}}, your application for {{subject_name}} (Class {{class_name}}) has been selected by the school for the next step. Open your requests: {{url}}', 'resend', 'not_required'),
+  ('teacher_selected', 'in_app', NULL,
+   'Your application for {{subject_name}} (Class {{class_name}}) has been selected by the school for the next step. Open your requests: {{url}}', 'internal', 'not_required'),
+  ('admin_interview_no_show', 'email', 'Interview no-show reported',
+   '{{teacher_name}} did not attend the interview for {{subject_name}} (Class {{class_name}}) at {{school_name}}. Strike count: {{strike_count}}/3. View requests: {{url}}', 'resend', 'not_required'),
+  ('admin_interview_no_show', 'in_app', NULL,
+   '{{teacher_name}} did not attend the interview for {{subject_name}} (Class {{class_name}}) at {{school_name}}. Strike count: {{strike_count}}/3. View requests: {{url}}', 'internal', 'not_required')
+ON CONFLICT ("key", "channel") DO NOTHING;
+
+-- ------------------------------------------------------------
+-- 8. REQUIREMENT MASTER OPTIONS
+-- ------------------------------------------------------------
+INSERT INTO hiring_types (name, display_order) VALUES
+  ('Full time', 10),
+  ('Part time', 20),
+  ('Contract', 30),
+  ('Visiting', 40)
+ON CONFLICT (name) DO NOTHING;
+
+INSERT INTO experience_levels (name, min_months, display_order) VALUES
+  ('Fresher (less than 1 year)', 0, 10),
+  ('1–2 years', 12, 20),
+  ('2–3 years', 24, 30),
+  ('3–4 years', 36, 40),
+  ('4–5 years', 48, 50),
+  ('5+ years', 60, 60)
+ON CONFLICT (name) DO NOTHING;

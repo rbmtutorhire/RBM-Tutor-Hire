@@ -1,10 +1,10 @@
+import { AdminDashboard } from '@/components/admin/admin-dashboard';
 import { RoleGuard } from '@/components/auth-guard';
-import { RoleHome } from '@/components/role-home';
 
 export default function AdminHomePage() {
   return (
     <RoleGuard role="admin">
-      <RoleHome role="admin" />
+      <AdminDashboard />
     </RoleGuard>
   );
 }

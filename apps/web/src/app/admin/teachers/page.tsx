@@ -4,10 +4,12 @@ import type { AdminTeacherListQuery, TeacherSummary } from '@rbm/contracts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2, XCircle } from 'lucide-react';
 import Link from 'next/link';
-import { useEffect, useRef, useState } from 'react';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { Suspense, useEffect, useRef, useState } from 'react';
 
 import { AppShell } from '@/components/app-shell';
 import { RoleGuard } from '@/components/auth-guard';
+import { useAuth } from '@/components/auth-provider';
 import {
   RejectDialog,
   teacherBulkRejectConsequences,
@@ -24,6 +26,7 @@ import { Input } from '@/components/ui/input';
 import { PageLoader } from '@/components/ui/page-loader';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useSnackbar } from '@/components/ui/snackbar';
+import { adminHasPermission } from '@/lib/admin-permissions';
 import { api } from '@/lib/api-client';
 import { formatDistrictState, useLocationNames } from '@/lib/locations';
 import { handleTabListKeyDown } from '@/lib/tab-keys';
@@ -35,6 +38,10 @@ const teacherViews: readonly { key: View; label: string }[] = [
   { key: 'all', label: 'All teachers' },
   { key: 'rejected', label: 'Rejected' },
 ];
+
+function viewFromParam(value: string | null): View {
+  return value === 'all' || value === 'rejected' ? value : 'pending';
+}
 
 function teacherPairSummary(teacher: TeacherSummary): string {
   const classNames = new Map(teacher.classes.map((item) => [item.id, item.name]));
@@ -242,7 +249,18 @@ function AdminTeachersContent() {
   const queryClient = useQueryClient();
   const snackbar = useSnackbar();
   const { stateNameById } = useLocationNames();
-  const [view, setView] = useState<View>('pending');
+  const { user } = useAuth();
+  const admin = user?.role === 'admin' ? user.admin : undefined;
+  const canSeeAllTeachers = adminHasPermission(admin, 'teachers');
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const viewParam = searchParams.get('view');
+  const [requestedView, setRequestedView] = useState<View>(() => viewFromParam(viewParam));
+  const view: View = canSeeAllTeachers ? requestedView : 'pending';
+  const visibleViews = canSeeAllTeachers
+    ? teacherViews
+    : teacherViews.filter((item) => item.key === 'pending');
   const [name, setName] = useState('');
   const [mobile, setMobile] = useState('');
   const [stateId, setStateId] = useState('');
@@ -250,6 +268,7 @@ function AdminTeachersContent() {
   const [homePincode, setHomePincode] = useState('');
   const [subjectId, setSubjectId] = useState('');
   const [classId, setClassId] = useState('');
+  const [experienceLevelId, setExperienceLevelId] = useState('');
   const [status, setStatus] = useState('');
   const [approvalStatus, setApprovalStatus] = useState('');
   const [submittedBefore, setSubmittedBefore] = useState('');
@@ -257,12 +276,46 @@ function AdminTeachersContent() {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [bulkRejectOpen, setBulkRejectOpen] = useState(false);
   const [bulkReason, setBulkReason] = useState('');
+  const previousViewParam = useRef(viewParam);
+
+  useEffect(() => {
+    if (!canSeeAllTeachers && viewParam !== 'pending') {
+      previousViewParam.current = 'pending';
+      setRequestedView('pending');
+      router.replace(`${pathname}?view=pending`, { scroll: false });
+      return;
+    }
+
+    if (previousViewParam.current === viewParam) {
+      return;
+    }
+
+    previousViewParam.current = viewParam;
+    setRequestedView(viewFromParam(viewParam));
+    setPage(1);
+    setSelectedIds([]);
+  }, [viewParam, canSeeAllTeachers, pathname, router]);
+
+  function selectView(next: View): void {
+    if (!canSeeAllTeachers && next !== 'pending') {
+      return;
+    }
+
+    setRequestedView(next);
+    setPage(1);
+    setSelectedIds([]);
+    previousViewParam.current = next;
+
+    const nextParams = new URLSearchParams(searchParams.toString());
+    nextParams.set('view', next);
+    router.replace(`${pathname}?${nextParams.toString()}`, { scroll: false });
+  }
 
   const filterCount =
     [stateId, districtId, homePincode].filter((value) => value !== '').length +
     (view === 'pending'
       ? 0
-      : [name, mobile, subjectId, classId, status, submittedBefore].filter(
+      : [name, mobile, subjectId, classId, experienceLevelId, status, submittedBefore].filter(
           (value) => value !== '',
         ).length + (view === 'all' && approvalStatus !== '' ? 1 : 0));
 
@@ -274,6 +327,7 @@ function AdminTeachersContent() {
     setHomePincode('');
     setSubjectId('');
     setClassId('');
+    setExperienceLevelId('');
     setStatus('');
     setApprovalStatus('');
     setSubmittedBefore('');
@@ -301,6 +355,7 @@ function AdminTeachersContent() {
           ...(mobile.trim() === '' ? {} : { mobile: mobile.trim() }),
           ...(subjectId === '' ? {} : { subject_id: subjectId }),
           ...(classId === '' ? {} : { class_id: classId }),
+          ...(experienceLevelId === '' ? {} : { experience_level_id: experienceLevelId }),
           ...(status === '' ? {} : { status: status as 'inactive' | 'active' | 'suspended' }),
           ...(view === 'rejected'
             ? { approval_status: 'rejected' as const }
@@ -329,6 +384,10 @@ function AdminTeachersContent() {
   const classSubjectsQuery = useQuery({
     queryKey: ['master', 'class-subjects'],
     queryFn: api.master.classSubjects,
+  });
+  const experienceLevelsQuery = useQuery({
+    queryKey: ['master', 'experience-levels'],
+    queryFn: api.master.experienceLevels,
   });
   const allowedSubjectIds = new Set(
     (classSubjectsQuery.data?.items ?? [])
@@ -397,10 +456,13 @@ function AdminTeachersContent() {
           <p className="text-sm font-semibold uppercase tracking-[0.16em] text-accent-text">
             Admin
           </p>
-          <h1 className="font-serif text-4xl font-semibold leading-tight text-primary">Teachers</h1>
+          <h1 className="font-serif text-4xl font-semibold leading-tight text-primary">
+            {canSeeAllTeachers ? 'Teachers' : 'Pending teachers'}
+          </h1>
           <p className="max-w-3xl text-base leading-7 text-ink-secondary">
-            Review pending submissions or search the teacher pool. Only approved, active teachers
-            can be requested.
+            {canSeeAllTeachers
+              ? 'Review pending submissions or search the teacher pool. Only approved, active teachers can be requested.'
+              : 'Review teacher submissions waiting for approval or rejection.'}
           </p>
         </header>
 
@@ -410,39 +472,39 @@ function AdminTeachersContent() {
           </Alert>
         ) : null}
 
-        <div
-          className="flex flex-wrap gap-2"
-          role="tablist"
-          aria-label="Teacher views"
-          onKeyDown={(event) =>
-            handleTabListKeyDown(
-              event,
-              teacherViews.map((item) => item.key),
-              view,
-              (next) => {
-                setView(next);
-                setPage(1);
-              },
-            )
-          }
-        >
-          {teacherViews.map((tab) => (
-            <Button
-              key={tab.key}
-              type="button"
-              variant={view === tab.key ? 'secondary' : 'outline'}
-              role="tab"
-              aria-selected={view === tab.key}
-              tabIndex={view === tab.key ? 0 : -1}
-              onClick={() => {
-                setView(tab.key);
-                setPage(1);
-              }}
-            >
-              {tab.label}
-            </Button>
-          ))}
-        </div>
+        {canSeeAllTeachers ? (
+          <div
+            className="flex flex-wrap gap-2"
+            role="tablist"
+            aria-label="Teacher views"
+            onKeyDown={(event) =>
+              handleTabListKeyDown(
+                event,
+                visibleViews.map((item) => item.key),
+                view,
+                (next) => {
+                  selectView(next);
+                },
+              )
+            }
+          >
+            {visibleViews.map((tab) => (
+              <Button
+                key={tab.key}
+                type="button"
+                variant={view === tab.key ? 'secondary' : 'outline'}
+                role="tab"
+                aria-selected={view === tab.key}
+                tabIndex={view === tab.key ? 0 : -1}
+                onClick={() => {
+                  selectView(tab.key);
+                }}
+              >
+                {tab.label}
+              </Button>
+            ))}
+          </div>
+        ) : null}
 
         {view === 'rejected' ? (
           <Alert variant="info" title="Rejected teachers">
@@ -611,6 +673,36 @@ function AdminTeachersContent() {
                       placeholder={classId === '' ? 'Select a class first' : 'Any subject'}
                       searchPlaceholder="Search subjects"
                       emptyMessage="No subjects match your search."
+                    />
+                  </FormField>
+                  <FormField
+                    id="teacher-filter-experience"
+                    label="Experience"
+                    error={
+                      experienceLevelsQuery.isError ? 'Could not load experience levels.' : undefined
+                    }
+                  >
+                    <SearchableSelect
+                      value={experienceLevelId}
+                      disabled={experienceLevelsQuery.isPending}
+                      onChange={(value) => {
+                        setExperienceLevelId(value);
+                        setPage(1);
+                      }}
+                      options={[
+                        { value: '', label: 'Any experience' },
+                        ...(experienceLevelsQuery.data?.items ?? []).map((item) => ({
+                          value: item.id,
+                          label: item.name,
+                        })),
+                      ]}
+                      placeholder={
+                        experienceLevelsQuery.isPending
+                          ? 'Loading experience levels'
+                          : 'Any experience'
+                      }
+                      searchPlaceholder="Search experience levels"
+                      emptyMessage="No experience levels match your search."
                     />
                   </FormField>
                   <FormField id="teacher-filter-status" label="Account status">
@@ -844,7 +936,9 @@ function AdminTeachersContent() {
 export default function AdminTeachersPage() {
   return (
     <RoleGuard role="admin">
-      <AdminTeachersContent />
+      <Suspense fallback={<PageLoader label="Loading teachers" />}>
+        <AdminTeachersContent />
+      </Suspense>
     </RoleGuard>
   );
 }

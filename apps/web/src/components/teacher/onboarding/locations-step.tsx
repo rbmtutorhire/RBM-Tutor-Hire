@@ -132,6 +132,10 @@ export function LocationsStep() {
   }, [mutation.isError]);
 
   async function persist(destination: 'next' | 'dashboard') {
+    if (mutation.isPending) {
+      return;
+    }
+
     if (selectedIds.length === 0) {
       showValidationError('Choose at least one district before continuing.', 'district-search');
       return;
@@ -261,11 +265,7 @@ export function LocationsStep() {
             </p>
           </div>
           <div className="grid gap-5 sm:grid-cols-2">
-            <FormField
-              id="home-address"
-              label="Address *"
-              className="sm:col-span-2"
-            >
+            <FormField id="home-address" label="Address" required className="sm:col-span-2">
               <Input
                 value={homeAddress}
                 onChange={(event) => setHomeAddress(event.target.value)}
@@ -274,9 +274,10 @@ export function LocationsStep() {
             </FormField>
             <FormField
               id="home-pincode"
-              label="Home PIN code *"
+              label="Home PIN code"
+              required
               error={pincodeError ?? undefined}
-              hint={pincodeHint ?? 'Required. Enter the 6-digit PIN for your home address.'}
+              hint={pincodeHint ?? 'Enter the 6-digit PIN for your home address.'}
             >
               <Input
                 inputMode="numeric"
@@ -348,7 +349,7 @@ export function LocationsStep() {
                   <li key={id}>
                     <button
                       type="button"
-                      className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-accent bg-accent-soft px-3 text-sm font-medium text-accent-text"
+                      className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-accent bg-accent-soft px-3 text-sm font-medium text-accent-text hover:bg-accent/20"
                       onClick={() => toggle(id)}
                       aria-label={`Remove ${district.name}`}
                     >
@@ -410,7 +411,7 @@ export function LocationsStep() {
                       >
                         <input
                           type="checkbox"
-                          className="size-5"
+                          className="size-5 shrink-0 accent-primary"
                           checked={checked}
                           disabled={!checked && atLimit}
                           onChange={() => toggle(district.id)}
@@ -470,7 +471,7 @@ export function LocationsStep() {
                           >
                             <input
                               type="checkbox"
-                              className="size-5"
+                              className="size-5 shrink-0 accent-primary"
                               checked={checked}
                               disabled={!checked && atLimit}
                               onChange={() => toggle(district.id)}

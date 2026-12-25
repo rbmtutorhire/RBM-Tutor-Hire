@@ -8,7 +8,7 @@ import { z } from 'zod';
 import { getDb } from '../../lib/db.js';
 import { ApiError } from '../../lib/errors.js';
 import { parseBody } from '../../lib/validation.js';
-import { requireAdmin, requireAuth } from '../../middleware/auth.js';
+import { requireAdmin, requireAuth, requirePagePermission } from '../../middleware/auth.js';
 import {
   createWhatsappAccount,
   listWhatsappAccounts,
@@ -17,7 +17,7 @@ import {
 
 export const whatsappAccountsRouter: ReturnType<typeof Router> = Router();
 
-whatsappAccountsRouter.use(requireAuth, requireAdmin);
+whatsappAccountsRouter.use(requireAuth, requireAdmin, requirePagePermission('whatsapp_marketing'));
 
 const accountIdSchema = z.uuid();
 

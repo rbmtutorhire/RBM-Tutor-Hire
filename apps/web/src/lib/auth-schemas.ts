@@ -94,6 +94,8 @@ export const changePasswordFormSchema = z
 
 export const inviteFormSchema = z
   .object({
+    full_name: z.string().trim().min(1, 'Enter your full name').max(200),
+    mobile: mobileSchema,
     password: passwordSchema,
     confirm_password: z.string().min(1, 'Confirm your password'),
   })

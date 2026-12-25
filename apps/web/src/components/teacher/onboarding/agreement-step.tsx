@@ -5,11 +5,13 @@ import { CheckCircle2 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 
+import { useAuth } from '@/components/auth-provider';
 import { Alert } from '@/components/ui/alert';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { PageLoader } from '@/components/ui/page-loader';
 import { api } from '@/lib/api-client';
 import { revealFirstError } from '@/lib/form-feedback';
+import { maskMobile } from '@/lib/routes';
 import {
   nextTeacherOnboardingStep,
   previousTeacherOnboardingStep,
@@ -29,6 +31,7 @@ const next = nextTeacherOnboardingStep('agreement');
 const previous = previousTeacherOnboardingStep('agreement');
 
 export function AgreementStep() {
+  const { user } = useAuth();
   const router = useRouter();
   const queryClient = useQueryClient();
   const [checked, setChecked] = useState(false);
@@ -55,7 +58,7 @@ export function AgreementStep() {
   async function acceptAndContinue(destination: 'next' | 'dashboard'): Promise<void> {
     const agreement = currentQuery.data;
 
-    if (agreement === undefined) {
+    if (agreement === undefined || acceptMutation.isPending) {
       return;
     }
 
@@ -162,16 +165,36 @@ export function AgreementStep() {
               <input
                 ref={acceptRef}
                 type="checkbox"
-                className="mt-0.5 size-5 shrink-0 rounded border-line-strong"
+                className="mt-0.5 size-5 shrink-0 rounded border-line-strong accent-primary"
                 checked={checked}
                 onChange={(event) => {
                   setChecked(event.target.checked);
                   setValidationError(null);
                 }}
               />
-              I have read and accept the commission terms for version {agreement.terms_version}.
+              <span>
+                I have read and accept the commission terms for version {agreement.terms_version}.
+              </span>
             </label>
           ) : null}
+
+          <div className="space-y-2 rounded-control border border-line bg-subtle p-4">
+            <h3 className="text-sm font-semibold text-ink">Contact on file</h3>
+            <dl className="grid gap-3 text-sm sm:grid-cols-2">
+              <div className="min-w-0">
+                <dt className="text-ink-secondary">Phone</dt>
+                <dd className="mt-0.5 break-words font-semibold text-ink">
+                  {maskMobile(user?.mobile ?? null)}
+                </dd>
+              </div>
+              <div className="min-w-0">
+                <dt className="text-ink-secondary">Email</dt>
+                <dd className="mt-0.5 break-all font-semibold text-ink">
+                  {user?.email ?? 'Not set'}
+                </dd>
+              </div>
+            </dl>
+          </div>
         </CardContent>
       </Card>
 

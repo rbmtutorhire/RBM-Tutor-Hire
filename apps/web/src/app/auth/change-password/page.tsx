@@ -20,6 +20,7 @@ function ChangePasswordContent() {
   const { changePassword, user } = useAuth();
   const [done, setDone] = useState(false);
   const [apiError, setApiError] = useState<ApiError | null>(null);
+  const forced = user?.role === 'admin' && user.admin?.must_change_password === true;
 
   const {
     register,
@@ -61,8 +62,8 @@ function ChangePasswordContent() {
   if (done) {
     return (
       <AuthCard
-        title="Password changed"
-        description="Your other sessions were signed out. Sign in again with your new password."
+        title={forced ? 'Password updated' : 'Password changed'}
+        description="All sessions were signed out. Sign in again with your new password."
       >
         <Link className="font-semibold text-primary underline" href="/auth/login">
           Sign in
@@ -73,20 +74,33 @@ function ChangePasswordContent() {
 
   return (
     <AuthCard
-      title="Change password"
-      description="Changing your password signs out your other sessions."
+      title={forced ? 'Set a new password' : 'Change password'}
+      description={
+        forced
+          ? 'Your admin account requires a new password before you can open any admin screen. All sessions will be signed out after this change.'
+          : 'Changing your password signs out your other sessions.'
+      }
       footer={
-        <p>
-          <Link
-            className="font-semibold text-primary underline"
-            href={roleHome(user?.role ?? 'teacher')}
-          >
-            Back to account
-          </Link>
-        </p>
+        forced ? undefined : (
+          <p>
+            <Link
+              className="font-semibold text-primary underline"
+              href={roleHome(user?.role ?? 'teacher', user?.role === 'admin' ? user.admin : undefined)}
+            >
+              Back to account
+            </Link>
+          </p>
+        )
       }
     >
       <form className="space-y-5" onSubmit={handleSubmit(onSubmit)} noValidate>
+        {forced ? (
+          <Alert variant="warning" title="Password change required">
+            Use the temporary password you were given as your current password, then choose a new
+            password.
+          </Alert>
+        ) : null}
+
         {apiError !== null ? (
           <Alert variant="error" title="Could not change the password">
             <p>
@@ -104,7 +118,7 @@ function ChangePasswordContent() {
 
         <FormField
           id="current_password"
-          label="Current password"
+          label={forced ? 'Temporary password' : 'Current password'}
           error={errors.current_password?.message}
         >
           <PasswordInput autoComplete="current-password" {...register('current_password')} />

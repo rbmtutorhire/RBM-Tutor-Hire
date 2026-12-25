@@ -4,10 +4,13 @@ import { useQuery } from '@tanstack/react-query';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useRef, type ReactNode } from 'react';
 
+import { AdminForbidden } from '@/components/admin/admin-forbidden';
+import { AppShell } from '@/components/app-shell';
 import { useAuth } from '@/components/auth-provider';
 import { Alert } from '@/components/ui/alert';
 import { PageLoader } from '@/components/ui/page-loader';
 import { useSnackbar } from '@/components/ui/snackbar';
+import { canAccessAdminPath } from '@/lib/admin-permissions';
 import { api } from '@/lib/api-client';
 import { roleHome } from '@/lib/routes';
 import { isOnboardingExempt } from '@/lib/onboarding-gate';
@@ -49,7 +52,11 @@ export function RoleGuard({ role, children }: RoleGuardProps) {
   const pathname = usePathname();
   const snackbar = useSnackbar();
   const gateNoticeRef = useRef(false);
-  const gateApplies = role !== 'admin' && !isOnboardingExempt(role, pathname);
+  const isAdmin = role === 'admin';
+  const admin = user?.role === 'admin' ? user.admin : undefined;
+  const mustChangePassword = isAdmin && admin?.must_change_password === true;
+  const adminPathAllowed = !isAdmin || canAccessAdminPath(admin, pathname);
+  const gateApplies = !isAdmin && !isOnboardingExempt(role, pathname);
   const meQuery = useQuery({
     queryKey: ['me'],
     queryFn: api.me.get,
@@ -79,7 +86,12 @@ export function RoleGuard({ role, children }: RoleGuardProps) {
     }
 
     if (status === 'authenticated' && user !== null && user.role !== role) {
-      router.replace(roleHome(user.role));
+      router.replace(roleHome(user.role, user.role === 'admin' ? user.admin : undefined));
+      return;
+    }
+
+    if (status === 'authenticated' && mustChangePassword) {
+      router.replace('/auth/change-password');
       return;
     }
 
@@ -96,7 +108,18 @@ export function RoleGuard({ role, children }: RoleGuardProps) {
 
       router.replace(onboardingUrl);
     }
-  }, [status, user, role, pathname, router, gateApplies, submitted, onboardingUrl, snackbar]);
+  }, [
+    status,
+    user,
+    role,
+    pathname,
+    router,
+    gateApplies,
+    submitted,
+    onboardingUrl,
+    snackbar,
+    mustChangePassword,
+  ]);
 
   if (status === 'loading') {
     return <PageLoader />;
@@ -104,6 +127,18 @@ export function RoleGuard({ role, children }: RoleGuardProps) {
 
   if (status === 'unauthenticated' || user === null || user.role !== role) {
     return <PageLoader label="Checking your access" />;
+  }
+
+  if (mustChangePassword) {
+    return <PageLoader label="Redirecting to password change" />;
+  }
+
+  if (isAdmin && !adminPathAllowed) {
+    return (
+      <AppShell>
+        <AdminForbidden admin={admin} pathname={pathname} />
+      </AppShell>
+    );
   }
 
   if (gateApplies && meQuery.isPending) {

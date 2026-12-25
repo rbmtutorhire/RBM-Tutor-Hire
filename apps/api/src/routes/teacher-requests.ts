@@ -1,4 +1,4 @@
-import { requestRespondRequestSchema } from '@rbm/contracts';
+import { requestRespondRequestSchema, teacherInterviewResponseRequestSchema } from '@rbm/contracts';
 import { Router } from 'express';
 import type { Request } from 'express';
 import { z } from 'zod';
@@ -6,9 +6,12 @@ import { z } from 'zod';
 import { ApiError } from '../lib/errors.js';
 import { parseBody } from '../lib/validation.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
+import { requireOnboardingComplete } from '../middleware/onboarding.js';
+import { listTeacherRequestMessages } from '../services/message.js';
 import {
   getTeacherRequest,
   listTeacherRequests,
+  respondToTeacherInterview,
   respondToTeacherRequest,
 } from '../services/request.js';
 
@@ -44,6 +47,30 @@ teacherRequestsRouter.post('/:id/respond', async (request, response) => {
     response.locals.userId as string,
     requestId(request),
     input,
+  );
+
+  response.status(200).json({ success: true, data });
+});
+
+teacherRequestsRouter.post(
+  '/:id/interview-response',
+  requireOnboardingComplete,
+  async (request, response) => {
+    const input = parseBody(teacherInterviewResponseRequestSchema, request);
+    const data = await respondToTeacherInterview(
+      response.locals.userId as string,
+      requestId(request),
+      input,
+    );
+
+    response.status(200).json({ success: true, data });
+  },
+);
+
+teacherRequestsRouter.get('/:id/messages', requireOnboardingComplete, async (request, response) => {
+  const data = await listTeacherRequestMessages(
+    response.locals.userId as string,
+    requestId(request),
   );
 
   response.status(200).json({ success: true, data });

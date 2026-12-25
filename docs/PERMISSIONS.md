@@ -3,15 +3,15 @@
 | Item | Details |
 | --- | --- |
 | Product | RBMTutorHire - managed teacher-hiring marketplace, Delhi NCR |
-| Doc set | `docs/` v1.0 |
-| Derived from | `docs/PRD.md` v1.5, `docs/API.md` v1.5 (125 endpoint ids; 124 live), `docs/SCHEMA.md` v1.6, `docs/TECHNOLOGY.md` v1.0, `docs/DECISIONS.md` v1.6, `docs/BUSINESS_RULES.md` v1.2 and `docs/ADMIN_SOP.md` v1.2 |
-| Status | Final v1.7 - permission and access-control specification for the approved docs set. It adds no role, route, permission or contract behaviour. |
+| Doc set | `docs/` v1.1 |
+| Derived from | `docs/PRD.md` v1.7, `docs/API.md` v1.14 (157 endpoint ids; 156 live), `docs/SCHEMA.md` v1.14, `docs/TECHNOLOGY.md` v1.6, `docs/DECISIONS.md` v1.13, `docs/BUSINESS_RULES.md` v1.4 and `docs/ADMIN_SOP.md` v1.8 |
+| Status | Final v1.14 - permission and access-control specification for the approved docs set, including dynamic admin roles, fixed capabilities, team lifecycle, admin audit and shared admin message inbox. |
 | Owner | Engineering |
 | Reviewers | Product, Security |
-| Last change | 2026-12-06 - admin master filters; reconciled the contract total to 125 endpoint ids (124 live) |
-| Scope | Identity, custom auth, roles, trust states, route authorisation, resource scope, field exposure, denial behaviour and acceptance cases |
-| Contract source | `docs/API.md` v1.5 (125 endpoint ids; 124 live) |
-| Product source | `docs/PRD.md` v1.5 |
+| Last change | 2026-12-26 - dynamic admin RBAC: added 18 selectable admin page permissions and two fixed capabilities (`team_access`, `audit_log`); Owner and built-in Admin seed roles; per-admin role assignment, invite/direct creation, forced password change, suspend/reactivate/revoke, temporary-password reset and invite resend/cancel; `access_version` JWT invalidation; admin audit log and 2-year retention; shared admin message inbox. Added endpoints 139-157. |
+| Scope | Identity, custom auth, dynamic admin roles, trust states, route authorisation, resource scope, field exposure, denial behaviour and acceptance cases |
+| Contract source | `docs/API.md` v1.14 (157 endpoint ids; 156 live) |
+| Product source | `docs/PRD.md` v1.7 |
 | Data source | `apps/api/prisma/migrations/0001_baseline/migration.sql` v9 baseline; Prisma Migrate owns go-forward schema |
 
 **One line:** who may call which operation, whose data they may see, and what a refusal must look like.
@@ -20,13 +20,13 @@
 
 ### 0.1 Authority and precedence
 
-1. `docs/API.md` v1.5 owns routes, guards, status codes and error codes. Its 125 endpoint ids (124 live) use the endpoint numbers cited here.
-2. `docs/API_ERROR_SPECIFICATION.md` v2.7 owns the envelope, guard order and error registry. `docs/API.md` 12.1 and 13 restate the contract; this document does not add a code.
-3. `docs/PRD.md` v1.5 owns product scope and role intent.
-4. `docs/SCHEMA.md` v1.6 and the committed Prisma migrations own table shape and database behaviour.
-5. `docs/TECHNOLOGY.md` v1.0 owns stack, topology, delivery and operations.
+1. `docs/API.md` v1.14 owns routes, guards, status codes and error codes. Its 157 endpoint ids (156 live) use the endpoint numbers cited here.
+2. `docs/API_ERROR_SPECIFICATION.md` v2.14 owns the envelope, guard order and error registry. `docs/API.md` 12.1 and 13 restate the contract; this document does not add a code.
+3. `docs/PRD.md` v1.7 owns product scope and role intent.
+4. `docs/SCHEMA.md` v1.14 and the committed Prisma migrations own table shape and database behaviour.
+5. `docs/TECHNOLOGY.md` v1.6 owns stack, topology, delivery and operations.
 6. This document is the consolidated role and access-control source. It replaces `AUTH_ROLES_RBAC.txt` v2.7. `docs/API.md` wins where its route table and this document differ.
-7. `docs/DECISIONS.md` v1.6 records decision IDs and status. It is an index, not a contract.
+7. `docs/DECISIONS.md` v1.13 records decision IDs and status. It is an index, not a contract.
 8. This document consolidates the above into one access-control reference. It does not create a capability. A new capability requires the owning source to change first, then a decision entry.
 
 ### 0.2 Scope and non-goals
@@ -34,7 +34,7 @@
 In scope:
 
 - The three roles and their account states.
-- Role and resource scoping for all 125 endpoint ids (124 live).
+- Role and resource scoping for all 157 endpoint ids (156 live).
 - Teacher, school and admin data exposure.
 - Trust gates that change an authorisation outcome.
 - Refusal semantics and acceptance cases.
@@ -51,9 +51,9 @@ Out of scope:
 | Item | Resolution |
 | --- | --- |
 | Retired AUTH v2.7 had no separate matrix rows for requirement update and status change. | `docs/API.md` 6.4 and 6.5 are authoritative: a school may update or change the status of its own requirement; an admin may update an open/on-hold requirement and may change any requirement's status. |
-| Retired AUTH v2.7 said "Settings - CRUD" for admin. | There is no general settings route. The only settings-shaped operations are 5.23 terms publish, 10.2-10.4 templates and 5.15-5.27 master data, documents and onboarding events. Do not invent a settings endpoint. |
+| Retired AUTH v2.7 said "Settings - CRUD" for admin. | There is no general settings route. The settings-shaped operations are 5.23 terms publish, 10.2-10.4 templates, 10.8-10.9 notification channel settings, and 5.15-5.27 master data, documents and onboarding events. Do not invent another settings endpoint. |
 | Retired AUTH v2.7 said admin "Schools - manage RU" and "Teachers - CRUD". | There is no admin school-profile update route and no teacher create/delete route. Admin school operations are 7.9 verify, 7.10 block and 7.11 unblock. Admin teacher operations are 7.1-7.6 and 7.12-7.14. |
-| Retired AUTH v2.7 said admin may read all notifications and redeliver. | No such API route exists. Admin reads only its own in-app history through 10.1 and manages templates through 10.2-10.4. Do not build a read-all/redeliver surface without a contract change. API 14.3 is broader than the routes; the routes control. |
+| Retired AUTH v2.7 said admin may read all notifications and redeliver. | Narrowed by the approved notification-management contract: admin may read its own in-app history through 10.1, the redacted delivery log through 10.10, and retry a retryable failed/cancelled email row through 10.11. There is no bulk retry, no WhatsApp/in-app retry and no `to_address`/`payload` exposure. |
 | Retired AUTH v2.7 said admin may view agreement terms. | There is no admin GET terms route. 5.23 publishes and returns the published settings object; do not invent a separate read route. |
 | Retired AUTH v2.7 said teacher messages are read/update. | A teacher can read their own thread (8.7) and mark a message seen (8.11). There is no teacher free-text send route; the admin is the messaging bridge. |
 | API 6.3 said a cross-school requirement returns `403`. | Corrected to `404`, matching 12.1 and 14.2. `403` remains for a role outside school/admin. |
@@ -62,7 +62,7 @@ Out of scope:
 | A banned teacher has no dedicated send-refusal error code. | The teacher must be excluded from the pool and must not be sent a request. Do not invent `TEACHER_BANNED`; the exact refusal code is an open contract gap. See 11. |
 | `SCHOOL_BLOCKED` is not assigned to the admin 8.1/8.12 actions. | Do not add the code. A blocked but approved school can still be sent a request or candidate by an admin; the school cannot act on it. This is a known source gap. |
 | There are no RLS policies. | The API is the only database client. Every query must scope by the authenticated actor. A Prisma service role must not be exposed to a browser. |
-| Several admin actions have no schema audit actor. | School verification is persisted in `school_verification_history` (S-12 closed). Log invoice cancellation, school block, requirement status, pipeline changes and template review to the application log. Do not claim a database audit trail that does not exist. |
+| Admin audit trail. | `admin_audit_logs` (v1.14) records admin writes, sensitive reads, sign-in/out and generic admin mutation fallbacks with redacted before/after data, retained 2 years. S-29 is closed for admin actions; non-admin actions still rely on their dedicated history tables. |
 
 ## 1. Roles and identity
 
@@ -72,11 +72,11 @@ Out of scope:
 | --- | --- | --- | --- |
 | Teacher | Individual teacher | Self-select through 4.1 register | `teachers.approval_status` must be `approved` before the teacher is requestable or pool-visible |
 | School | School or academy | Self-select through 4.1 register | No account approval gate; usable after `profile_completed`; on `onboarding_version = 2`, approval gates publishing and sourcing |
-| Admin | Platform operator | Invite through 4.5, or one-time operator bootstrap | No profile approval row; admin is created inactive and activated by accepting the invite |
+| Admin | Platform operator | Invite, direct temporary-password creation or one-time operator bootstrap | No profile approval row; member status is tracked in `users.member_status` and the assigned role in `users.admin_role_id` |
 
 - Exactly one role per user, stored in `users.role`.
 - A user can self-select `teacher` or `school` at 4.1. A user can never self-select `admin`; `role = "admin"` is always `403 ADMIN_SELF_REGISTRATION`.
-- The only HTTP writer of `role = 'admin'` is invite route 4.5; the one-time operator bootstrap is the only non-HTTP writer.
+- Admin users are created through the Team & Access routes (4.5 or 7.15) by a caller with the fixed `team_access` capability, or by the one-time operator bootstrap. Every admin must be assigned one active `admin_roles` row; the built-in Owner role is seeded by migration and may also be held by promoted admins.
 - Self-selection is not approval. A self-selected teacher remains `draft`, not requestable and not pool-visible until 7.3. A self-selected school may complete onboarding and save draft requirements after 5.9, but on `onboarding_version = 2` it cannot publish a requirement or receive candidates until 7.9 approves it.
 - Role is read from `users.role` after loading the local row. It is never read from the JWT body, a header or the request body.
 
@@ -117,11 +117,14 @@ Rules:
 
 ### 1.4 Admin identity
 
-- Admin is invite-only. 4.5 creates the local admin row with `account_status = 'inactive'`, `password_hash = NULL` and a 7-day `admin_invite` token; 102 activates it.
-- There is no admin profile table and no admin self-edit route.
-- An admin can read its own `user` row through 5.1. It cannot update its own name, email or mobile through the API.
+- Admin accounts use `users.role = 'admin'`, `users.admin_role_id` (required for every active/invited admin), `users.member_status` in `invited | active | suspended | revoked`, `users.must_change_password`, `users.access_version` and `users.revoked_at`.
+- Two built-in roles are seeded and cannot be archived: **Owner** (`builtin_key = 'owner'`, permanent full access) and **Admin** (`builtin_key = 'admin'`, all 18 page permissions plus both fixed capabilities). Multiple Owners are allowed, but at least one active Owner must remain.
+- Team & Access can invite a member (7-day `admin_invite` token, `member_status = 'invited'`, `account_status = 'inactive'`) or create a member directly with a temporary password (`member_status = 'active'`, forced password change on first login).
+- Existing admins remain usable with incomplete profiles. New and invited admins require a full name and unique mobile number. Email is immutable after creation.
+- Every admin can read its own `admin` access block through 4.2 and its own `user` row through 5.1. Own name/mobile edits are through Team & Access rules only; there is no general admin self-edit route.
 - Admin is not self-selectable and is never created by 4.1.
-- Admin accounts are owner-managed; there is no route to change another user's role.
+- A caller with `team_access` can reset another member's temporary password, forcing a password change and revoking sessions. Admin access-affecting changes increment `access_version`; stale JWTs carrying an older `av` claim are rejected with `401 AUTH_INVALID`.
+- A member with `must_change_password = true` is blocked from admin APIs except 4.2 and 4.14; protected calls return `403 PASSWORD_CHANGE_REQUIRED`.
 
 ### 1.5 Deletion
 
@@ -151,12 +154,13 @@ The order is part of the contract:
 1. Verify the JWT. Missing, malformed, wrong audience or bad signature -> `401 AUTH_INVALID`; expired -> `401 AUTH_EXPIRED`.
 2. Load the local `users` row by the JWT `sub`. No row -> `403 NO_LOCAL_ACCOUNT`.
 3. Check account state and email verification. Suspended -> `403 ACCOUNT_SUSPENDED`; unverified -> `403 EMAIL_NOT_VERIFIED`.
-4. Check the role. Wrong role -> `403 FORBIDDEN`.
-5. Check visibility and ownership. Invisible resource -> `404 NOT_FOUND`.
-6. Check business gates: school approval, school contact verification for onboarding submit, teacher approval, current agreement, requirement open/published, school block, teacher ban/deletion.
-7. Validate the body. Invalid -> `400 VALIDATION_ERROR` with `fields[]`.
-8. Check the state transition and money rules -> `409` with the specific code.
-9. Write the business row and its notification outbox rows in one transaction; call external providers outside it.
+4. For admins, check `member_status`, active `admin_role_id`, `access_version` against the JWT `av` (stale/missing -> `401 AUTH_INVALID`), forced password change (allowed only on 4.2/4.14, otherwise `403 PASSWORD_CHANGE_REQUIRED`), then the role's page permission or fixed capability (`403 FORBIDDEN`).
+5. Check the role. Wrong role -> `403 FORBIDDEN`.
+6. Check visibility and ownership. Invisible resource -> `404 NOT_FOUND`.
+7. Check business gates: school approval, school contact verification for onboarding submit, teacher approval, current agreement, requirement open/published, school block, teacher ban/deletion. For pending-only admins, non-pending teacher targets are `404 NOT_FOUND`.
+8. Validate the body. Invalid -> `400 VALIDATION_ERROR` with `fields[]`.
+9. Check the state transition and money rules -> `409` with the specific code.
+10. Write the business row and its notification outbox rows in one transaction; call external providers outside it.
 
 Gates run before body validation. A refused send creates no row, mints no short code and increments no counter.
 
@@ -174,6 +178,9 @@ Gates run before body validation. A refused send creates no row, mints no short 
 | Invoice | Teacher caller: `invoices.teacher_id` = caller's teacher id. Admin: unscoped. School: no access. |
 | In-app notification | `notification_logs.to_address` = caller's `users.id` as text; caller sees only own rows |
 | Notification template | Admin only; no school or teacher read route |
+| Notification channel settings | Admin only; role-level configuration only, no per-user or per-template write |
+| Email delivery settings | Admin only; global single-provider configuration; reads return masked credentials only and never plaintext |
+| Admin notification delivery log/retry | Admin only; filtered projection never includes `to_address`, `payload`, template body or provider bodies; retry only failed/cancelled email rows |
 | Master data | Any authenticated local role may read; admin writes |
 | Internal job / health | `X-Internal-Token`; no local role |
 
@@ -186,7 +193,8 @@ Gates run before body validation. A refused send creates no row, mints no short 
 | 401 | `AUTH_INVALID` | Missing, malformed, wrong-audience or bad-signature JWT; wrong email/password is `INVALID_CREDENTIALS` |
 | 401 | `AUTH_EXPIRED` | JWT past `exp`; client refreshes and retries |
 | 403 | `NO_LOCAL_ACCOUNT` | Valid JWT with no local `users` row |
-| 403 | `FORBIDDEN` | Wrong role, missing/wrong `X-Internal-Token`, or Meta verification token mismatch |
+| 403 | `FORBIDDEN` | Wrong role, missing admin page permission or fixed capability, missing/wrong `X-Internal-Token`, or Meta verification token mismatch |
+| 403 | `PASSWORD_CHANGE_REQUIRED` | Admin with a temporary password calls an admin route other than 4.2/4.14 |
 | 403 | `EMAIL_NOT_VERIFIED` | Password login before email verification |
 | 403 | `ACCOUNT_SUSPENDED` | Banned or otherwise suspended account |
 | 403 | `ADMIN_SELF_REGISTRATION` | 4.1 posted `role = "admin"` |
@@ -209,7 +217,7 @@ Gates run before body validation. A refused send creates no row, mints no short 
 - Allowlists, not blocklists: a field is not exposed until `docs/API.md` 14 names it.
 - Teacher-facing: own user/session, own teacher summary, own current documents with short-lived preview, own requests, own messages, own commissions, own invoices and own in-app notifications.
 - School-facing: own school summary, own requirements, shared-stage pipeline cards, candidate placement profile (name, photo, subjects, classes, districts, experience, salary expectation, verification status), interview details, candidate thread, own messages and own notifications.
-- Admin-facing: all teacher, school, requirement, pipeline, message, commission, invoice and template data, teacher and school document metadata with short-lived preview, school verification history, aggregate onboarding funnel, plus own in-app notifications and admin-only audit views. Admin requirement views exclude drafts. There is no admin read-all notifications route.
+- Admin-facing: all teacher, school, requirement, pipeline, message, commission, invoice and template data, teacher and school document metadata with short-lived preview, school verification history, aggregate onboarding funnel, own in-app notifications, role-level notification channel settings, and the 10.10 delivery-log projection with 10.11 email retry. Admin requirement views exclude drafts. The delivery log never exposes `to_address` or `payload`.
 - Never expose password hashes, OTP values, access/refresh tokens, auth token hashes, database credentials, private storage keys to schools, agreement IP/user-agent to schools, notification `to_address`/`payload` PII, stack traces, SQL or provider bodies.
 - A teacher sees their own `strike_count` and `is_banned`, never the internal strike reasons or the identity of a reporting school. A no-show warning says what happened and the running count.
 - A school sees a candidate only from `sent_to_school` onward and only on its own requirement. It never sees teacher documents, verification history, strikes, agreement terms, contact details, commission, invoices or another school's data.
@@ -245,6 +253,71 @@ Do not accept these from a caller unless the named endpoint explicitly owns them
 | Bearer-token operations | 103 | 2-87, 101, 104-114 and 116-120 require a local row and role; 3/4 are authenticated |
 | Internal-token | 3 | 90, 91, 93; no JWT role |
 | Total | 120 | |
+
+### 2.8 Dynamic admin roles and capabilities (v1.14)
+
+Admin access is no longer a single flat role. Every admin row has one assigned `admin_roles` row. Effective access is returned by 4.2 as `admin`:
+
+- `permissions`: the sorted allowlist of 18 page permissions selected for the role. The Owner role always resolves to all 18. Custom roles persist their selected rows in `admin_role_permissions`; at least one permission is required to save a custom role.
+- `capabilities`: fixed non-selectable capabilities granted only to the Owner and built-in Admin roles: `team_access` and `audit_log`. Custom roles never receive either capability.
+- `role_key`: `owner`, `admin` or `null` for a custom role. One role per admin. Archived roles cannot be assigned and invalidate access for any member still attached to them.
+
+Selectable page permissions and the APIs they gate for an admin caller:
+
+| Permission | Primary screen/area | Server-side gate |
+| --- | --- | --- |
+| `dashboard` | `/admin` dashboard | Screen visibility; tiles/links for other pages only render when those permissions exist |
+| `teachers_pending` | Pending teachers review | 7.1-7.4, 7.12, 7.13 and admin teacher list/detail are accessible with `teachers` OR `teachers_pending`; `teachers_pending` alone applies strict pending-only scope |
+| `teachers` | All teachers | With or without `teachers_pending`, grants full teacher list/detail and 4.6 ban, 7.5 strike, 7.6 correction across all statuses |
+| `onboarding_funnel` | Onboarding funnel | 7.14 |
+| `schools` | Schools list/detail and verification | 7.7-7.11 and school document preview |
+| `requirements` | Requirements | Admin requirement create/update/status reads/writes; also allows 8.2 admin request list/detail with `pipeline` |
+| `pipeline` | Requests/pipeline | 8.1, 8.12, 8.22 and admin request list/detail with `requirements` |
+| `commissions` | Commissions | Screen and matching admin finance reads |
+| `invoices` | Invoices | Screen and matching admin finance reads |
+| `master_data` | Master data | 5.15-5.20 admin master writes/reads |
+| `terms` | Terms | 5.23 publish |
+| `templates` | Templates | 10.2-10.4 |
+| `channel_settings` | Channel settings | 10.8-10.9 |
+| `delivery_failures` | Delivery failures | 10.10-10.11 |
+| `email_delivery` | Email delivery | 10.12-10.13 |
+| `admin_notifications` | Admin notifications (own history) | 10.1, 10.1a and 10.1b when called by an admin |
+| `admin_messages` | Admin messages inbox | 8.8, 8.9, 8.11 when called by an admin, plus inbox endpoints 156-157 |
+| `whatsapp_marketing` | WhatsApp Marketing | All `/v1/admin/whatsapp*` module routes |
+
+Rules:
+
+- A missing page permission returns `403 FORBIDDEN` with the standard message; it does not hide only the UI. Screen visibility and server checks use the same catalog in `@rbm/contracts`.
+- Teacher and school access is unchanged. For mixed routes (`requirements`, `school-documents`, `messages` PATCH seen, `/v1/notifications`, admin requests) the admin branch checks the matching page permission while teacher/school callers retain their original ownership gates.
+- **Pending-only scope:** a caller with `teachers_pending` but without `teachers` can list only pending teachers and cannot inspect, approve, reject, preview or bulk-act on non-pending teachers. Hidden non-pending targets return `404 NOT_FOUND` (including bulk item failures) so existence is not leaked. `teachers` alone grants full access; having both permissions also grants full access.
+- **Fixed capabilities are not selectable.** `team_access` gates 4.5 and all 7.15 team/role operations. `audit_log` gates 7.16 audit endpoints. Only Owner can edit the built-in Admin role's page permissions; nobody can edit the Owner role or rename/archive built-in roles.
+- **Owner protection:** multiple Owners are allowed. Owner cannot suspend, revoke, reset-role or demote themselves; another Owner must act. No action may remove or deactivate the last active Owner (`409 LAST_OWNER_REQUIRED`). Admin cannot manage Owners or assign the Owner role (`403 FORBIDDEN`).
+- **Token/session version:** admin JWT access tokens carry `av = users.access_version`. Any access-affecting change increments `access_version`; a token with a stale or missing `av` is `401 AUTH_INVALID` and the client must sign in or refresh to obtain a fresh session. Password change, password reset, role assignment, suspend/reactivate/revoke and invite acceptance are access-affecting changes.
+- **Forced first password change:** direct creation, revoke/reactivate with a new temporary password and password reset set `must_change_password = true`. Until 4.14 succeeds, admin APIs other than 4.2 and 4.14 return `403 PASSWORD_CHANGE_REQUIRED`.
+
+### 2.9 Role and team lifecycle (v1.14)
+
+| Operation | Rules |
+| --- | --- |
+| Role read/create/update | `GET /v1/admin/roles` returns roles plus the shared page/fixed-capability catalog. Create requires a unique case-insensitive name (2-80 chars), optional description (<=500 chars) and at least one unique page permission. Built-in roles cannot be renamed or archived; Owner permissions are immutable; built-in Admin permissions/description are editable only by Owner. Custom role permission changes apply immediately and bump `access_version` for members of that role. |
+| Role archive/restore | Archive is allowed only when no admin user is assigned to the role (`409 ROLE_IN_USE`). Archived roles remain readable in the role list for restore; restore clears `is_archived`. |
+| Invite member | 4.5 or 7.15 `mode: "invite"` requires unique email, unique mobile, full name and active role. It creates `member_status = "invited"`, inactive account, 7-day single-use `admin_invite` token and audit entry. Invite requires the target role to be assignable by the caller. Resend rotates the token/expiry; cancel deletes the unaccepted user and pending logs to free email/mobile. |
+| Direct create | 7.15 `mode: "direct"` additionally requires a temporary password (>=8 chars, not a common password), creates an active member with `must_change_password = true` and does not send email. The response returns the temporary password once. |
+| Update | 7.15 PATCH edits full name, unique mobile or role. Email is immutable. Changing role enforces Owner assignment rules, blocks Admin assigning Owner and bumps `access_version` when role changes. |
+| Suspend / reactivate | Suspend sets `member_status = "suspended"` and `account_status = "suspended"` and invalidates sessions; login and protected calls return `403 ACCOUNT_SUSPENDED`. Reactivate restores `active` status and increments `access_version` so old tokens stay stale. |
+| Revoke / reactivate | Revoke requires an assignable active role and a new temporary password, sets `member_status = "revoked"`, `revoked_at`, `must_change_password = true` and invalidates sessions. A revoked member can sign in with that temporary password only after reactivation and must change it immediately. |
+| Reset password | Requires a new temporary password, forces change on next sign-in and invalidates existing sessions. |
+| Self/last-owner guards | Self suspend/revoke/reset/role-demotion returns `409 SELF_ACTION_NOT_ALLOWED`. Removing/suspending/revoking the last active Owner returns `409 LAST_OWNER_REQUIRED`. |
+
+Error codes added for admin RBAC: `PASSWORD_CHANGE_REQUIRED` (403), `ROLE_NAME_EXISTS` (409), `ROLE_IN_USE` (409), `ROLE_ARCHIVED` (409), `LAST_OWNER_REQUIRED` (409), `SELF_ACTION_NOT_ALLOWED` (409) and `INVALID_MEMBER_TRANSITION` (409).
+
+### 2.10 Audit log, retention and admin message inbox (v1.14)
+
+- Admin writes and changes are recorded in `admin_audit_logs` with actor snapshots (`actor_user_id`, `actor_email`, `actor_name`), `action`, `category`, `entity_type`, `entity_id`, `summary`, redacted `before_data`/`after_data`, `ip_address`, `user_agent`, `request_id` and `created_at`. Sensitive keys (password/token/secret/authorization/cookie/hash/credential) are redacted; boolean flags such as `password_change_required` are preserved. Failed admin sign-ins, admin sign-out, self password changes, invite acceptance, sensitive reads (delivery log, email settings, teacher/school document previews, admin thread view) are audited. Read-only own notification state is not audited.
+- Generic mutation fallback covers admin mutations outside `/v1/admin`; auth, notification read-state and audit-log routes are excluded to avoid noise or recursion.
+- `audit_log` capability grants read-only `GET /v1/admin/audit-logs` and `GET /v1/admin/audit-logs/{id}`. Filters: `q`, `category`, `action`, `actor_user_id`, `entity_type`, `entity_id`, `date_from`, `date_to`, pagination. Audit rows are append-only from the API; there is no update/delete route.
+- Audit rows are retained for 2 years and purged by the daily internal job; the job response includes `audit_logs_purged`.
+- `admin_messages` grants the standalone admin inbox. `GET /v1/admin/messages/threads` lists existing requirement-level or candidate-level threads only (never empty threads), with requirement, school, teacher candidate, last message preview/time, last target role and shared admin `unread_count`. It supports `q`, `kind`, `unread`, `requirement_id`, `teacher_id` and pagination. `POST /v1/admin/messages/threads/seen` marks all admin-target messages in that thread seen; `POST /v1/admin/messages/threads` is not a route. Manual thread mark-seen only; opening a thread does not auto-mark it seen. Unread admin state is shared across admins through existing `messages.seen_at` for `to_role = "admin"`.
 
 ## 3. Capability matrix
 
@@ -305,6 +378,10 @@ Do not accept these from a caller unless the named endpoint explicitly owns them
 | Read own invoices | own | - | all |
 | Read in-app notifications | own | own | own |
 | Manage notification templates | - | - | yes |
+| Read/update notification channel settings | - | - | yes |
+| Read/update email delivery settings | - | - | masked credential reads; write-only secrets |
+| Read admin notification delivery log | - | - | redacted projection only |
+| Retry notification delivery | - | - | failed/cancelled email only |
 | Invite admin | - | - | yes |
 | Run internal jobs/read readiness | - | - | internal token |
 
@@ -362,6 +439,8 @@ Do not accept these from a caller unless the named endpoint explicitly owns them
 | 123 | `GET /v1/admin/master` | admin | Read all master data, including inactive rows |
 | 124 | `GET /v1/admin/master/{type}` | admin | Filtered, paginated reference list with facets |
 | 125 | `GET /v1/admin/master/class-subjects/grouped` | admin | Grouped, paginated class-subject mappings |
+| 135 | `GET /v1/master/hiring-types` | any local | Read active hiring types for requirement selection |
+| 136 | `GET /v1/master/experience-levels` | any local | Read active experience levels for requirement selection |
 | 27 | `GET /v1/me/teacher/agreement/current` | teacher | Own current terms and applicable rate |
 | 28 | `POST /v1/me/teacher/agreement/accept` | teacher | Own acceptance; posted rate must match the published applicable rate |
 | 29 | `POST /v1/admin/agreement/terms` | admin | Publish version; never rewrites prior acceptances |
@@ -384,17 +463,17 @@ Do not accept these from a caller unless the named endpoint explicitly owns them
 
 | # | Method and path | Role | Scope and notes |
 | --- | --- | --- | --- |
-| 30 | `POST /v1/requirements` | school | Own school; blocked school refused; defaults to `draft`; `open` requires approval |
+| 30 | `POST /v1/requirements` | school | Own school; blocked school refused; defaults to `draft`; `open` requires approval; requires active hiring-type and experience-level selections |
 | 31 | `GET /v1/requirements` | school/admin | School own including drafts; admin published only; teacher forbidden |
 | 32 | `GET /v1/requirements/{id}` | school/admin | School own including draft; admin published only; draft or cross-school `404` |
-| 33 | `PUT /v1/requirements/{id}` | school/admin | School own `draft` or approved `open`; admin `open`/`on_hold`; draft invisible to admin; closed `409 REQUIREMENT_CLOSED`; blocked school refused |
+| 33 | `PUT /v1/requirements/{id}` | school/admin | School own `draft` or approved `open`; admin `open`/`on_hold`; draft invisible to admin; closed `409 REQUIREMENT_CLOSED`; blocked school refused; unchanged inactive option may be kept |
 | 34 | `PATCH /v1/requirements/{id}/status` | school/admin | School own; admin non-draft; blocked school refused; `open` requires approval; admin cannot set `draft` |
 
 ### 4.4 Admin trust and sourcing
 
 | # | Method and path | Role | Scope and notes |
 | --- | --- | --- | --- |
-| 35 | `GET /v1/admin/teachers` | admin | Pool/search; soft-deleted excluded |
+| 35 | `GET /v1/admin/teachers` | admin | Pool/search; soft-deleted excluded; server-side experience-band and state-scoped multi-district filters |
 | 36 | `GET /v1/admin/teachers/{id}` | admin | Full teacher detail, documents, strikes, verification history |
 | 37 | `POST /v1/admin/teachers/{id}/approve` | admin | Pending teacher only; idempotent if already approved |
 | 38 | `POST /v1/admin/teachers/{id}/reject` | admin | Pending teacher only; reason required |
@@ -405,7 +484,7 @@ Do not accept these from a caller unless the named endpoint explicitly owns them
 | 43 | `POST /v1/admin/schools/{id}/verify` | admin | Only writer of school `approved`/`rejected`; reason required on reject |
 | 44 | `POST /v1/admin/schools/{id}/block` | admin | Sets `is_active = false`; does not change approval |
 | 45 | `POST /v1/admin/schools/{id}/unblock` | admin | Sets `is_active = true`; does not approve |
-| 46 | `POST /v1/admin/requests` | admin | Send request; school approved, teacher approved/not deleted/current agreement, requirement open, no live row |
+| 46 | `POST /v1/admin/requests` | admin | Send request; school approved, teacher approved/not deleted/current agreement, requirement open, no existing row for the pair in any status |
 | 47 | `GET /v1/admin/requests` | admin | All requests/pipeline cards |
 | 107 | `POST /v1/admin/teachers/bulk` | admin | Bulk approve/reject; pending-only reject with one shared reason; per-item results |
 | 108 | `POST /v1/admin/teachers/{id}/documents/{document_id}/preview-url` | admin | Teacher document preview; short-lived presigned GET; no download |
@@ -429,6 +508,7 @@ Do not accept these from a caller unless the named endpoint explicitly owns them
 | 54 | `GET /v1/admin/messages` | admin | Read any requirement thread |
 | 55 | `POST /v1/school/requirements/{id}/messages` | school | Own requirement; candidate must be shared if supplied; to teacher/admin only; blocked refused |
 | 56 | `PATCH /v1/messages/{id}/seen` | teacher/school/admin | Intended audience and, on a candidate thread, participant; school block applies to a school caller; teacher unrelated to a school block |
+| 128 | `GET /v1/school/requirements/{id}/messages` | school | Own requirement-level notes only (to school or school-authored); candidate threads stay on 8.13/8.14; blocked read allowed; onboarding gate |
 
 ### 4.7 School pipeline and admin correction
 
@@ -471,7 +551,9 @@ Do not accept these from a caller unless the named endpoint explicitly owns them
 
 | # | Method and path | Role | Scope and notes |
 | --- | --- | --- | --- |
-| 84 | `GET /v1/notifications` | any local | Own in-app history only; no unread state |
+| 84 | `GET /v1/notifications` | any local | Own eligible in-app history only; rendered content, safe deep link, `read_at`, `unread_count`; no raw payload/OTP |
+| 137 | `PATCH /v1/notifications/{id}/read` | any local | Own eligible history row only; idempotent read-state write; non-owned/ineligible returns `404` |
+| 138 | `POST /v1/notifications/read-all` | any local | Mark all own eligible unread history rows read; idempotent |
 | 85 | `GET /v1/admin/notification-templates` | admin | Read registry |
 | 86 | `POST /v1/admin/notification-templates` | admin | Create template |
 | 87 | `PUT /v1/admin/notification-templates/{id}` | admin | Update template or Meta approval; no delete route |
@@ -481,6 +563,12 @@ Do not accept these from a caller unless the named endpoint explicitly owns them
 | 91 | `POST /v1/internal/jobs/hourly` | internal | `X-Internal-Token`; OTP cleanup |
 | 92 | `GET /healthz` | public | Liveness only; no PII |
 | 93 | `GET /v1/internal/health` | internal | `X-Internal-Token`; readiness and job health |
+| 129 | `GET /v1/admin/notification-settings` | admin | Role-level channel settings; no pagination |
+| 130 | `PUT /v1/admin/notification-settings/{role}` | admin | Update one role's `email`/`in_app`/`whatsapp` settings |
+| 131 | `GET /v1/admin/notifications` | admin | Filtered delivery log; never `to_address`/`payload` |
+| 132 | `POST /v1/admin/notifications/{id}/retry` | admin | Same-row email retry only; `409 NOTIFICATION_NOT_RETRYABLE` otherwise |
+| 133 | `GET /v1/admin/email-delivery-settings` | admin | Global Resend/SES settings with masked credentials only |
+| 134 | `PUT /v1/admin/email-delivery-settings` | admin | Update global provider, sender or write-only credentials |
 
 ## 5. Teacher permissions
 
@@ -607,6 +695,9 @@ Still allowed while blocked:
 - Publish commission terms; manage notification templates and Meta approval.
 - Invite admins.
 - Read own in-app notifications.
+- Read and update role-level notification channel settings through 10.8-10.9.
+- Read masked and update global email delivery settings through 10.12-10.13; never read plaintext provider credentials.
+- Read the redacted delivery log through 10.10 and retry failed/cancelled email rows through 10.11; never see `to_address` or `payload`.
 
 ### 7.2 Denied or constrained
 
@@ -618,7 +709,8 @@ Still allowed while blocked:
 - No arbitrary invoice number, amount or teacher id. The invoice is derived from the commission.
 - No payment without a verifier. `verified_by` is required and must resolve to an admin.
 - No ban of a school or admin. Schools are blocked; admins are owner-managed.
-- No notification read-all/redeliver route. Admin reads own notifications only.
+- Notification management is admin-only and email-retry-only: no bulk retry, no WhatsApp or in-app retry, no per-user or per-template settings and no cross-channel fallback. Admin reads its own 10.1 history plus the 10.10 redacted log; the log never exposes `to_address` or `payload`.
+- Email delivery settings are admin-only global configuration: no per-role provider, no automatic provider fallback, no test-send route and no plaintext credential retrieval.
 - No template delete route. `is_active = false` stops new sends.
 - No document download or per-document verification route. Preview only.
 - No raw onboarding-event rows or named-teacher funnel drill-down; aggregate only.
@@ -655,6 +747,8 @@ Still allowed while blocked:
 | Commission | own | none | all | none |
 | Invoice/payment | own | none | all | none |
 | Notification template | none | none | all | none |
+| Notification channel settings | none | none | all | none |
+| Notification delivery log/retry projection | none | none | all (no `to_address`/`payload`) | none |
 | Own in-app notification | own | own | own | none |
 | Internal job/health | none | none | none | internal token |
 
@@ -711,8 +805,12 @@ Still allowed while blocked:
 
 ### 9.8 Notifications and templates
 
-- A caller reads only own in-app rows. There is no unread/read state.
-- Admin manages templates and Meta approval. The worker skips unapproved WhatsApp templates.
+- A caller reads only own eligible in-app rows through 10.1, receiving rendered `title`/`body`, a server-allowlisted relative `deep_link` or null, `read_at` and total `unread_count`; the raw payload, `to_address`, provider fields and `otp_verification` rows are never exposed.
+- A caller may set `read_at` only on own eligible rows through 10.1a or 10.1b; non-owned or ineligible ids return `404`. Blocked schools retain notification read-state writes. Read state never changes delivery status or another channel's row.
+- Admin manages templates and Meta approval. The worker skips unapproved WhatsApp templates and does not automatically enqueue or send another channel.
+- Admin reads and updates role-level settings through 10.8-10.9. The five protected keys `otp_verification`, `auth_verify_email`, `auth_reset_password`, `auth_admin_invite` and `school_contact_verify` ignore role channel settings.
+- Admin reads the delivery log through 10.10 and retries failed/cancelled email rows through 10.11. The projection never includes `to_address`, `payload`, template body or provider request/response bodies. WhatsApp/in-app rows and sent/delivered rows are read-only; no bulk retry exists.
+- Admin reads masked and updates global email delivery settings through 10.12-10.13. The active provider is single (`resend` or `ses`) with no automatic fallback; credentials are write-only in the API response and encrypted in storage.
 - `teacher_joined_reveal` is the only teacher-facing template allowed to contain `school_name`.
 - `teacher_joined` is admin-facing and must not contain the school name.
 - `teacher_approved` and `teacher_rejected` go to the teacher by email and in_app; the rejection template carries the reason.
@@ -775,7 +873,7 @@ These are cases for the test suite. They are not run by this document.
 | AC-31 | Any validation failure | `400 VALIDATION_ERROR`, never `422` |
 | AC-32 | Unhandled database/provider failure | `500 INTERNAL_ERROR`; 502 is infrastructure-only; no internals |
 | AC-33 | Admin bans a school or admin through 4.6 | `404 NOT_FOUND` (teacher target only) |
-| AC-34 | Admin self-registers or changes a role | No route; must not exist |
+| AC-34 | Admin self-registers or an unpermitted admin changes a role | 4.1 `403 ADMIN_SELF_REGISTRATION`; role changes require `team_access` and obey Owner guards |
 | AC-35 | Teacher sends a free-text message | No route exists; a teacher send endpoint must not be added without a contract change |
 | AC-36 | Password login before email verification | `403 EMAIL_NOT_VERIFIED` |
 | AC-37 | Suspended user calls a protected route | `403 ACCOUNT_SUSPENDED` |
@@ -793,6 +891,27 @@ These are cases for the test suite. They are not run by this document.
 | AC-49 | Admin reads the onboarding funnel | Aggregate counts only; no PII or teacher ids |
 | AC-50 | Teacher changes mobile | New number is pending until OTP; verified contact does not change early |
 | AC-51 | Client posts `user_id`/`role` to 5.27 | Server ignores it and uses the authenticated caller |
+| AC-52 | Teacher or school calls 10.8-10.13 | `403 FORBIDDEN` |
+| AC-53 | Admin fetches 10.10 | `200`; no `to_address`, `payload`, template body or provider body fields |
+| AC-54 | Admin retries a sent/delivered/in-app/WhatsApp row | `409 NOTIFICATION_NOT_RETRYABLE`; row unchanged |
+| AC-55 | Admin retries a retryable failed/cancelled email row | Same row id/channel/entity ref requeued `pending`; no alternate channel and no new row |
+| AC-56 | Admin fetches 10.12 | `200`; credentials are `{ configured, masked }` only, never plaintext |
+| AC-57 | Admin updates 10.13 with credentials | Stored encrypted; response masks values; supplied non-secret fields persist; omitted fields stay unchanged |
+| AC-58 | Admin with only `admin_messages` calls 7.15 team routes or 7.16 audit routes | `403 FORBIDDEN`; fixed capabilities are not selectable in custom roles |
+| AC-59 | Admin with `teachers_pending` only opens, approves or bulk-acts on a non-pending teacher | `404 NOT_FOUND` or per-item failure; approved teacher is not revealed |
+| AC-60 | Admin with `teachers` opens or edits any teacher | `200`; `teachers` grants full scope even without `teachers_pending` |
+| AC-61 | Member signs in with a temporary password | 4.2 returns `admin.must_change_password = true`; other admin routes `403 PASSWORD_CHANGE_REQUIRED`; 4.14 succeeds and bumps `access_version` |
+| AC-62 | Admin's role permissions change while they hold a JWT | Old token `401 AUTH_INVALID`; fresh login returns new permissions |
+| AC-63 | Owner suspends/revokes/demotes self | `409 SELF_ACTION_NOT_ALLOWED` |
+| AC-64 | Owner action would leave zero active Owners | `409 LAST_OWNER_REQUIRED`; no write |
+| AC-65 | Admin attempts to assign Owner or edit built-in Admin role | `403 FORBIDDEN`; only Owner may assign Owner or edit built-in Admin permissions |
+| AC-66 | Role still assigned to any admin, including revoked | Archive returns `409 ROLE_IN_USE`; reassign first |
+| AC-67 | Non-`team_access` admin calls any team/role or 4.5 invite route | `403 FORBIDDEN` |
+| AC-68 | Non-`audit_log` admin calls audit endpoints | `403 FORBIDDEN`; audit data is read-only to Owners/Admin |
+| AC-69 | Admin reads audit detail created by team creation | Sensitive values redacted; request/actor metadata present; no password or token |
+| AC-70 | Admin inbox lists threads | Only threads with existing messages; shared unread count is admin-wide; mark-seen clears only admin-target messages in that thread |
+| AC-71 | Admin with `whatsapp_marketing` calls WhatsApp module routes | Allowed; without it `403 FORBIDDEN` |
+| AC-72 | Admin reads or marks own notification history without `admin_notifications` | `403 FORBIDDEN`; own notification read-state changes are not audited |
 
 ## 11. Open items and risks
 
@@ -801,12 +920,12 @@ These are cases for the test suite. They are not run by this document.
 | Banned teacher has no dedicated send-refusal code | A direct 8.1/8.12 send to a banned teacher has no registered code | Exclude banned teachers from the pool and refuse the send as a state conflict; do not invent `TEACHER_BANNED`. Needs a contract decision. |
 | `SCHOOL_BLOCKED` is not assigned to admin 8.1/8.12 | A blocked but approved school can receive a request/candidate | Do not add the code; the school cannot act on it. Documented source gap. |
 | O2 ban duration | Closed by A13 | Ban is indefinite until unban; no duration setting |
-| O4 Meta template approval | WhatsApp delivery depends on approved templates | Submit early; email fallback exists; agent cannot approve on Meta |
+| O4 Meta template approval | WhatsApp delivery depends on approved templates | Submit early; no automatic email fallback in the first release; admin can inspect template state |
 | S-02 no `users.is_banned` | Closed by A13; ban uses `users.account_status`, `teachers.is_banned` and `auth_sessions` revocation | Never write a phantom `users.is_banned` column |
-| S-11/S-12/S-13/S-29 audit gaps | Invoice cancellation, school verification, template review and pipeline changes lack schema actors | Log actor/reason to the application log; do not claim a DB audit trail |
+| S-29 admin audit | General admin audit log now exists (v1.14) with 2-year retention | Do not add update/delete routes; never store plaintext secrets in audit data |
 | No RLS | A missed service filter is a cross-tenant leak | API-only access; separate projections; tenant-scope every query; test AC-08 to AC-11 |
 | D2/D10 | Tax treatment and floor cap are commercial, not RBAC | Do not use them to grant/deny a role; keep `tax_treatment` null and the floor in force |
-| Retired AUTH matrix extra permissions | Read-all notifications, settings CRUD, template delete, teacher create/delete, admin school-profile update and admin agreement read have no routes | Follow the API; do not build the extra surfaces without a contract change |
+| Retired AUTH matrix extra permissions | Settings CRUD, template delete, teacher create/delete, admin school-profile update and admin agreement read have no routes. Notification settings/log/retry and email delivery settings are limited to the approved 10.8-10.13 admin routes | Follow the API; do not build the extra surfaces without a contract change |
 | Bulk decision partial failure | 7.12 is per-item, not all-or-nothing | Show per-row results; never report a single success for the batch |
 | Pending mobile uniqueness | A pending number must not collide with another verified or pending number | Reject with `409 ALREADY_EXISTS`; do not expose which account owns it |
 | Funnel PII | Events are easy to over-collect | Allowlist properties; aggregate only; never add a raw-event admin list without a contract change |
@@ -825,27 +944,34 @@ These are cases for the test suite. They are not run by this document.
 
 | Document | Version | Role |
 | --- | --- | --- |
-| `docs/PERMISSIONS.md` | v1.7 | This document |
-| `docs/PRD.md` | v1.5 | Product scope and role intent |
-| `docs/API.md` | v1.5 (125 endpoint ids; 124 live) | API contract and endpoint numbering |
-| `docs/SCHEMA.md` | v1.6 | v9 baseline plus custom-auth, onboarding, exact-pair, school-verification and admin-master target |
-| `docs/PIPELINE.md` | v1.2 | Pipeline states and transition reference |
-| `docs/JOBS.md` | v1.4 | Scheduled jobs and recurring process reference |
-| `docs/MESSAGES.md` | v1.4 | Message templates and channel reference |
-| `docs/SCREENS.md` | v1.7 | Screen inventory and navigation reference |
-| `docs/UI_DESIGN.md` | v1.6 | Visual system and component-styling reference |
-| `docs/TECHNOLOGY.md` | v1.0 | Approved technology blueprint |
-| `docs/DECISIONS.md` | v1.6 | Decision register |
-| `docs/API_ERROR_SPECIFICATION.md` | v2.7 | Envelope, guard order and error registry |
+| `docs/PERMISSIONS.md` | v1.14 | This document |
+| `docs/PRD.md` | v1.7 | Product scope and role intent |
+| `docs/API.md` | v1.14 (157 endpoint ids; 156 live) | API contract and endpoint numbering |
+| `docs/SCHEMA.md` | v1.14 | v9 baseline plus approved migrations through `20261226100000_admin_rbac_audit` |
+| `docs/PIPELINE.md` | v1.5 | Pipeline states and transition reference |
+| `docs/JOBS.md` | v1.8 | Scheduled jobs, audit retention and recurring process reference |
+| `docs/MESSAGES.md` | v1.11 | Message templates and channel reference |
+| `docs/SCREENS.md` | v2.6 | Screen inventory and navigation reference |
+| `docs/UI_DESIGN.md` | v2.2 | Visual system and component-styling reference |
+| `docs/TECHNOLOGY.md` | v1.6 | Approved technology blueprint |
+| `docs/DECISIONS.md` | v1.13 | Decision register |
+| `docs/API_ERROR_SPECIFICATION.md` | v2.14 | Envelope, guard order and 101-code error registry |
 | `apps/api/prisma/migrations/0001_baseline/migration.sql` | v9 | Baseline schema |
-| `docs/BUSINESS_RULES.md` | v1.2 | Pipeline, commission and strike rules |
-| `docs/ADMIN_SOP.md` | v1.2 | Operator remedies |
+| `docs/BUSINESS_RULES.md` | v1.4 | Pipeline, commission, strike and notification rules |
+| `docs/ADMIN_SOP.md` | v1.8 | Operator remedies and Team & Access/audit/inbox operations |
 | `apps/api/prisma/seed.sql` | v8 | Reference data |
 
 ### 12.3 Change log
 
 | Version | Date | Change |
 | --- | --- | --- |
+| v1.14 (dynamic admin RBAC) | 2026-12-26 | Added 18 page permissions and fixed `team_access`/`audit_log` capabilities, built-in Owner/Admin roles, team/role lifecycle, forced first password change, `access_version` invalidation, audit log and shared admin message inbox (endpoints 139-157; 157 ids, 156 live). |
+| v1.13 (notification history read state) | 2026-12-25 | 10.1 returns rendered in-app content, safe relative deep links, `read_at` and total `unread_count`; added 10.1a/10.1b own-history mark-read operations (138 endpoint ids, 137 live). No raw payload, OTP or provider exposure; blocked schools keep read-state writes. No new role. |
+| v1.12 (experience month bands and multi-district filters) | 2026-12-25 | Admin-only teacher pool endpoint 35 adds active experience-band and repeatable state-scoped district filters; admin experience-level master writes validate unique starting months. No new route, role, permission or field exposure. |
+| v1.11 (requirement master options) | 2026-12-25 | Added read-only active master endpoints 135-136 for every local role; requirement create/update requires valid active hiring-type and experience-level options, with unchanged inactive values allowed on update. No new role or write permission. |
+| v1.10 (strict single-request rule) | 2026-12-24 | 8.1 permission now requires no existing `(requirement, teacher)` row in any status; rejected, expired and joined rows are never reused. No role or permission added. |
+| v1.9 (email delivery settings) | 2026-12-23 | Added admin-only global email delivery settings 10.12-10.13 with masked credential reads and write-only updates; 134 endpoint ids (133 live); no teacher or school access and no plaintext credential projection. |
+| v1.8 (notification management) | 2026-12-22 | Added admin-only role channel settings (10.8-10.9), redacted delivery log (10.10) and same-row email-only retry (10.11); 132 endpoint ids (131 live); no teacher or school access to settings/log/retry and no `to_address`/`payload` projection. |
 | v1.7 (admin master filters) | 2026-12-06 | Added per-type filtered/paginated reads and the grouped class-subject read to the 125-endpoint-id route matrix (124 live). Admin-only; no new role or permission. |
 | v1.6 (admin master data) | 2026-12-06 | Added board/school-type reads and admin master list, deactivate-only master semantics and the 123-endpoint-id route matrix (122 live). No new role. |
 | v1.5 (school verification) | 2026-12-06 | Added school onboarding/contact/document capabilities, draft requirement visibility and publish gates, admin school verification history/preview, and the 120-operation route matrix. No new role. |

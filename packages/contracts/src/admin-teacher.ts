@@ -15,12 +15,22 @@ export const adminTeacherListQuerySchema = z.object({
   mobile: z.string().trim().min(1).optional(),
   state_id: z.uuid().optional(),
   district_id: z.uuid().optional(),
+  district_ids: z.preprocess(
+    (value) => (value === undefined ? undefined : Array.isArray(value) ? value : [value]),
+    z
+      .array(z.uuid())
+      .min(1)
+      .max(100)
+      .refine((values) => new Set(values).size === values.length, 'must not contain duplicates')
+      .optional(),
+  ),
   home_pincode: z
     .string()
     .regex(/^\d{6}$/, 'must be a 6-digit PIN')
     .optional(),
   subject_id: z.uuid().optional(),
   class_id: z.uuid().optional(),
+  experience_level_id: z.uuid().optional(),
   status: z.enum(['inactive', 'active', 'suspended']).optional(),
   approved: z.enum(['true', 'false']).optional(),
   approval_status: z.enum(['draft', 'pending', 'approved', 'rejected']).optional(),

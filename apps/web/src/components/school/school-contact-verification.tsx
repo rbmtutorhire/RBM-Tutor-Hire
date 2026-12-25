@@ -176,21 +176,22 @@ export function SchoolContactVerification({ school }: { school: SchoolSummary })
 
         <section
           ref={phoneSectionRef}
-          className="space-y-4"
+          className="space-y-4 rounded-card border border-line bg-canvas/35 p-4 sm:p-5"
           aria-labelledby="school-phone-verification"
         >
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="space-y-1">
-              <h3
-                id="school-phone-verification"
-                className="flex items-center gap-2 text-sm font-semibold text-ink"
-              >
-                <MessageCircle aria-hidden="true" className="size-4 text-primary" />
-                Contact phone
-              </h3>
-              <p className="text-sm text-ink-secondary">
-                {phone === '' ? 'Save a phone number in school details first.' : phone}
-              </p>
+            <div className="flex min-w-0 items-start gap-3">
+              <span className="flex size-10 shrink-0 items-center justify-center rounded-control bg-primary-soft text-primary">
+                <MessageCircle aria-hidden="true" className="size-[1.15rem]" />
+              </span>
+              <div className="min-w-0 space-y-1">
+                <h3 id="school-phone-verification" className="text-sm font-semibold text-ink">
+                  Contact phone
+                </h3>
+                <p className="break-words text-sm text-ink-secondary">
+                  {phone === '' ? 'Save a phone number in school details first.' : phone}
+                </p>
+              </div>
             </div>
             <VerifiedBadge verified={school.contact_phone_verified} />
           </div>
@@ -208,10 +209,14 @@ export function SchoolContactVerification({ school }: { school: SchoolSummary })
           ) : null}
 
           {school.contact_phone_verified ? null : (
-            <div className="space-y-4 rounded-control border border-line p-3">
+            <div className="space-y-4 rounded-card border border-line bg-surface/70 p-4">
+              <p className="text-sm text-ink-secondary">
+                Send a six-digit code on WhatsApp, then enter it here to confirm this number.
+              </p>
               <Button
                 type="button"
                 variant="outline"
+                className="w-full sm:w-auto"
                 loading={phoneRequest.isPending}
                 disabled={blocked || phone === '' || phoneCooldown > 0}
                 onClick={() => phoneRequest.mutate()}
@@ -220,7 +225,7 @@ export function SchoolContactVerification({ school }: { school: SchoolSummary })
               </Button>
 
               <form
-                className="flex flex-wrap items-end gap-3"
+                className="grid gap-3 sm:grid-cols-[minmax(0,14rem)_auto] sm:items-end"
                 noValidate
                 onSubmit={handleVerifyOtp}
               >
@@ -228,7 +233,7 @@ export function SchoolContactVerification({ school }: { school: SchoolSummary })
                   id="school-phone-otp"
                   label="Six-digit code"
                   error={otpError ?? undefined}
-                  className="w-full max-w-48"
+                  className="w-full"
                 >
                   <Input
                     autoComplete="one-time-code"
@@ -241,10 +246,12 @@ export function SchoolContactVerification({ school }: { school: SchoolSummary })
                       setOtpError(null);
                     }}
                     placeholder="123456"
+                    className="tabular-nums tracking-[0.2em]"
                   />
                 </FormField>
                 <Button
                   type="submit"
+                  className="w-full sm:w-auto"
                   loading={phoneVerify.isPending}
                   disabled={blocked || otp.length !== 6}
                 >
@@ -256,21 +263,22 @@ export function SchoolContactVerification({ school }: { school: SchoolSummary })
         </section>
 
         <section
-          className="space-y-4 border-t border-line pt-6"
+          className="space-y-4 rounded-card border border-line bg-canvas/35 p-4 sm:p-5"
           aria-labelledby="school-email-verification"
         >
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="space-y-1">
-              <h3
-                id="school-email-verification"
-                className="flex items-center gap-2 text-sm font-semibold text-ink"
-              >
-                <Mail aria-hidden="true" className="size-4 text-primary" />
-                Contact email
-              </h3>
-              <p className="text-sm text-ink-secondary">
-                {email === '' ? 'Save a school email in school details first.' : email}
-              </p>
+            <div className="flex min-w-0 items-start gap-3">
+              <span className="flex size-10 shrink-0 items-center justify-center rounded-control bg-primary-soft text-primary">
+                <Mail aria-hidden="true" className="size-[1.15rem]" />
+              </span>
+              <div className="min-w-0 space-y-1">
+                <h3 id="school-email-verification" className="text-sm font-semibold text-ink">
+                  Contact email
+                </h3>
+                <p className="break-all text-sm text-ink-secondary">
+                  {email === '' ? 'Save a school email in school details first.' : email}
+                </p>
+              </div>
             </div>
             <VerifiedBadge verified={school.contact_email_verified} />
           </div>
@@ -295,30 +303,45 @@ export function SchoolContactVerification({ school }: { school: SchoolSummary })
           ) : null}
 
           {school.contact_email_verified ? null : (
-            <div className="flex flex-wrap items-center gap-3">
-              <Button
-                type="button"
-                variant="outline"
-                loading={emailRequest.isPending}
-                disabled={blocked || email === '' || emailCooldown > 0}
-                onClick={() => emailRequest.mutate()}
-              >
-                {emailCooldown > 0 ? `Resend link in ${emailCooldown}s` : 'Send verification email'}
-              </Button>
-              {watchingEmail ? (
-                <Button type="button" variant="ghost" onClick={() => setWatchingEmail(false)}>
-                  Stop waiting
-                </Button>
-              ) : (
+            <div className="space-y-4 rounded-card border border-line bg-surface/70 p-4">
+              <p className="text-sm text-ink-secondary">
+                Send a secure link to this inbox. The link expires after 24 hours and can be used
+                once.
+              </p>
+              <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
                 <Button
                   type="button"
-                  variant="ghost"
-                  disabled={blocked}
-                  onClick={() => void queryClient.invalidateQueries({ queryKey: ['me'] })}
+                  variant="outline"
+                  className="w-full sm:w-auto"
+                  loading={emailRequest.isPending}
+                  disabled={blocked || email === '' || emailCooldown > 0}
+                  onClick={() => emailRequest.mutate()}
                 >
-                  Check now
+                  {emailCooldown > 0
+                    ? `Resend link in ${emailCooldown}s`
+                    : 'Send verification email'}
                 </Button>
-              )}
+                {watchingEmail ? (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    className="w-full sm:w-auto"
+                    onClick={() => setWatchingEmail(false)}
+                  >
+                    Stop waiting
+                  </Button>
+                ) : (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    className="w-full sm:w-auto"
+                    disabled={blocked}
+                    onClick={() => void queryClient.invalidateQueries({ queryKey: ['me'] })}
+                  >
+                    Check now
+                  </Button>
+                )}
+              </div>
             </div>
           )}
         </section>

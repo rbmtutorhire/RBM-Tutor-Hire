@@ -4,23 +4,23 @@
 | --- | --- |
 | Product | RBMTutorHire — managed teacher-hiring marketplace, Delhi NCR |
 | Doc set | `docs/` v1.1 |
-| Derived from | API_SPECIFICATION v2.9 (retired 2026-11-30), `docs/API_ERROR_SPECIFICATION.md` v2.7, `apps/api/prisma/migrations/0001_baseline/migration.sql` v9, `apps/api/prisma/seed.sql` v8, `docs/TECHNOLOGY.md` v1.0 |
-| Status | Final v1.5 (admin master filters 2026-12-06; admin master data 2026-12-06; school onboarding and verification gate 2026-12-06; exact teacher class-subject pairs 2026-12-06; onboarding completion and review loop 2026-12-05; custom auth aligned 2026-11-30; signup/legal aligned 2026-12-01) — API source of truth for routes, guards, payloads, projections and errors. Custom auth supersedes the Supabase-era auth section; Prisma Migrate owns go-forward schema with v9 as the baseline. |
+| Derived from | API_SPECIFICATION v2.9 (retired 2026-11-30), `docs/API_ERROR_SPECIFICATION.md` v2.14, `apps/api/prisma/migrations/0001_baseline/migration.sql` v9, `apps/api/prisma/seed.sql` v8, `docs/TECHNOLOGY.md` v1.6 |
+| Status | Final v1.14 (dynamic admin RBAC, Team & Access, audit log and shared admin message inbox 2026-12-26; notification history rendered content, safe deep links and read/unread state 2026-12-25; experience month bands and multi-district teacher filters 2026-12-25; admin-managed requirement options 2026-12-25; strict single-request rule 2026-12-24; pipeline notes, feedback, resync history and notifications 2026-12-23; email delivery settings 2026-12-23; notification management 2026-12-22; 8.6 school interview response 2026-12-22; PIN location errors 2026-12-18; admin master filters 2026-12-06; admin master data 2026-12-06; school onboarding and verification gate 2026-12-06; exact teacher class-subject pairs 2026-12-06; onboarding completion and review loop 2026-12-05; custom auth aligned 2026-11-30; signup/legal aligned 2026-12-01) — API source of truth for routes, guards, payloads, projections and errors. Custom auth supersedes the Supabase-era auth section; Prisma Migrate owns go-forward schema with v9 as the baseline. |
 | Owner | [owner — fill at sign-off] |
 | Reviewers | [team — fill at sign-off] |
-| Last change | 2026-12-18 — added `launched_only=true` to `GET /v1/master/districts` (5.11) so onboarding selectors can hide active unlaunched districts on the server; teacher onboarding locations now require `home_pincode` and `address` (5.4); 2026-12-10 — pincode area picker: added `GET /v1/master/pincodes?district_id=` (endpoint 127), aligned the PIN-resolve response to the nested contract, and added admin area filters (`home_pincode` on `/v1/admin/teachers`, `pincode` on `/v1/admin/schools`); 127 ids, 126 live operations (endpoint 23 is reserved) |
+| Last change | 2026-12-26 — dynamic admin RBAC: `20261226100000_admin_rbac_audit` adds `admin_roles`, `admin_role_permissions`, `admin_audit_logs` and admin columns on `users` (`full_name`, `admin_role_id`, `member_status`, `must_change_password`, `access_version`, `revoked_at`), seeding built-in Owner and Admin roles and backfilling existing admins to Admin. Added 19 endpoints (139-157): Team & Access members/roles, audit log reads and admin message inbox threads/mark-seen. 4.2 returns `admin.access`; admin JWTs carry `av`; forced temporary password change blocks admin APIs except 4.2/4.14; sensitive reads and admin writes are audited with redaction. Total is 157 ids, 156 live operations (endpoint 23 is reserved). Prior: 2026-12-25 — notification history rendered content, safe deep links and read/unread state: `20261225130000_notification_history_read_state` adds nullable `notification_logs.read_at`. `GET /v1/notifications` (84) now returns own visible in-app history as rendered `title`/`body` plus an allowlisted relative `deep_link`, `read_at`, pagination and `unread_count`; raw `payload` and OTP rows are never returned. Added `PATCH /v1/notifications/{id}/read` (137) and `POST /v1/notifications/read-all` (138). Total is 138 ids, 137 live operations (endpoint 23 is reserved). Prior: 2026-12-25 — experience month bands and multi-district teacher filters: `experience_levels.min_months` (0-1200, unique) defines active yearly bands (`Fresher (less than 1 year)` 0, `1–2 years` 12, `2–3 years` 24, `3–4 years` 36, `4–5 years` 48, `5+ years` 60); migration `20261225120000_experience_level_ranges` deactivates legacy unconfigured rows and configures `5+ years`. `GET /v1/admin/teachers` adds `experience_level_id` and repeatable `district_ids` (1-100 unique; state-scoped when combined with `state_id`). Prior: 2026-12-25 — admin-managed requirement options: added active hiring-type and experience-level master reads (endpoints 135-136), admin master types `hiring_type`/`experience_level`, required `hiring_type`/`experience_required` on 6.1/6.4 matching active options, inactive-current preservation on update, rename snapshot sync and migration backfill (`2 years` → `2–5 years`, hiring snapshots canonicalised). Total is 136 ids, 135 live operations (endpoint 23 is reserved). Prior: 2026-12-24 — 8.1 strict single-request rule: any existing `(requirement, teacher)` row, including rejected, expired and joined, is never reused or re-sent; every repeat returns `409 ALREADY_REQUESTED` and success is always `201`. Prior: 2026-12-23 — pipeline gap fixes: `PipelineCard` and `SchoolCandidateDetail` expose nullable `interview_notes` and `interview_feedback`; `AdminRequestCard` adds both plus persisted newest-first `status_history`; 8.15 enqueues `teacher_selected` and 8.19 enqueues `admin_interview_no_show` on email + in-app only; 8.22 records `pipeline_status_history` only when status changes. No new endpoint id was added. Prior: 2026-12-23 — email delivery settings: added admin-only `GET`/`PUT /v1/admin/email-delivery-settings` (endpoints 133-134) for one global Resend or Amazon SES provider, sender address and encrypted credentials; outbox email delivery uses runtime settings and leaves email rows `pending` when the active provider is unconfigured. Total is 134 ids, 133 live operations (endpoint 23 is reserved). Prior: 2026-12-22 — notification management: added role-level channel settings (`email`, `in_app`, `whatsapp`), admin delivery log and manual email retry (endpoints 129-132, 50 codes); 132 ids, 131 live operations; 2026-12-22 — 8.6 accept/decline enqueues school-only `school_interview_response` on email + in-app; added `GET /v1/school/requirements/{id}/messages` (endpoint 128) and `AdminRequestCard.stage_history`; 2026-12-18 — added `launched_only=true` to `GET /v1/master/districts` (5.11) so onboarding selectors can hide active unlaunched districts on the server; teacher onboarding locations now require `home_pincode` and `address` (5.4); 2026-12-10 — pincode area picker: added `GET /v1/master/pincodes?district_id=` (endpoint 127), aligned the PIN-resolve response to the nested contract, and added admin area filters (`home_pincode` on `/v1/admin/teachers`, `pincode` on `/v1/admin/schools`) |
 
-**One line:** REST/JSON over HTTPS, 127 endpoint ids (126 live), custom auth, three roles, teacher-paid commission, asynchronous outbox notifications, and no school-facing money surface.
+**One line:** REST/JSON over HTTPS, 157 endpoint ids (156 live), custom auth, three roles with dynamic admin page permissions, teacher-paid commission, asynchronous outbox notifications, and no school-facing money surface.
 
 ## 0. How to read this document
 
 ### 0.1 Authority and precedence
 
 1. This document is the sole route and guard source. `API_SPECIFICATION.txt` v2.9 was reconciled and retired on 2026-11-30; its custom-auth section is superseded by section 4. Do not add other routes, codes, statuses or permissions without updating this document.
-2. `docs/API_ERROR_SPECIFICATION.md` v2.7 is the envelope and registry source; this document is authoritative where the two differ, and both must be updated together for auth changes.
-3. `apps/api/prisma/migrations/0001_baseline/migration.sql` v9 is the schema baseline and the source of the initial Prisma migration; `0002_custom_auth`, `0003_auth_templates`, `0004_signup_consents`, `0005_auth_verify_email_copy`, `0006_s07_otp`, `0007_auth_rate_events`, `0008_onboarding_improvements`, the school-verification migrations and `20261206080000_admin_master_data` are applied migrations. Prisma Migrate owns the go-forward schema per `docs/TECHNOLOGY.md` v1.0. This document maps API fields to the v9 baseline plus those migrations and flags every place where a request field has no column.
-4. Behaviour sources: `docs/PRD.md` v1.5 is the product source; `docs/BUSINESS_RULES.md` v1.2 owns pipeline/commission/strike rules, `docs/PERMISSIONS.md` v1.7 owns permissions, `docs/ADMIN_SOP.md` v1.2 owns operator remedies, and `docs/MESSAGES.md` v1.4 owns templates and copy.
-5. `docs/TECHNOLOGY.md` v1.0 is the approved build blueprint. `SYSTEM_ARCHITECTURE.md` v1.1 was superseded on 2026-11-24 and is historical. Neither adds an endpoint, code or threshold; this document owns the contract.
+2. `docs/API_ERROR_SPECIFICATION.md` v2.14 is the envelope and registry source (101 codes: 97 active, 4 inactive); this document is authoritative where the two differ, and both must be updated together for auth changes.
+3. `apps/api/prisma/migrations/0001_baseline/migration.sql` v9 is the schema baseline and the source of the initial Prisma migration; `0002_custom_auth`, `0003_auth_templates`, `0004_signup_consents`, `0005_auth_verify_email_copy`, `0006_s07_otp`, `0007_auth_rate_events`, `0008_onboarding_improvements`, the school-verification migrations, `20261206080000_admin_master_data`, the school-interview-response migration, the notification-management migration, `20261223090000_email_delivery_settings`, `20261223100000_pipeline_notes_history_notifications`, `20261225100000_requirement_master_options`, `20261225120000_experience_level_ranges`, `20261225130000_notification_history_read_state` and `20261226100000_admin_rbac_audit` are the go-forward changes. Prisma Migrate owns the go-forward schema per `docs/TECHNOLOGY.md` v1.6. This document maps API fields to the v9 baseline plus those migrations.
+4. Behaviour sources: `docs/PRD.md` v1.7 is the product source; `docs/BUSINESS_RULES.md` v1.4 owns pipeline/commission/strike rules, `docs/PERMISSIONS.md` v1.14 owns permissions, `docs/ADMIN_SOP.md` v1.8 owns operator remedies, and `docs/MESSAGES.md` v1.11 owns templates and copy.
+5. `docs/TECHNOLOGY.md` v1.6 is the approved build blueprint. `SYSTEM_ARCHITECTURE.md` v1.1 was superseded on 2026-11-24 and is historical. Neither adds an endpoint, code or threshold; this document owns the contract.
 6. No implementation may invent a route, error code, status value, field, transition or permission. A new one requires an update to this document and, where the schema changes, a migration plus a `DECISIONS.md` entry.
 7. Q-IDs are not assigned. `docs/DECISIONS.md` records the A, D, O and ADR IDs; this document cites endpoint numbers, SQL constraint names and source sections.
 
@@ -29,7 +29,7 @@
 - Not an OpenAPI file. It is the human-readable contract; an OpenAPI file may be generated from it later.
 - Not an implementation guide. It does not prescribe Express controllers, ORM models or folder layout.
 - Not a schema document. `SCHEMA.md` owns table shape; this file owns the wire contract.
-- Not a template catalogue. `MESSAGES.md` will own final copy; this file owns when a template fires and who receives it.
+- Not a template catalogue. `MESSAGES.md` owns final copy; this file owns when a template fires and who receives it.
 - Not a promise that every business rule is database-enforced. §16 lists the gaps the service must enforce.
 
 ### 0.3 Source conflicts resolved here
@@ -43,11 +43,11 @@ These are the places where the source documents disagree. The resolution is part
 | API 6.5 promised a school audit trail, but v9 `schools` had no `approved_by`, `approved_at` or `rejection_reason`, and there was no school verification history table. | Resolved by `school_verification_history` plus `schools.rejection_reason`, `submitted_at` and `verification_required`; 7.9 persists the actor, timestamp and reason. S-12 is closed. |
 | API 4.2 uses `storage_key`; SQL v9 has `teacher_documents.file_url`. | The wire field is `storage_key`. Persist the private object key in `file_url`; never store a public URL. This is S-06. |
 | `users` has no `full_name`; register accepts it. | Register creates the role profile row and stores the name there (`teachers.full_name` or `schools.name`). Admin invite accepts email only; there is no admin profile table. |
-| Interview scheduling accepts `notes`; interview completion accepts `feedback`; SQL v9 has no interview notes/feedback column. | Accept the fields for the notification payload and admin view. Do not add a separate column; a rejection's `feedback` may be stored in `requirement_teachers.reason`, while a selected result's feedback is not persisted. A migration is required if full persistence is wanted. |
+| Interview scheduling accepts `notes`; interview completion accepts `feedback`; SQL v9 lacked interview notes/feedback columns. | Resolved by `20261223100000_pipeline_notes_history_notifications`: nullable `requirement_teachers.interview_notes` and `interview_feedback` columns persist them. 8.17 stores notes; 8.18 stores feedback on both selected and rejected results and also stores rejection feedback in `reason`. School and admin cards expose both fields; teacher projections do not. |
 | Send request accepts `personal_note`; SQL v9 has no column. | Include it in the `teacher_new_request` notification payload; do not persist it as a separate field. |
 | Publish terms validates `min_commission >= 0`, while the business rule is INR 6,000. | The endpoint accepts `>= 0` per API v2.9; the INR 6,000 floor is a service/business gate and is not fully enforced by v9. See S-14 and D10. |
 | `UNSUPPORTED_DOC_TYPE` is described as a file-content problem. | It means `doc_type` is outside the MVP allowlist (`photo`, `qualification_certificate`, `resume`). File bytes are never proxied or inspected by the API. |
-| WhatsApp webhook dedupe is required, but v9 has no webhook event table. | Deduplicate by Meta message/event id against `notification_logs.provider_ref` and apply only monotonic status transitions; there is no separate event table. Duplicate or late events return `200` with no state change. See `docs/TECHNOLOGY.md` v1.0. |
+| WhatsApp webhook dedupe is required, but v9 has no webhook event table. | Deduplicate by Meta message/event id against `notification_logs.provider_ref` and apply only monotonic status transitions; there is no separate event table. Duplicate or late events return `200` with no state change. See `docs/TECHNOLOGY.md` v1.6. |
 | OTP limits are 3/hour and 5/day, but `otp_logs` has no `created_at`. | The approved S-07 pre-launch migration adds `created_at`, `kind` and `otp_hash`, with a `(user_id, created_at)` index; limits are computed from Postgres. OTP verification is not launch-ready until S-07 ships. See `docs/TECHNOLOGY.md` §25.3. |
 
 ### 0.4 Conventions
@@ -70,18 +70,19 @@ These are the places where the source documents disagree. The resolution is part
 
 ### 0.5 Endpoint count
 
-The contract has **125 endpoint ids** in nine groups (124 live; endpoint 23 is reserved):
+The contract has **157 endpoint ids** in ten groups (156 live; endpoint 23 is reserved):
 
 | Group | Count | Section |
 | --- | --- | --- |
 | Auth and admin account actions | 16 | §4 |
-| Profile, documents, master data, terms, legal and onboarding events | 42 | §5 |
+| Profile, documents, master data, terms, legal and onboarding events | 46 | §5 |
 | Requirements | 5 | §6 |
 | Admin teacher/school trust and onboarding review | 14 | §7 |
-| Sourcing, requests and messages | 12 | §8.1–8.12 |
-| Pipeline | 10 | §8.13–8.22 |
+| Admin Team & Access, roles and audit log | 17 | §7.15–§7.16 |
+| Sourcing, requests and messages | 14 | §8.1–§8.12, §8.23–§8.24 |
+| Pipeline | 11 | §8.13–§8.22 |
 | Commissions and invoices | 16 | §9 |
-| Notifications and webhooks | 6 | §10 |
+| Notifications and webhooks | 14 | §10 |
 | Internal jobs and health | 4 | §11 |
 
 ## 1. Overview
@@ -110,6 +111,8 @@ The API is the only database client. The browser never talks to Postgres, PostgR
 | Master data | read | read | read/create/update/delete |
 | Agreement terms | read/accept | — | publish |
 | Notification templates | — | — | read/create/update |
+| Notification channel settings | — | — | read/update |
+| Notification delivery log | — | — | read/retry email |
 | Ban / unban | — | — | yes |
 | Notification log | own in-app | own in-app | own in-app |
 
@@ -229,7 +232,7 @@ Every response carries `X-Request-Id`. Generate a UUID if the request did not su
 | `POST /v1/admin/commissions/{id}/first-salary` | 200, updates the same row | — |
 | `POST /v1/admin/commissions/{id}/invoice` | 200 + existing active invoice; **must not claim a new number** | 409 `INVOICE_ALREADY_EXISTS` only if create is genuinely refused |
 | `POST /v1/admin/invoices/{id}/mark-paid` | 200 | 409 `PAYMENT_CONFLICT` |
-| `POST /v1/admin/requests` re-source | 200/201 with the reused row and a fresh `short_code` | 409 `ALREADY_REQUESTED` for any other live row |
+| `POST /v1/admin/requests` | 409 `ALREADY_REQUESTED`; one row per `(requirement, teacher)` pair, every status included | 409 `ALREADY_REQUESTED` |
 
 ### 2.7 Error guard order
 
@@ -237,11 +240,13 @@ When more than one guard could fire, return the first in this order:
 
 1. Token valid? → 401 `AUTH_INVALID` / `AUTH_EXPIRED`.
 2. Local account exists? → 403 `NO_LOCAL_ACCOUNT`.
-3. Role permission? → 403 `FORBIDDEN`.
-4. Visible? → 404 `NOT_FOUND` / `CANDIDATE_NOT_FOUND` / `CLASS_NOT_FOUND` / `SUBJECT_NOT_FOUND`.
-5. Gate? → 409 `SCHOOL_BLOCKED` (school writes only), `SCHOOL_NOT_VERIFIED`, `TEACHER_NOT_APPROVED`, `AGREEMENT_REQUIRED`, `REQUIREMENT_CLOSED`.
-6. Body valid? → 400 `VALIDATION_ERROR`.
-7. State allows this move? → 409 `INVALID_STAGE_TRANSITION`, `INVALID_COMMISSION_TRANSITION`, `COMMISSION_NOT_ELIGIBLE`, `COMMISSION_NOT_CONFIRMED`, `INVOICE_ALREADY_EXISTS`, `INVOICE_EXISTS`, `PAYMENT_CONFLICT`.
+3. Admin session valid? → revoked, not active, stale/missing JWT `av` or missing role gives 401 `AUTH_INVALID`; suspended gives 403 `ACCOUNT_SUSPENDED`; forced password change gives 403 `PASSWORD_CHANGE_REQUIRED` except on 4.2/4.14.
+4. Email verified? → 403 `EMAIL_NOT_VERIFIED`.
+5. Role/page/capability permission? → 403 `FORBIDDEN`.
+6. Visible? → 404 `NOT_FOUND` / `CANDIDATE_NOT_FOUND` / `CLASS_NOT_FOUND` / `SUBJECT_NOT_FOUND`.
+7. Gate? → 409 `SCHOOL_BLOCKED` (school writes only), `SCHOOL_NOT_VERIFIED`, `TEACHER_NOT_APPROVED`, `AGREEMENT_REQUIRED`, `REQUIREMENT_CLOSED`.
+8. Body valid? → 400 `VALIDATION_ERROR`.
+9. State allows this move? → 409 `INVALID_STAGE_TRANSITION`, `INVALID_MEMBER_TRANSITION`, `INVALID_COMMISSION_TRANSITION`, `COMMISSION_NOT_ELIGIBLE`, `COMMISSION_NOT_CONFIRMED`, `INVOICE_ALREADY_EXISTS`, `INVOICE_EXISTS`, `PAYMENT_CONFLICT`.
 
 Gates run before body validation. 8.1's `SCHOOL_NOT_VERIFIED` check runs before any write, so a refused send creates no row, mints no `short_code` and increments no `source_count`. The ownership and stage checks in §8 run before any candidate payload is assembled.
 
@@ -405,6 +410,8 @@ When `status = joined`, `school` becomes `{ "name": "string" }` (the reveal). It
     "verification_status": "verified"
   },
   "interview": { "date": "YYYY-MM-DD|null", "time": "HH:MM:SS|null", "mode": "online|offline|null", "status": "scheduled|completed|no_show|null" },
+  "interview_notes": "string|null",
+  "interview_feedback": "string|null",
   "stage_history": [{ "status": "string", "at": "timestamp|null" }],
   "messages": [{ "id": "uuid", "sent_by_role": "teacher|school|admin", "message_body": "string", "sent_at": "timestamp", "seen_at": "timestamp|null" }]
 }
@@ -479,17 +486,20 @@ No documents, verification history, strikes, agreement terms, commission or invo
 }
 ```
 
-**Notification**
+**Notification history item**
 
 ```json
 {
   "id": "uuid",
   "channel": "in_app",
-  "template_key": "string|null",
-  "payload": {},
-  "status": "pending|sent|delivered|failed|cancelled",
+  "template_key": "string",
+  "title": "string",
+  "body": "string",
+  "deep_link": "/relative/path|null",
+  "status": "sent|delivered",
   "sent_at": "timestamp|null",
-  "created_at": "timestamp"
+  "created_at": "timestamp",
+  "read_at": "timestamp|null"
 }
 ```
 
@@ -548,6 +558,35 @@ School documents are optional verification evidence. Only the current document o
 - All money is INR `NUMERIC`; commission rate is a percentage, 30-50.
 - `commission_amount = GREATEST(ROUND(total_salary * commission_rate / 100), min_commission)` computed server-side. `ROUND` with no scale rounds to whole rupees.
 - Human-facing identifiers: `teacher_code`, `school_code`, `short_code`, `invoice_number`. Everything else is a UUID returned only to authorised callers.
+
+### 2.10 Admin page permissions and fixed capabilities
+
+Every admin route requires an authenticated active admin and one of the page permissions below, or one of the fixed capabilities. The catalog, role rules and lifecycle are owned by `docs/PERMISSIONS.md` §2.8-2.10. `admin` in the endpoint index means "an admin role holding the listed permission/capability"; it is never a blanket bypass.
+
+| Permission / capability | Admin surfaces and endpoints |
+| --- | --- |
+| `dashboard` | `/admin` dashboard visibility only; tiles/links render only when their own permission exists. |
+| `teachers_pending` | 7.1-7.4, 7.12, 7.13 and admin teacher list/detail with `teachers`; alone it enforces strict pending-only scope and hides non-pending teachers as `404 NOT_FOUND`. |
+| `teachers` | Full teacher list/detail, 4.6 ban, 7.5 strike and 7.6 correction across all statuses; also unlocks non-pending scope when combined with pending view. |
+| `onboarding_funnel` | 7.14 onboarding funnel. |
+| `schools` | 7.7-7.11, 7.13 teacher/school document preview and `/v1/school-documents` admin reads. |
+| `requirements` | Admin requirement create/update/status reads (6.1-6.5 when called by admin) and 8.2 admin request list. |
+| `pipeline` | 8.1, 8.2, 8.12, 8.22 admin request/pipeline routes. |
+| `commissions` | Admin commission screens and matching finance reads/writes. |
+| `invoices` | Admin invoice screens and matching finance reads/writes. |
+| `master_data` | 5.15-5.20 admin master reads and writes. |
+| `terms` | 5.23 publish commission terms. |
+| `templates` | 10.2-10.4 notification templates. |
+| `channel_settings` | 10.8-10.9 role channel notification settings. |
+| `delivery_failures` | 10.10-10.11 admin delivery log and email retry. |
+| `email_delivery` | 10.12-10.13 global email provider settings. |
+| `admin_notifications` | 10.1, 10.1a and 10.1b when called by an admin (own in-app history). |
+| `admin_messages` | 8.8, 8.9, 8.11 when called by an admin, plus 8.23-8.24 admin inbox. |
+| `whatsapp_marketing` | All `/v1/admin/whatsapp*` module routes (accounts, contacts, templates, campaigns, inbox). |
+| `team_access` (fixed) | 7.15 Team & Access members, roles and `/v1/admin/invites`. Never selectable for custom roles; Owner and built-in Admin only. |
+| `audit_log` (fixed) | 7.16 audit log list/detail. Never selectable for custom roles; Owner and built-in Admin only. |
+
+Shared supporting reads are gated by the permission of the page that needs them. Any admin route requiring a permission the caller lacks returns `403 FORBIDDEN`; a pending-only role targeting a non-pending teacher returns `404 NOT_FOUND`, never `403`, so the id is not an enumeration oracle.
 
 ## 3. Endpoint index
 
@@ -638,7 +677,7 @@ School documents are optional verification evidence. Only the current document o
 | 81 | POST | `/v1/admin/invoices/{id}/mark-paid` | admin | Record verified payment. |
 | 82 | POST | `/v1/admin/commissions/{id}/mark-teacher-left` | admin | Departure and replacement. |
 | 83 | POST | `/v1/admin/commissions/{id}/cancel` | admin | Cancel a commission. |
-| 84 | GET | `/v1/notifications` | any | Own in-app notifications. |
+| 84 | GET | `/v1/notifications` | any | Own rendered in-app notification history with unread count. |
 | 85 | GET | `/v1/admin/notification-templates` | admin | Template registry. |
 | 86 | POST | `/v1/admin/notification-templates` | admin | Create a template. |
 | 87 | PUT | `/v1/admin/notification-templates/{id}` | admin | Update template/Meta approval. |
@@ -682,8 +721,38 @@ School documents are optional verification evidence. Only the current document o
 | 125 | GET | `/v1/admin/master/class-subjects/grouped` | admin | Grouped, paginated class-subject mappings. |
 | 126 | GET | `/v1/master/pincodes/{pincode}` | any authenticated | Resolve a 6-digit PIN to state/district/locality for validation and onboarding suggestion. |
 | 127 | GET | `/v1/master/pincodes` | any authenticated | List active PINs for a district, with locality name, for the state/district/area picker. |
+| 128 | GET | `/v1/school/requirements/{id}/messages` | school | Requirement-level notes visible to the own school. |
+| 129 | GET | `/v1/admin/notification-settings` | admin | Read role-level channel settings. |
+| 130 | PUT | `/v1/admin/notification-settings/{role}` | admin | Update one role's channel settings. |
+| 131 | GET | `/v1/admin/notifications` | admin | Filterable delivery log without PII addresses or payloads. |
+| 132 | POST | `/v1/admin/notifications/{id}/retry` | admin | Manually requeue one retryable email row. |
+| 133 | GET | `/v1/admin/email-delivery-settings` | admin | Read global email provider settings with masked credentials. |
+| 134 | PUT | `/v1/admin/email-delivery-settings` | admin | Update global email provider, sender or credentials. |
+| 135 | GET | `/v1/master/hiring-types` | any authenticated | Active hiring types for requirement selection. |
+| 136 | GET | `/v1/master/experience-levels` | any authenticated | Active experience levels for requirement selection. |
+| 137 | PATCH | `/v1/notifications/{id}/read` | any | Mark one own in-app notification read. |
+| 138 | POST | `/v1/notifications/read-all` | any | Mark all own unread in-app notifications read. |
+| 139 | GET | `/v1/admin/team/members` | admin (`team_access`) | List/filter admin team members. |
+| 140 | POST | `/v1/admin/team/members` | admin (`team_access`) | Invite or directly create an admin team member. |
+| 141 | GET | `/v1/admin/team/members/{id}` | admin (`team_access`) | Read one admin team member. |
+| 142 | PATCH | `/v1/admin/team/members/{id}` | admin (`team_access`) | Update a team member's name, mobile or role. |
+| 143 | POST | `/v1/admin/team/members/{id}/suspend` | admin (`team_access`) | Suspend an admin member. |
+| 144 | POST | `/v1/admin/team/members/{id}/reactivate` | admin (`team_access`) | Reactivate a suspended or revoked admin member. |
+| 145 | POST | `/v1/admin/team/members/{id}/revoke` | admin (`team_access`) | Revoke an admin member with a new temporary password. |
+| 146 | POST | `/v1/admin/team/members/{id}/reset-password` | admin (`team_access`) | Set a temporary password and force password change. |
+| 147 | POST | `/v1/admin/team/members/{id}/resend-invite` | admin (`team_access`) | Rotate and resend a pending admin invite. |
+| 148 | DELETE | `/v1/admin/team/members/{id}/invite` | admin (`team_access`) | Cancel a pending admin invite and delete the unaccepted user. |
+| 149 | GET | `/v1/admin/roles` | admin (`team_access`) | List admin roles and the permission catalog. |
+| 150 | POST | `/v1/admin/roles` | admin (`team_access`) | Create a custom admin role. |
+| 151 | PATCH | `/v1/admin/roles/{id}` | admin (`team_access`) | Update a role's name, description or page permissions. |
+| 152 | POST | `/v1/admin/roles/{id}/archive` | admin (`team_access`) | Archive an unassigned custom role. |
+| 153 | POST | `/v1/admin/roles/{id}/restore` | admin (`team_access`) | Restore an archived role. |
+| 154 | GET | `/v1/admin/audit-logs` | admin (`audit_log`) | Filter and paginate admin audit logs. |
+| 155 | GET | `/v1/admin/audit-logs/{id}` | admin (`audit_log`) | Read one admin audit log with redacted before/after data. |
+| 156 | GET | `/v1/admin/messages/threads` | admin (`admin_messages`) | List existing admin message threads with shared unread counts. |
+| 157 | POST | `/v1/admin/messages/threads/seen` | admin (`admin_messages`) | Mark admin-target messages in a thread seen. |
 
-Endpoint numbers 94–102 were appended to preserve every existing endpoint id. Endpoint 103 is the public legal-document read. Endpoints 104–110 are the onboarding-improvement additions. Endpoint 111 is the class-subject master read. Endpoints 112–120 are the school onboarding and verification additions. Endpoints 121–125 are the admin master-data and filter additions. Endpoint 126 resolves one PIN; endpoint 127 lists a district's PINs. The auth group is 16 operations, the profile/master-data/terms/legal/onboarding group is 44, and the contract total is 127.
+Endpoint numbers 94–102 were appended to preserve every existing endpoint id. Endpoint 103 is the public legal-document read. Endpoints 104–110 are the onboarding-improvement additions. Endpoint 111 is the class-subject master read. Endpoints 112–120 are the school onboarding and verification additions. Endpoints 121–125 are the admin master-data and filter additions. Endpoint 126 resolves one PIN; endpoint 127 lists a district's PINs. Endpoint 128 lists requirement-level notes visible to the school. Endpoints 129–132 are the notification-management additions. Endpoints 133–134 are the admin email-delivery-settings additions. Endpoints 135–136 are the public active hiring-type and experience-level master reads. Endpoints 137–138 are the notification-history read-state additions. Endpoints 139–153 are Team & Access members and roles; 154–155 are admin audit log reads; 156–157 are the shared admin message inbox. The auth group is 16 operations, the profile/master-data/terms/legal/onboarding group is 46, the admin RBAC/audit group is 17, and the contract total is 157 ids (156 live).
 
 ## 4. Auth and admin account actions
 
@@ -726,11 +795,23 @@ It writes one `user_consents` row for the current terms document and one for the
 
 **Role:** authenticated, any role. **Endpoint:** 2.
 
-**Success:** `200` with the User/session projection in §2.8. `profile_completed` is read from the caller's teacher or school row; for an admin it is `true` because no profile row exists.
+**Success:** `200` with the User/session projection in §2.8. `profile_completed` is read from the caller's teacher or school row; for an admin it is `true` because no profile row exists. When `role = "admin"`, the projection also includes:
 
-**Errors:** `401 AUTH_INVALID` / `AUTH_EXPIRED`; `403 NO_LOCAL_ACCOUNT`.
+```json
+"admin": {
+  "role_id": "uuid",
+  "role_name": "string",
+  "role_key": "owner | admin | null",
+  "is_owner": false,
+  "permissions": ["dashboard", "teachers_pending"],
+  "capabilities": ["team_access", "audit_log"],
+  "must_change_password": false
+}
+```
 
-**Notes:** cheap replacement for a separate `/v1/auth/me`. It reads no request body and writes nothing.
+**Errors:** `401 AUTH_INVALID` / `AUTH_EXPIRED`; `403 NO_LOCAL_ACCOUNT`; `403 ACCOUNT_SUSPENDED` for a suspended admin; `401 AUTH_INVALID` for a revoked, archived-role or stale-`av` admin token. 4.2 is one of the two routes allowed while `must_change_password = true`.
+
+**Notes:** cheap replacement for a separate `/v1/auth/me`. It reads no request body and writes nothing. For admins, `permissions` is the effective sorted allowlist and `capabilities` contains only the fixed capabilities granted by the built-in Owner or Admin role.
 
 ### 4.3 `POST /v1/auth/verify-mobile` - verify the WhatsApp OTP
 
@@ -768,19 +849,22 @@ It writes one `user_consents` row for the current terms document and one for the
 
 ### 4.5 `POST /v1/admin/invites` - invite an admin
 
-**Role:** admin. **Endpoint:** 5.
+**Role:** admin with the fixed `team_access` capability. **Endpoint:** 5.
 
 | Field | Type | Required | Rule |
 | --- | --- | --- | --- |
 | `email` | string | yes | Valid email; normalised to lowercase; no existing user. |
+| `full_name` | string | yes | 1-200 trimmed characters. |
+| `mobile` | string | yes | Valid unique Indian mobile number. |
+| `admin_role_id` | uuid | yes | Must reference an active role the caller may assign; Admin cannot assign Owner. |
 
-**Action:** creates the local `users` row with `role = 'admin'`, `account_status = 'inactive'`, `password_hash = NULL` and `email_verified_at = NULL`. It creates a single-use `auth_tokens` row of kind `admin_invite` (7-day expiry) and enqueues `auth_admin_invite` through the notification outbox. There is no admin profile table and no password in the invite request.
+**Action:** creates the local `users` row with `role = 'admin'`, `account_status = 'inactive'`, `member_status = 'invited'`, the selected `admin_role_id`, `password_hash = NULL` and `email_verified_at = NULL`. It creates a single-use `auth_tokens` row of kind `admin_invite` (7-day expiry) and enqueues `auth_admin_invite` through the notification outbox. There is no admin profile table and no password in the invite request.
 
-**Success:** `201` with `{ user_id, email, role: "admin", account_status: "inactive", invite_expires_at }`.
+**Success:** `201` with `{ user_id, email, role: "admin", account_status: "inactive", full_name, mobile, admin_role_id, invite_expires_at }`.
 
-**Errors:** `400 VALIDATION_ERROR`; `409 ALREADY_EXISTS`.
+**Errors:** `400 VALIDATION_ERROR`; `403 FORBIDDEN`; `409 ALREADY_EXISTS`.
 
-**Notes:** admin is invite-only. This is the normal HTTP path that creates an admin. The first admin is provisioned by the one-time operator bootstrap described in `docs/TECHNOLOGY.md` §11.7; it is not an HTTP route. Invite emails are asynchronous; a failed email never rolls back the admin row.
+**Notes:** this compatibility route is equivalent to 7.15 `POST /v1/admin/team/members` with `mode = "invite"`. Admin is invite-only or direct-created through Team & Access; 4.1 never creates an admin. The first admin is provisioned by the one-time operator bootstrap or `ADMIN_OWNER_EMAIL` promotion described in `docs/TECHNOLOGY.md` §11.7; it is not an HTTP route. Invite emails are asynchronous; a failed email never rolls back the admin row.
 
 ### 4.6 `POST /v1/admin/users/{id}/ban` - ban or unban a teacher
 
@@ -823,9 +907,9 @@ It writes one `user_consents` row for the current terms document and one for the
 
 The response sets `Set-Cookie: rbm_refresh=<opaque>; HttpOnly; Secure; SameSite=Lax; Path=/v1/auth; Max-Age=2592000`.
 
-**Errors:** `400 VALIDATION_ERROR`; `401 INVALID_CREDENTIALS` for an unknown email or wrong password (one generic response); `403 EMAIL_NOT_VERIFIED`; `403 ACCOUNT_SUSPENDED`; `429 ACCOUNT_LOCKED` after five failures in 15 minutes, with `Retry-After`; `429 RATE_LIMITED`.
+**Errors:** `400 VALIDATION_ERROR`; `401 INVALID_CREDENTIALS` for an unknown email or wrong password (one generic response); `403 EMAIL_NOT_VERIFIED`; `403 ACCOUNT_SUSPENDED` (including suspended or revoked admins); `429 ACCOUNT_LOCKED` after five failures in 15 minutes, with `Retry-After`; `429 RATE_LIMITED`.
 
-**Notes:** login is email + password only. WhatsApp OTP is not a login channel. The refresh cookie is accepted only by the auth endpoints. All cookie-bearing auth endpoints require an `Origin` header on the configured web-origin allowlist; CORS never uses `*` with credentials. The access token is held in memory, not `localStorage`.
+**Notes:** login is email + password only. WhatsApp OTP is not a login channel. An admin login returns the same session shape; the admin access projection and `must_change_password` flag are read from 4.2. Admin access tokens carry `av = users.access_version`. The refresh cookie is accepted only by the auth endpoints. All cookie-bearing auth endpoints require an `Origin` header on the configured web-origin allowlist; CORS never uses `*` with credentials. The access token is held in memory, not `localStorage`.
 
 ### 4.8 `POST /v1/auth/refresh` - rotate the session
 
@@ -925,9 +1009,9 @@ The response sets `Set-Cookie: rbm_refresh=<opaque>; HttpOnly; Secure; SameSite=
 | `current_password` | string | yes | Never echoed or logged. |
 | `new_password` | string | yes | 8-128 characters; different from the current password. |
 
-**Success:** `200` with `{ password_changed: true }`. Sets the new hash, revokes every session, clears the refresh cookie and requires a fresh sign-in.
+**Success:** `200` with `{ password_changed: true }`. Sets the new hash, revokes every session, clears the refresh cookie and requires a fresh sign-in. For an admin it also clears `must_change_password` and increments `access_version`, invalidating all earlier admin tokens; the password change is audited as `auth.password_changed`.
 
-**Errors:** `400 VALIDATION_ERROR`; `401 INVALID_CREDENTIALS` when the current password is wrong.
+**Errors:** `400 VALIDATION_ERROR`; `401 INVALID_CREDENTIALS` when the current password is wrong; `403 PASSWORD_CHANGE_REQUIRED` does not block this route.
 
 ### 4.15 `POST /v1/auth/invite/accept` - accept an admin invite
 
@@ -937,14 +1021,16 @@ The response sets `Set-Cookie: rbm_refresh=<opaque>; HttpOnly; Secure; SameSite=
 | --- | --- | --- | --- |
 | `token` | string | yes | Opaque single-use token from the admin invite email. |
 | `password` | string | yes | 8-128 characters; validated like register. |
+| `full_name` | string | yes for new invites | 1-200 trimmed characters. |
+| `mobile` | string | yes for new invites | Valid unique Indian mobile number. |
 
-**Success:** `200` with `{ user_id, email, role: "admin", account_status: "active" }`. Sets the Argon2id hash, marks the invite token used, sets `email_verified_at` and activates the admin. The client then signs in through 4.7.
+**Success:** `200` with `{ user_id, email, role: "admin", account_status: "active" }`. Sets the Argon2id hash, marks the invite token used, sets `email_verified_at`, stores the verified profile fields, sets `member_status = "active"` and activates the admin. It also increments `access_version` so earlier tokens stay invalid. The client then signs in through 4.7.
 
-**Errors:** `400 AUTH_TOKEN_INVALID`; `400 AUTH_TOKEN_EXPIRED` after 7 days; `400 VALIDATION_ERROR`.
+**Errors:** `400 AUTH_TOKEN_INVALID`; `400 AUTH_TOKEN_EXPIRED` after 7 days; `400 VALIDATION_ERROR` (including a duplicate mobile field issue); `409 ALREADY_EXISTS` on a concurrent mobile collision; `409 ROLE_ARCHIVED` when the assigned role is archived.
 
 ### 4.16 Session transport
 
-- Access token: HS256 JWT, issuer `rbm-api`, audience `rbm-web`, 15-minute expiry, `sub` = `users.id`.
+- Access token: HS256 JWT, issuer `rbm-api`, audience `rbm-web`, 15-minute expiry, `sub` = `users.id`. For admins only, the token also carries `av = users.access_version`; a missing or mismatched `av` returns `401 AUTH_INVALID`.
 - Refresh token: 32 random bytes, base64url; store only `sha256(token)`; 30-day family lifetime.
 - Cookie: `rbm_refresh`, `HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/v1/auth`, no `Domain` attribute.
 - CORS: allow only the configured web origins, with credentials. No `*`.
@@ -1223,17 +1309,33 @@ Until a teacher submits 5.7 (`submitted_for_review_at` set) or a school submits 
 
 **Errors:** `401 AUTH_INVALID` / `AUTH_EXPIRED`; `403 NO_LOCAL_ACCOUNT`.
 
+### 5.14c `GET /v1/master/hiring-types` — hiring types
+
+**Role:** any authenticated role. **Endpoint:** 135.
+
+**Success:** `200` with `data: { items: [{ id, name }] }`. Returns active hiring types only, ordered by `display_order` then `name`. Seed defaults are `Full time`, `Part time`, `Contract` and `Visiting`.
+
+**Errors:** `401 AUTH_INVALID` / `AUTH_EXPIRED`; `403 NO_LOCAL_ACCOUNT`.
+
+### 5.14d `GET /v1/master/experience-levels` — experience levels
+
+**Role:** any authenticated role. **Endpoint:** 136.
+
+**Success:** `200` with `data: { items: [{ id, name }] }`. Returns active experience levels only, ordered by `display_order` then `name`. Seed defaults are `Fresher (less than 1 year)` (0 months), `1–2 years` (12), `2–3 years` (24), `3–4 years` (36), `4–5 years` (48) and `5+ years` (60). Active configured levels each have a non-null `min_months`; the next higher configured `min_months` is the exclusive upper boundary and the highest band is unbounded.
+
+**Errors:** `401 AUTH_INVALID` / `AUTH_EXPIRED`; `403 NO_LOCAL_ACCOUNT`.
+
 ### 5.15a `GET /v1/admin/master` — list all master data
 
 **Role:** admin. **Endpoint:** 123.
 
-**Success:** `200` with `data: { boards, school_types, states, districts, subjects, classes, qualifications, class_subjects }`. Each reference item is `{ id, name, is_active, display_order }`, plus `state_id` for districts and `category` for qualifications. Inactive rows are included for administration.
+**Success:** `200` with `data: { boards, school_types, hiring_types, experience_levels, states, districts, subjects, classes, qualifications, class_subjects }`. Each reference item is `{ id, name, is_active, display_order }`, plus nullable `min_months` for experience levels, `state_id` for districts, `is_launched` for districts and `category` for qualifications. Inactive rows are included for administration.
 
 **Errors:** `401 AUTH_INVALID` / `AUTH_EXPIRED`; `403 NO_LOCAL_ACCOUNT`; `403 FORBIDDEN` for a non-admin.
 
 ### 5.15b `GET /v1/admin/master/{type}` — filtered, paginated master list
 
-**Role:** admin. **Endpoint:** 124. `{type}` is `board`, `school_type`, `state`, `district`, `subject`, `class` or `qualification`.
+**Role:** admin. **Endpoint:** 124. `{type}` is `board`, `school_type`, `hiring_type`, `experience_level`, `state`, `district`, `subject`, `class` or `qualification`.
 
 **Query:** `q` (trimmed, case-insensitive name contains, max 100); `status` = `all` (default) / `active` / `inactive`; `page` (default 1); `page_size` (default 50, max 100). `district` adds `state_id` (uuid). `qualification` adds `category` (trimmed, case-insensitive exact match, max 100).
 
@@ -1247,12 +1349,14 @@ Until a teacher submits 5.7 (`submitted_for_review_at` set) or a school submits 
 
 ### 5.15 `POST /v1/admin/master/{type}` — create master data
 
-**Role:** admin. **Endpoint:** 21. `{type}` is `board`, `school_type`, `state`, `district`, `subject`, `class` or `qualification`.
+**Role:** admin. **Endpoint:** 21. `{type}` is `board`, `school_type`, `hiring_type`, `experience_level`, `state`, `district`, `subject`, `class` or `qualification`.
 
 | Type | Body |
 | --- | --- |
 | `board` | `{ name, display_order?, is_active? }` |
 | `school_type` | `{ name, display_order?, is_active? }` |
+| `hiring_type` | `{ name, display_order?, is_active? }` |
+| `experience_level` | `{ name, min_months, display_order?, is_active? }` |
 | `state` | `{ name, display_order?, is_active? }` |
 | `district` | `{ state_id, name, display_order?, is_active? }` |
 | `subject` | `{ name, display_order?, is_active? }` |
@@ -1261,19 +1365,19 @@ Until a teacher submits 5.7 (`submitted_for_review_at` set) or a school submits 
 
 **Success:** `201` with the created item.
 
-**Errors:** `400 VALIDATION_ERROR`; `404 NOT_FOUND` for an unknown `state_id`; `409 ALREADY_EXISTS` when the name already exists in that list (case-insensitive).
+**Errors:** `400 VALIDATION_ERROR`; `404 NOT_FOUND` for an unknown `state_id`; `409 ALREADY_EXISTS` when the name already exists in that list (case-insensitive). For `experience_level`, missing `min_months` on create, a value outside 0-1200, or an already-used starting month returns `400 VALIDATION_ERROR` on field `min_months`.
 
-**Notes:** master data is reference data. New rows default `is_active = true` and `display_order = 0`. Names are unique per list in the service. Renaming a board or school type updates the denormalised `schools.board` / `schools.school_type` display cache for attached schools. There is no hard delete; deactivate with 5.16. District, subject, class and qualification rows remain attached to existing records after deactivation.
+**Notes:** master data is reference data. New rows default `is_active = true` and `display_order = 0`. Names are unique per list in the service. Creating an `experience_level` requires `min_months`; each configured starting month is unique and defines the band start in stored `teachers.experience_months`, with the next higher configured start as the exclusive upper bound. Renaming a board or school type updates the denormalised `schools.board` / `schools.school_type` display cache for attached schools. Renaming a hiring type or experience level updates every matching `requirements.hiring_type` / `requirements.experience_required` snapshot in the same transaction. There is no hard delete; deactivate with 5.16. District, subject, class, qualification, hiring-type and experience-level rows remain attached to existing records after deactivation; existing requirements keep their saved option label.
 
 ### 5.16 `PUT /v1/admin/master/{type}/{id}` — update or deactivate master data
 
-**Role:** admin. **Endpoint:** 22. Body is any subset of `{ name, state_id, category, is_active, display_order }`; at least one field must be supplied. `state_id` applies to districts and `category` to qualifications.
+**Role:** admin. **Endpoint:** 22. Body is any subset of `{ name, state_id, category, min_months, is_active, display_order }`; at least one field must be supplied. `state_id` applies to districts, `category` to qualifications and `min_months` to experience levels.
 
 **Success:** `200` with the updated item.
 
-**Errors:** `400 VALIDATION_ERROR`; `404 NOT_FOUND`; `409 ALREADY_EXISTS` when the new name collides case-insensitively.
+**Errors:** `400 VALIDATION_ERROR`; `404 NOT_FOUND`; `409 ALREADY_EXISTS` when the new name collides case-insensitively. For `experience_level`, an out-of-range `min_months` (0-1200), a duplicate starting month, or reactivating an unconfigured level without `min_months` returns `400 VALIDATION_ERROR` on `min_months`.
 
-**Notes:** set `is_active = false` to hide a row from the public master reads and from new selections without detaching it from existing schools, teachers or requirements. Renaming a board or school type cascades the display cache as in 5.15.
+**Notes:** set `is_active = false` to hide a row from the public master reads and from new selections without detaching it from existing schools, teachers or requirements. Renaming a board or school type cascades the display cache as in 5.15; renaming a hiring type or experience level updates the matching requirement snapshots. Deactivating a hiring type or experience level does not change any requirement. An inactive legacy experience level with null `min_months` may be renamed or reordered while remaining inactive; reactivating it requires a starting month. Deactivation retains `min_months` on the row, so a future reactivation must still satisfy unique starting months.
 
 ### 5.17 `DELETE /v1/admin/master/{type}/{id}` — reserved, not implemented
 
@@ -1594,8 +1698,8 @@ There is no commission or payout guard on the school side: the school is never c
 | `number_of_teachers` | integer | yes | `> 0`. |
 | `salary_min` | number | yes | INR; `> 0`. |
 | `salary_max` | number | no | INR; `>= salary_min` when present. |
-| `experience_required` | string | no | Free text. |
-| `hiring_type` | string | no | Free text. |
+| `experience_required` | string | yes | Must match an active `experience_levels.name` (max 200). |
+| `hiring_type` | string | yes | Must match an active `hiring_types.name` (max 100). |
 | `extra_notes` | string | no | Free text. |
 | `status` | string | no | `draft` or `open`; defaults to `draft`. `open` requires an approved, unblocked school. |
 
@@ -1605,7 +1709,7 @@ There is no commission or payout guard on the school side: the school is never c
 
 **Writes:** `requirements` with `school_id` from the token, `district_id` derived from `pincode`, and `source_count = 0`. A `draft` row is owner-only and does not enqueue an admin notification. An `open` row enqueues `admin_new_requirement` to admins.
 
-**Notes:** on `onboarding_version = 2`, a pending or rejected school may create and edit drafts but cannot publish until 7.9 approves it. The posting location can differ from the school profile (multi-campus); `pincode` derives and locks `district_id` (change PIN to change district). A draft is absent from every admin list and detail response; it becomes admin-visible only when 6.5 publishes it to `open`. The database permits null core fields and nonsensical amounts (S-05/S-32); the service must enforce the table above. `{{salary}}` in templates renders `"Rs salary_min - salary_max"`, or just `salary_min` when there is no max.
+**Notes:** on `onboarding_version = 2`, a pending or rejected school may create and edit drafts but cannot publish until 7.9 approves it. Both `experience_required` and `hiring_type` are required and must name active admin-managed options; missing values return `400 VALIDATION_ERROR` for both fields (`Choose an experience level.`, `Choose a hiring type.`), and unknown or inactive options return field issues `Choose an experience level from the list.` / `Choose a hiring type from the list.`. The posting location can differ from the school profile (multi-campus); `pincode` derives and locks `district_id` (change PIN to change district). A draft is absent from every admin list and detail response; it becomes admin-visible only when 6.5 publishes it to `open`. The database permits null core fields and nonsensical amounts (S-05/S-32); the service must enforce the table above. `{{salary}}` in templates renders `"Rs salary_min - salary_max"`, or just `salary_min` when there is no max.
 
 ### 6.2 `GET /v1/requirements` — list requirements
 
@@ -1633,13 +1737,13 @@ There is no commission or payout guard on the school side: the school is never c
 
 **Role:** school (own `draft` or `open`) or admin (`open`/`on_hold`). **Endpoint:** 33.
 
-**Body:** the same fields as 6.1 except `status`. This is a full replacement of the editable requirement; omitted optional fields become `NULL`. `pincode` is required and resolves/locks `district_id` (a client-sent `district_id` is ignored). Status changes use 6.5.
+**Body:** the same fields as 6.1 except `status`, including required `experience_required` and `hiring_type`. This is a full replacement of the editable requirement; omitted optional fields become `NULL`. `pincode` is required and resolves/locks `district_id` (a client-sent `district_id` is ignored). Status changes use 6.5.
 
 **Success:** `200` with the updated Requirement projection.
 
 **Errors:** `400 VALIDATION_ERROR` (including unknown/malformed PIN); `403 FORBIDDEN` for a role outside school/admin; `404 NOT_FOUND` when the requirement does not exist, belongs to another school, or is a draft viewed by an admin; `409 REQUIREMENT_CLOSED` when the requirement is closed; `409 SCHOOL_BLOCKED` for a school write while blocked; `409 SCHOOL_NOT_VERIFIED` when a school edits a published requirement without approval; `409 DISTRICT_NOT_LAUNCHED` when an open requirement is moved to a district with `is_launched = false`.
 
-**Notes:** a school may update its own draft while pending or rejected, and its own open requirement only while approved. An admin may update an `open` or `on_hold` requirement, but not a closed or draft one. Changing subject, class or PIN/district does not rewrite existing pipeline rows. `requirements.updated_at` is set by the service; v9 has no per-change actor or timestamp (S-29).
+**Notes:** a school may update its own draft while pending or rejected, and its own open requirement only while approved. An admin may update an `open` or `on_hold` requirement, but not a closed or draft one. Both option fields must be present; a changed value must match an active hiring type or experience level, while an unchanged saved value is allowed even after that master option is deactivated. Request edits, including changing subject, class or PIN/district, never rewrite existing pipeline rows. `requirements.updated_at` is set by the service; v9 has no per-change actor or timestamp (S-29).
 
 ### 6.5 `PATCH /v1/requirements/{id}/status` — close, hold or reopen
 
@@ -1661,14 +1765,16 @@ There is no commission or payout guard on the school side: the school is never c
 
 **Role:** admin. **Endpoint:** 35.
 
-**Filters:** `name`, `mobile`, `state_id`, `district_id`, `home_pincode`, `subject_id`, `class_id`, `status`, `approved`, `approval_status`, `submitted_before`, `sort`, `page`, `limit`.
+**Filters:** `name`, `mobile`, `state_id`, `district_id`, `district_ids`, `home_pincode`, `subject_id`, `class_id`, `experience_level_id`, `status`, `approved`, `approval_status`, `submitted_before`, `sort`, `page`, `limit`.
 
 - `name` is a case-insensitive partial match on `teachers.full_name`.
 - `mobile` is a partial or exact match on the normalised mobile.
 - `state_id` matches the state of any district in the teacher's commute mappings.
 - `district_id` matches the teacher's commute mappings.
+- `district_ids` accepts repeated query parameters (`district_ids=<uuid>&district_ids=<uuid>`), 1-100 unique district UUIDs. When combined with `state_id`, the district and state conditions must match the same commute-mapping row, so only districts in that state match. When both `district_ids` and `district_id` are supplied, `district_ids` is used.
 - `home_pincode` matches the teacher's saved home PIN (`teachers.home_pincode`); teachers without a home PIN are excluded when it is supplied.
 - `subject_id` and `class_id` match the teacher's mappings. When both are supplied, the filter requires one exact `teacher_class_subjects` pair; when only one is supplied, it matches that subject or class independently.
+- `experience_level_id` matches an active `experience_levels` row with a configured `min_months`. It selects teachers whose stored `teachers.experience_months` is at least that starting month and below the next higher configured starting month (the highest configured band has no upper bound). Teachers with null `experience_months` are excluded. Inactive, unconfigured or unknown ids return `400 VALIDATION_ERROR` on `experience_level_id`.
 - `status` filters `teachers.account_status` (`inactive`, `active`, `suspended`).
 - `approved` is a boolean shorthand for `teachers.approval_status = 'approved'`. If both `status` and `approved` are supplied, both apply.
 - `approval_status` filters the exact review state (`draft`, `pending`, `approved`, `rejected`) and is the server-side pending-queue filter.
@@ -1677,7 +1783,7 @@ There is no commission or payout guard on the school side: the school is never c
 
 **Success:** `200` with the list envelope; `items` are Teacher summaries, including `contact`, `submitted_for_review_at`, `rejection_reason` and `current_step`.
 
-**Errors:** `401 AUTH_INVALID` / `AUTH_EXPIRED`; `403 NO_LOCAL_ACCOUNT`; `403 FORBIDDEN` for a non-admin.
+**Errors:** `400 VALIDATION_ERROR` for malformed UUIDs, more than 100/duplicate `district_ids`, invalid pagination or an inactive/unconfigured/unknown `experience_level_id`; `401 AUTH_INVALID` / `AUTH_EXPIRED`; `403 NO_LOCAL_ACCOUNT`; `403 FORBIDDEN` for a non-admin.
 
 **Notes:** soft-deleted teachers are excluded from the list. The pool is admin-only; there is no teacher-facing browse-all-teachers endpoint. Unapproved teachers are visible to admins but not requestable.
 
@@ -1870,6 +1976,43 @@ There is no commission or payout guard on the school side: the school is never c
 
 **Notes:** counts are computed from `onboarding_events` and current teacher state. No PII is returned. A step's `started` count is the distinct teachers with a `step_viewed` event or that step's completion event, so a server-recorded save without a client view still counts; `completed` is the distinct teachers with the step's completion event. `conversion_rate` is a number from 0 to 1 or `null` when the denominator is zero; the client must not fabricate a percentage when it is `null`.
 
+### 7.15 Admin Team & Access - members and roles
+
+All routes in this subsection require an authenticated admin with the fixed `team_access` capability. A custom role never has that capability. All reads and writes are audited where state changes; writes fail with standard validation, guard and state codes.
+
+**Shared member projection (`AdminTeamMember`):** `user_id`, `email`, `full_name` (nullable), `mobile` (nullable), `whatsapp_verified`, `member_status` (`invited | active | suspended | revoked`), `profile_complete` (full name and mobile present), `must_change_password`, `role: { id, name, builtin_key }`, `invite_expires_at` (nullable), `last_login_at` (nullable), `created_at`.
+
+**Shared role projection (`AdminRole`):** `id`, `name`, `description`, `builtin_key` (`owner | admin | null`), `is_archived`, sorted `permissions` (18-key allowlist), `capabilities` (`team_access`, `audit_log`; built-ins only), `member_count` (all admins assigned to the role, including revoked), `can_edit`, `can_archive`.
+
+#### 7.15.1 Team members
+
+- `GET /v1/admin/team/members` (endpoint 139): query `q` (email/full name/mobile contains), `status`, `role_id`, `page` (default 1), `limit` (1-100, default 50). Success `200` `{ items: AdminTeamMember[], pagination }`, ordered newest first.
+- `POST /v1/admin/team/members` (endpoint 140): body `{ mode: "invite" | "direct", email, full_name, mobile, admin_role_id, temporary_password? }`. Invite mode forbids `temporary_password` and returns `201` `{ member, invite_expires_at }` after enqueueing `auth_admin_invite`; direct mode requires `temporary_password` and returns `201` `{ member, temporary_password }` with an active member that must change password. Both return `400 VALIDATION_ERROR`, `403 FORBIDDEN` (including assigning Owner as non-Owner), `409 ALREADY_EXISTS` (email or mobile), `409 ROLE_ARCHIVED`. Direct creation sends no email.
+- `GET /v1/admin/team/members/{id}` (endpoint 141): returns one `AdminTeamMember`; unknown/non-admin id is `404 NOT_FOUND`.
+- `PATCH /v1/admin/team/members/{id}` (endpoint 142): body accepts `full_name?`, `mobile?`, `admin_role_id?`; at least one required. Email is immutable. Changing role obeys Owner assignment and last-Owner guards and bumps `access_version`; name/mobile edits apply to the existing profile. Errors `400 VALIDATION_ERROR`, `403 FORBIDDEN`, `404 NOT_FOUND`, `409 ALREADY_EXISTS`, `409 ROLE_ARCHIVED`, `409 LAST_OWNER_REQUIRED`.
+- `POST /v1/admin/team/members/{id}/suspend` (endpoint 143): suspended member gets `member_status = "suspended"`, `account_status = "suspended"` and invalidated sessions. Self suspend is `409 SELF_ACTION_NOT_ALLOWED`; last active Owner is `409 LAST_OWNER_REQUIRED`.
+- `POST /v1/admin/team/members/{id}/reactivate` (endpoint 144): reactivates suspended or revoked member, increments `access_version`. A revoked member still has `must_change_password = true` and the temporary password set at revoke.
+- `POST /v1/admin/team/members/{id}/revoke` (endpoint 145): body `{ admin_role_id, temporary_password }`; sets `member_status = "revoked"`, `revoked_at`, `must_change_password = true`, assigned role and invalidates sessions. Self/last-owner rules apply; Admin cannot revoke an Owner.
+- `POST /v1/admin/team/members/{id}/reset-password` (endpoint 146): body `{ temporary_password }`; sets temporary password, sets `must_change_password = true`, increments `access_version` and revokes sessions. Returns `{ user_id, password_reset: true }`.
+- `POST /v1/admin/team/members/{id}/resend-invite` (endpoint 147): only `member_status = "invited"`; rotates the single-use `admin_invite` token/expiry and enqueues a fresh invite. Returns `{ member, invite_sent: true, invite_expires_at }`. Non-invited targets `409 INVALID_MEMBER_TRANSITION`; archived role `409 ROLE_ARCHIVED`.
+- `DELETE /v1/admin/team/members/{id}/invite` (endpoint 148): cancels a pending invite, deletes the unaccepted admin user and its pending notification rows to free email/mobile; success `204` with no body. Non-invited targets `409 INVALID_MEMBER_TRANSITION`; unknown member `404 NOT_FOUND`.
+
+#### 7.15.2 Roles
+
+- `GET /v1/admin/roles` (endpoint 149): returns `{ items: AdminRole[], permission_catalog: { pages: [{ key, label }], fixed_capabilities: [{ key, label }] } }`. The catalog is the shared 18-page list plus `team_access` and `audit_log`; archived custom roles remain listed.
+- `POST /v1/admin/roles` (endpoint 150): body `{ name, description?, permissions }`; name trimmed 2-80, unique case-insensitive (`409 ROLE_NAME_EXISTS`), at least one unique page permission (`400 VALIDATION_ERROR`). Returns `201` `AdminRole`. Fixed capabilities are never accepted in `permissions`.
+- `PATCH /v1/admin/roles/{id}` (endpoint 151): body `{ name?, description?, permissions? }`, at least one field. Built-in Owner is immutable; built-in Admin name/description cannot change and only Owner may edit its permissions; custom roles editable, archived roles cannot be edited (`409 ROLE_ARCHIVED`). Permission changes bump `access_version` for members of that role and are audited. Errors `400`, `403`, `404`, `409 ROLE_NAME_EXISTS`, `409 ROLE_ARCHIVED`.
+- `POST /v1/admin/roles/{id}/archive` (endpoint 152): built-in roles `403 FORBIDDEN`; custom role with any assigned admin, including revoked, `409 ROLE_IN_USE`; otherwise sets `is_archived = true` and returns `AdminRole`.
+- `POST /v1/admin/roles/{id}/restore` (endpoint 153): restores an archived role and returns `AdminRole`.
+
+### 7.16 Admin Audit Log
+
+Both routes require an authenticated admin with the fixed `audit_log` capability (Owner or built-in Admin). There are no create/update/delete audit routes.
+
+- `GET /v1/admin/audit-logs` (endpoint 154): query `q`, `category`, `action`, `actor_user_id`, `entity_type`, `entity_id`, `date_from`, `date_to`, `page` (default 1), `limit` (1-100, default 50). Returns `200` `{ items: AdminAuditLogSummary[], pagination }` newest first.
+- `GET /v1/admin/audit-logs/{id}` (endpoint 155): returns `AdminAuditLogDetail`: `{ id, actor: { user_id, full_name, email }, action, category, entity_type, entity_id, summary, before_data, after_data, ip_address, user_agent, request_id, created_at }`. Sensitive data is redacted; `before_data`/`after_data` may be `null`. `404 NOT_FOUND` for unknown or malformed ids.
+- Categories: `team`, `roles`, `security`, `teachers`, `schools`, `requirements`, `pipeline`, `commissions`, `invoices`, `master_data`, `terms`, `templates`, `notifications`, `messages`, `whatsapp`, `other`. Rows are retained for 2 years and purged by the daily job.
+
 ## 8. Requests, messaging and pipeline
 
 Status flow:
@@ -1890,7 +2033,7 @@ The school scope rule is absolute on every `/v1/school/*` route:
 
 `reason_source` is always derived from the authenticated caller's role (`teacher`, `school`, `admin`), never accepted from the body.
 
-`stage_history` is synthesised from the surviving timestamps (`created_at`, `responded_at`, `rejected_at`, `interview_date`/`interview_time`, `joined_on`). v9 has no pipeline transition table and `requirement_teachers` has no `updated_at` (S-30), so this is not a complete audit trail. Do not claim otherwise.
+`stage_history` is synthesised from the surviving timestamps (`created_at`, `responded_at`, `rejected_at`, `interview_date`/`interview_time`, `joined_on`). The v9 baseline has no pipeline transition table and `requirement_teachers` has no `updated_at` (S-30); `pipeline_status_history` records admin 8.22 resync changes only. Neither `stage_history` nor `status_history` is a complete audit trail. `status_history` is exposed on admin request cards newest-first.
 
 ### 8.1 `POST /v1/admin/requests` — send a teacher to a requirement
 
@@ -1902,13 +2045,13 @@ The school scope rule is absolute on every `/v1/school/*` route:
 | `teacher_id` | uuid | yes | Must exist and be approved. |
 | `personal_note` | string | no | Rendered into `teacher_new_request`; max 1,000 characters. |
 
-**Guards, in order:** school `approval_status = 'approved'` (`409 SCHOOL_NOT_VERIFIED`); teacher `approval_status = 'approved'` (`409 TEACHER_NOT_APPROVED`); teacher not soft-deleted (`409 TEACHER_DELETED`); current agreement accepted (`409 AGREEMENT_REQUIRED`); requirement `status = 'open'` (`409 REQUIREMENT_CLOSED`); no live row for this `(requirement, teacher)` pair (`409 ALREADY_REQUESTED`). These gates run before body validation, so a refused send creates no row, mints no short code and increments no counter.
+**Guards, in order:** school `approval_status = 'approved'` (`409 SCHOOL_NOT_VERIFIED`); teacher `approval_status = 'approved'` (`409 TEACHER_NOT_APPROVED`); teacher not soft-deleted (`409 TEACHER_DELETED`); current agreement accepted (`409 AGREEMENT_REQUIRED`); requirement `status = 'open'` (`409 REQUIREMENT_CLOSED`); no existing row for this `(requirement, teacher)` pair, regardless of status (`409 ALREADY_REQUESTED`). These gates run before body validation, so a refused send creates no row, mints no short code, increments no counter and enqueues no notification.
 
 **Action:** creates `requirement_teachers` directly in `status = 'sent'`, sets `expires_at = now() + 48h`, increments `requirements.source_count`, and generates a unique six-character `short_code` from the unambiguous alphabet (no `O/0`, `I/1`, `S/5`). Delivering the request is the send; there is no separate delivery step.
 
-**Re-source:** if a row already exists and is `rejected` or `expired`, reuse it: clear `response`, `responded_at`, `reason`, `reason_source`, `rejected_at` and `expires_at`, set `status = 'sent'`, set a fresh `expires_at` and a fresh `short_code`, increment `source_count`, and send a new `teacher_new_request`. A row that reached `joined` is never reused; mark the departure through 9.15, then send a replacement through 8.1. There is no auto-source.
+**No re-source of an existing teacher:** a row exists for at most one send per `(requirement, teacher)` pair, regardless of status. A `rejected`, `expired`, `joined` or any other existing row is never reused, updated or re-sent; 8.1 returns `409 ALREADY_REQUESTED`. To replace a candidate, record departure through 9.15 when the old row is `joined` and send a different approved teacher who has no existing row for the requirement. There is no auto-source.
 
-**Success:** `201` with `{ id, status: "sent", short_code, expires_at }` for a new row; `200` with the same shape for a re-sourced row.
+**Success:** `201` with `{ id, status: "sent", short_code, expires_at }`.
 
 **Errors:** `400 VALIDATION_ERROR`; `403 FORBIDDEN`; `404 NOT_FOUND`; `409 SCHOOL_NOT_VERIFIED`; `409 TEACHER_NOT_APPROVED`; `409 TEACHER_DELETED`; `409 AGREEMENT_REQUIRED`; `409 REQUIREMENT_CLOSED`; `409 ALREADY_REQUESTED`.
 
@@ -1922,7 +2065,7 @@ The school scope rule is absolute on every `/v1/school/*` route:
 
 **Filters:** `status`, `requirement_id`, `teacher_id`, `date_from`, `date_to`, `page`, `limit`. The date range filters `created_at`.
 
-**Success:** `200` with the list envelope; `items` are Pipeline cards. The admin view may include the school and teacher identities.
+**Success:** `200` with the list envelope; `items` are Pipeline cards. The admin view may include the school and teacher identities. Admin request cards include nullable `interview_notes` and `interview_feedback` and persisted newest-first `status_history` (`{ previous_status, new_status, changed_by, created_at }`) alongside synthesised `stage_history`.
 
 **Errors:** `401 AUTH_INVALID` / `AUTH_EXPIRED`; `403 NO_LOCAL_ACCOUNT`; `403 FORBIDDEN` for a non-admin.
 
@@ -1984,7 +2127,7 @@ The school scope rule is absolute on every `/v1/school/*` route:
 
 **Errors:** `400 VALIDATION_ERROR`; `404 NOT_FOUND`; `409 INVALID_STAGE_TRANSITION` when the request is not `sent` (already answered or expired).
 
-**Notes:** the WhatsApp inbound path (§10.6) applies the same service logic. A response is ungated by school approval: a teacher already holding a live request must not meet `SCHOOL_NOT_VERIFIED` mid-flow. The source sentence that says this response notifies the school conflicts with the pre-send invisibility rule in §8; this contract notifies the admin only at this stage and notifies the school at 8.12. The conflict is recorded in §16.1.
+**Notes:** the WhatsApp inbound path (§10.6) applies the same service logic. A response is ungated by school approval: a teacher already holding a live request must not meet `SCHOOL_NOT_VERIFIED` mid-flow. The source sentence that says this response notifies the school conflicts with the pre-send invisibility rule; this contract notifies the admin only at 8.5. The school is notified only when the teacher accepts or declines a scheduled interview at 8.6, by which point the candidate is in the shared stage set. The conflict is recorded in §16.1.
 
 ### 8.6 `POST /v1/teacher/requests/{id}/interview-response` — accept or decline the interview
 
@@ -1994,7 +2137,7 @@ The school scope rule is absolute on every `/v1/school/*` route:
 | --- | --- | --- | --- |
 | `accept` | boolean | yes | `true` confirms; `false` declines. |
 
-**Action:** `accept = true` confirms the interview; `interview_status` stays `scheduled`, and the school and admin are notified. `accept = false` sets `status = 'rejected'`, `reason = 'declined interview'`, `reason_source = 'teacher'`, `rejected_at = now()`; no strike. The school is a valid notifier here because the candidate is already in the shared stage set.
+**Action:** `accept = true` confirms the interview; `interview_status` stays `scheduled`. `accept = false` sets `status = 'rejected'`, `reason = 'declined interview'`, `reason_source = 'teacher'`, `rejected_at = now()`; no strike. In both cases one `school_interview_response` is enqueued to the school user on email and in-app with `entity_ref = <requirement_teacher_id>:interview:<accepted|declined>`. A repeated identical response is idempotent; a later opposite response creates distinct rows. The school is a valid recipient here because the candidate is already in the shared stage set. Admin notification is not part of 8.6. Email is skipped when the school user has no email address; the in-app row is unconditional.
 
 **Success:** `200` with the updated Teacher request projection.
 
@@ -2012,7 +2155,7 @@ The school scope rule is absolute on every `/v1/school/*` route:
 
 ### 8.8 `POST /v1/admin/messages` — send a message
 
-**Role:** admin. **Endpoint:** 53.
+**Role:** admin with the `admin_messages` page permission. **Endpoint:** 53.
 
 | Field | Type | Required | Rule |
 | --- | --- | --- | --- |
@@ -2029,7 +2172,7 @@ The school scope rule is absolute on every `/v1/school/*` route:
 
 ### 8.9 `GET /v1/admin/messages` — read a thread
 
-**Role:** admin. **Endpoint:** 54.
+**Role:** admin with the `admin_messages` page permission. **Endpoint:** 54.
 
 **Query:** `requirement_id` required; `requirement_teacher_id` optional.
 
@@ -2053,15 +2196,25 @@ The school scope rule is absolute on every `/v1/school/*` route:
 
 **Notes:** this is a write, so a blocked school is refused. Omitting `requirement_teacher_id` writes a requirement-level note.
 
+### 8.10a `GET /v1/school/requirements/{id}/messages` - own requirement-level notes
+
+**Role:** school. **Endpoint:** 128.
+
+**Success:** `200` with `data: { items: Message[] }`, newest last. Returns the caller's own requirement's requirement-level messages (`requirement_teacher_id IS NULL`) visible to the school: those addressed to `school` plus those authored by the school itself. Candidate thread messages are excluded; read those from 8.13/8.14.
+
+**Errors:** `400 VALIDATION_ERROR`; `403 FORBIDDEN`; `404 NOT_FOUND` when the requirement is not the caller's; `409 ONBOARDING_INCOMPLETE` until school onboarding is submitted.
+
+**Notes:** read, so a blocked school keeps access. A school-authored requirement-level note addressed to a teacher remains visible here even though no teacher can read it because it has no candidate thread.
+
 ### 8.11 `PATCH /v1/messages/{id}/seen` — mark a message seen
 
 **Role:** teacher, school or admin. **Endpoint:** 56.
 
 **Success:** `200` with the updated Message projection. A repeat with an existing `seen_at` returns the same row idempotently.
 
-**Errors:** `404 NOT_FOUND` when the caller cannot read the thread; `409 SCHOOL_BLOCKED` for a school caller whose school is blocked.
+**Errors:** `404 NOT_FOUND` when the caller cannot read the thread; `409 SCHOOL_BLOCKED` for a school caller whose school is blocked; `403 FORBIDDEN` when an admin lacks the `admin_messages` page permission.
 
-**Notes:** the caller must be the intended audience (`to_role`) and, on a candidate thread, a participant; otherwise return `404` rather than confirming the message exists. A teacher or admin caller is unaffected by a school block. Marking seen is a write for every role, but the block is a school lever, not a per-user one.
+**Notes:** the caller must be the intended audience (`to_role`) and, on a candidate thread, a participant; otherwise return `404` rather than confirming the message exists. A teacher or admin caller is unaffected by a school block. Marking seen is a write for every role, but the block is a school lever, not a per-user one. An admin caller marks only their shared admin audience state: for `to_role = "admin"` messages, `seen_at` is shared across all admins.
 
 ### 8.12 `POST /v1/admin/pipeline/{id}/send_to_school` — share a candidate
 
@@ -2091,11 +2244,12 @@ The school scope rule is absolute on every `/v1/school/*` route:
 
 **Role:** school. **Endpoint:** 59.
 
-**Success:** `200` with `{ candidate, stage_history, interview, messages }`.
+**Success:** `200` with `{ candidate, stage_history, interview, interview_notes, interview_feedback, messages }`.
 
 - `candidate` is the placement profile: name, photo, subjects, classes, districts, experience, salary expectation and verification status.
 - `stage_history` is the synthesised list in §8.
 - `interview` is the interview detail when scheduled.
+- `interview_notes` and `interview_feedback` are the persisted nullable values from 8.17/8.18.
 - `messages` is the candidate thread.
 
 **Errors:** `404 NOT_FOUND` when the requirement is not the caller's or the candidate is outside the shared stage set. The two failures are deliberately indistinguishable.
@@ -2106,7 +2260,7 @@ The school scope rule is absolute on every `/v1/school/*` route:
 
 **Role:** school. **Endpoint:** 60. No body.
 
-**Action:** `sent_to_school -> selected`. The teacher is notified without revealing the school name.
+**Action:** `sent_to_school -> selected`. Enqueues `teacher_selected` (email + in-app only) to the teacher without revealing the school name; `entity_ref = <requirement_teacher_id>`. No WhatsApp row exists for this key.
 
 **Success:** `200` with the Pipeline card.
 
@@ -2138,7 +2292,7 @@ The school scope rule is absolute on every `/v1/school/*` route:
 | `mode` | string | yes | `online` or `offline`. |
 | `notes` | string | no | Free text. |
 
-**Action:** `selected -> interview_scheduled`; sets `interview_date`, `interview_time`, `interview_mode`, `interview_status = 'scheduled'`. Notifies the teacher with `teacher_interview_scheduled`; the school name stays hidden.
+**Action:** `selected -> interview_scheduled`; sets `interview_date`, `interview_time`, `interview_mode`, `interview_status = 'scheduled'` and stores `notes` (or `NULL` when omitted) in `interview_notes`. Notifies the teacher with `teacher_interview_scheduled`; the school name stays hidden.
 
 **Success:** `200` with the Pipeline card.
 
@@ -2153,19 +2307,19 @@ The school scope rule is absolute on every `/v1/school/*` route:
 | `result` | string | yes | `selected` or `rejected`. |
 | `feedback` | string | no | Free text. |
 
-**Action:** `interview_scheduled -> interview_completed` when `result = "selected"`; `interview_scheduled -> rejected` when `result = "rejected"`, with `reason_source = 'school'` and `rejected_at = now()`. Sets `interview_status = 'completed'`. Notifies the teacher with `teacher_interview_result`.
+**Action:** `interview_scheduled -> interview_completed` when `result = "selected"`; `interview_scheduled -> rejected` when `result = "rejected"`, with `reason_source = 'school'` and `rejected_at = now()`. Sets `interview_status = 'completed'`, persists `feedback` (or `NULL` when omitted) in `interview_feedback`, and for a rejection also stores it in `reason`. Notifies the teacher with `teacher_interview_result`.
 
 **Success:** `200` with the Pipeline card.
 
 **Errors:** `400 VALIDATION_ERROR`; `404 NOT_FOUND`; `409 SCHOOL_BLOCKED`; `409 INVALID_STAGE_TRANSITION`.
 
-**Notes:** v9 has no interview-feedback column. For a rejection, store the feedback in `requirement_teachers.reason`; for a selected result, the feedback has nowhere to persist. Log it and flag this in §16.1; do not invent a column.
+**Notes:** both selected and rejected results persist the optional `feedback` in the nullable `interview_feedback` column. On rejection the same text is also copied to `reason`; selected results keep `reason` null. School pipeline cards, school candidate detail and admin cards expose `interview_notes` and `interview_feedback`; teacher projections do not.
 
 ### 8.19 `POST /v1/school/pipeline/{id}/interview-no-show` — report a no-show
 
 **Role:** school. **Endpoint:** 64. No body.
 
-**Action, in one transaction:** `interview_status = 'no_show'`; `status = 'rejected'`; `reason_source = 'school'`; `rejected_at = now()`; a system-issued `no_show` strike with `added_by = NULL` and a reason naming the interview. Increments `teachers.strike_count`; at 3, invokes the same ban service as 4.6. Notifies the admin; enqueues `strike_warning` to the teacher (WhatsApp + email + in_app) without naming the reporting school.
+**Action, in one transaction:** `interview_status = 'no_show'`; `status = 'rejected'`; `reason_source = 'school'`; `rejected_at = now()`; a system-issued `no_show` strike with `added_by = NULL` and a reason naming the interview. Increments `teachers.strike_count`; at 3, invokes the same ban service as 4.6. Enqueues `strike_warning` to the teacher (WhatsApp + email + in_app) without naming the reporting school. Enqueues `admin_interview_no_show` on email + in-app to every active admin, one row per admin, with `entity_ref = <requirement_teacher_id>:no_show:<admin_id>`; its admin payload may name the school and includes teacher, subject, class and strike count.
 
 **Success:** `200` with `{ pipeline_id, status: "rejected", strike_id, strike_count, auto_banned }`.
 
@@ -2216,13 +2370,37 @@ The school scope rule is absolute on every `/v1/school/*` route:
 | --- | --- | --- | --- |
 | `status` | string | yes | Any of the 11 pipeline statuses. |
 
-**Action:** admin override after verification. It is the only endpoint allowed to bypass the normal transition graph. It updates `requirement_teachers.status` and writes the change to the application log; v9 has no pipeline history table (S-30).
+**Action:** admin override after verification. It is the only endpoint allowed to bypass the normal transition graph. It updates `requirement_teachers.status`; when the value changes, the same transaction inserts one `pipeline_status_history` row with `previous_status`, `new_status`, `changed_by = <authenticated admin user id>` and `created_at = now()`. A same-status call writes no history row. The application log records the attempt and actor.
 
-**Success:** `200` with the Pipeline card.
+**Success:** `200` with the refreshed Admin request card, including newest-first `status_history` entries `{ previous_status, new_status, changed_by, created_at }`.
 
 **Errors:** `400 VALIDATION_ERROR`; `404 NOT_FOUND`.
 
 **Notes:** setting `joined` here does not create a commission; use 8.21. Moving away from `joined` does not cancel a commission; use 9.15 for a departure or 9.16 to cancel the commission. This endpoint is for status correction, not money. It does not rewrite `reason_source`, `rejected_at`, interview fields or any commission.
+
+### 8.23 `GET /v1/admin/messages/threads` - admin inbox
+
+**Role:** admin with the `admin_messages` page permission. **Endpoint:** 156.
+
+**Query:** `q` (search requirement title, school name, teacher name or teacher code), `kind` (`requirement | candidate`), `unread` (`true | false`), `requirement_id`, `teacher_id`, `page` (default 1), `limit` (1-100, default 50).
+
+**Success:** `200` with `{ items: AdminMessageInboxItem[], pagination }`, newest activity first. Each item has `requirement_teacher_id` (nullable pipeline row id; `null` for a requirement-level thread), `thread_kind`, `requirement: { id, title, status }`, `school: { id, name }`, `teacher: { id, teacher_code, full_name } | null`, `last_message_preview` (first 160 characters of the last message), `last_message_at`, `last_message_to_role` and `unread_count` (messages addressed to `admin` with `seen_at IS NULL`). `teacher.id` is the `teachers` profile id; use `requirement_teacher_id` with 8.9 and 8.24 to open or mark a candidate thread.
+
+**Errors:** `400 VALIDATION_ERROR` for invalid filters; `403 FORBIDDEN` without the permission.
+
+**Notes:** lists existing conversations only; it never creates a thread. `teacher_id` matches candidate threads for that teacher. Search and filters run in the backend. A thread key is `(requirement_id, requirement_teacher_id)` where a null candidate id is the requirement-level thread.
+
+### 8.24 `POST /v1/admin/messages/threads/seen` - mark a thread seen
+
+**Role:** admin with the `admin_messages` page permission. **Endpoint:** 157.
+
+**Body:** `{ requirement_id, requirement_teacher_id? }`; omitting `requirement_teacher_id` targets the requirement-level thread.
+
+**Success:** `200` with `{ requirement_id, requirement_teacher_id, marked_count, seen_at }`. Marks every message in that exact thread with `to_role = "admin"` and `seen_at IS NULL` using one shared `seen_at`; repeat calls are idempotent and return `marked_count = 0`, `seen_at = null`.
+
+**Errors:** `400 VALIDATION_ERROR`; `404 NOT_FOUND` when the requirement or candidate does not exist; `403 FORBIDDEN` without the permission.
+
+**Notes:** shared admin unread state is cleared for all admins; there is no automatic mark-seen. The action is audited as `messages.thread_marked_seen`.
 
 ## 9. Commissions and invoices
 
@@ -2449,7 +2627,7 @@ Rules:
 
 **Errors:** `400 VALIDATION_ERROR`; `404 NOT_FOUND`; `409 INVALID_COMMISSION_TRANSITION` when the commission is already cancelled in a conflicting way.
 
-**Notes:** the requirement stays with the school and is free to re-source. The old `joined` row is never reused; after this endpoint records the departure, send a replacement through 8.1. If the replacement candidate has a rejected/expired row on the same requirement, 8.1 reuses that row; otherwise it creates a new one. Re-sourcing is never automatic and never creates a new requirement or a new commission for the replacement. v9 has no departure-date column; the service uses the current date for the 30-day window and records `months_retained` as supplied. If a historical departure is recorded late, the admin must correct the commission explicitly; this is a contract gap (§16.1).
+**Notes:** the requirement stays with the school and is free to re-source. The old `joined` row is never reused; after this endpoint records the departure, send a replacement through 8.1. The replacement must be a different teacher with no existing row for the requirement, because 8.1 rejects any existing row, including rejected or expired, with `409 ALREADY_REQUESTED`. Re-sourcing is never automatic and never creates a new requirement or a new commission for the replacement. v9 has no departure-date column; the service uses the current date for the 30-day window and records `months_retained` as supplied. If a historical departure is recorded late, the admin must correct the commission explicitly; this is a contract gap (§16.1).
 
 ### 9.16 `POST /v1/admin/commissions/{id}/cancel` — cancel a commission
 
@@ -2475,7 +2653,7 @@ Rules:
 
 ## 10. Notifications, templates and WhatsApp
 
-Notifications are a transactional outbox, not a queue. A business action inserts a `notification_logs` row with `status = 'pending'` inside its own transaction and returns. A worker drains it, resolves the template, checks `notification_templates.approval_status`, renders, calls the provider and updates the row. No endpoint waits on Meta, Resend or S3, and a notification failure never fails the business action.
+Notifications are a transactional outbox, not a queue. A business action inserts a `notification_logs` row with `status = 'pending'` inside its own transaction and returns. A worker drains it, resolves the template, checks `notification_templates.approval_status` and the recipient role's channel setting, renders, calls the provider and updates the row. No endpoint waits on Meta, Resend or S3, and a notification failure never fails the business action. Channels are independent: a failed, skipped or cancelled channel is never automatically replaced by another channel. Admin-only role settings, manual email retry and global email provider settings are in 10.8-10.13.
 
 For `channel = 'in_app'`, `to_address` is the recipient `users.id` rendered as text. That convention is a contract addition because v9 leaves `to_address` NOT NULL with no in-app meaning (S-34).
 
@@ -2490,17 +2668,60 @@ For `channel = 'in_app'`, `to_address` is the recipient `users.id` rendered as t
 
 ### 10.1 `GET /v1/notifications` — own in-app history
 
-**Role:** teacher, school or admin. **Endpoint:** 84.
+**Role:** teacher, school, or admin with the `admin_notifications` page permission. **Endpoint:** 84.
 
-**Success:** `200` with the list envelope; `items` are Notification projections with `channel = "in_app"`, newest first, paginated.
+**Query:** `page` (default 1), `limit` (default 50, maximum 200). Invalid values return `400 VALIDATION_ERROR`.
 
-**Errors:** `401 AUTH_INVALID` / `AUTH_EXPIRED`; `403 NO_LOCAL_ACCOUNT`.
+**Success:** `200` with `{ items, pagination, unread_count }`. `items` are Notification history items ordered by `COALESCE(created_at, sent_at) DESC, id DESC`, paginated. Only rows owned by the caller (`user_id`), with `channel = "in_app"`, `status IN ("sent","delivered")`, a non-null `template_key`, an existing template row and `template_key <> "otp_verification"` are eligible. `unread_count` is the total number of eligible rows for the caller with `read_at IS NULL`, not only the current page.
 
-**Notes:** a caller sees only their own `user_id` rows. The payload may contain PII; do not log it in full. There is no unread/read state in v9 (S-28); this endpoint is history, not an inbox counter.
+**Notification history item:**
+
+```json
+{
+  "id": "uuid",
+  "channel": "in_app",
+  "template_key": "school_candidate_sent",
+  "title": "Candidate shared",
+  "body": "Rendered in-app template body",
+  "deep_link": "/school/requirements/{requirement_id}/candidates/{requirement_teacher_id}",
+  "status": "sent",
+  "sent_at": "timestamp|null",
+  "created_at": "timestamp",
+  "read_at": "timestamp|null"
+}
+```
+
+**Errors:** `400 VALIDATION_ERROR`; `401 AUTH_INVALID` / `AUTH_EXPIRED`; `403 NO_LOCAL_ACCOUNT`; `403 FORBIDDEN` when an admin lacks `admin_notifications`.
+
+**Notes:** a caller sees only their own `user_id` rows. `title` is the `notificationTypeCatalog` label for `template_key`; `body` is the `notification_templates.body` for `(template_key, "in_app")` rendered with the row's payload using the outbox placeholder rules. Raw `payload`, `to_address`, provider fields and OTP rows are never returned; do not log payload in full. `deep_link` is a safe relative path only when a target route exists for the recipient role: teacher `/teacher/requests/{requirement_teacher_id}` or `/teacher/profile`; school `/school/requirements/{requirement_id}/candidates/{requirement_teacher_id}` or `/school/profile`; admin only existing admin routes. For any other payload `url` or missing route the value is `null`; never return an absolute URL, scheme-relative URL or unbuilt route. Read state is stored in `notification_logs.read_at` (S-28); blocked schools may still read their history and mark it read.
+
+### 10.1a `PATCH /v1/notifications/{id}/read` — mark one notification read
+
+**Role:** teacher, school, or admin with the `admin_notifications` page permission. **Endpoint:** 137.
+
+**Action:** set `read_at = COALESCE(read_at, now())` on one eligible history row owned by the caller. Already-read rows return `200` unchanged.
+
+**Success:** `200` with the updated Notification history item.
+
+**Errors:** `401 AUTH_INVALID` / `AUTH_EXPIRED`; `403 NO_LOCAL_ACCOUNT`; `403 FORBIDDEN` when an admin lacks `admin_notifications`; `404 NOT_FOUND` for a malformed id, a row not owned by the caller, or a row outside the eligible history filter (including OTP, email, WhatsApp, pending/failed/cancelled and template-less rows).
+
+**Notes:** this changes read state only; it does not alter delivery status, sent_at, payload, template or message threads. A blocked school may mark its own notifications read because this is not a marketplace write.
+
+### 10.1b `POST /v1/notifications/read-all` — mark all own history read
+
+**Role:** teacher, school, or admin with the `admin_notifications` page permission. **Endpoint:** 138. No body.
+
+**Action:** set `read_at = now()` on every eligible history row owned by the caller with `read_at IS NULL`. Idempotent.
+
+**Success:** `200` with `{ "updated_count": 0, "unread_count": 0 }`. `updated_count` is the number of rows changed; `unread_count` is the remaining eligible unread total after the update.
+
+**Errors:** `401 AUTH_INVALID` / `AUTH_EXPIRED`; `403 NO_LOCAL_ACCOUNT`; `403 FORBIDDEN` when an admin lacks `admin_notifications`.
+
+**Notes:** only own in-app history rows are affected; email, WhatsApp, OTP and other users' rows are untouched. Blocked schools may call this endpoint.
 
 ### 10.2 `GET /v1/admin/notification-templates` — template registry
 
-**Role:** admin. **Endpoint:** 85.
+**Role:** admin with the `templates` page permission. **Endpoint:** 85.
 
 **Filters:** `key`, `channel`, `approval_status`, `page`, `limit`.
 
@@ -2524,11 +2745,11 @@ For `channel = 'in_app'`, `to_address` is the recipient `users.id` rendered as t
 
 **Errors:** `401 AUTH_INVALID` / `AUTH_EXPIRED`; `403 NO_LOCAL_ACCOUNT`; `403 FORBIDDEN` for a non-admin.
 
-**Notes:** 20 logical keys and 47 rows after the auth and teacher-verification template migration; the baseline is 15/40. Only WhatsApp rows are submitted to Meta; email and in_app are `not_required`. A WhatsApp row cannot be `not_required`. A rejected template must carry `rejection_reason`; an approved one must carry `reviewed_at`. The worker skips an unapproved WhatsApp template and uses the email variant where one exists; approval state, not a provider error, is what gates WhatsApp delivery.
+**Notes:** 25 logical keys and 56 rows after the auth, approval-result, school-interview-response and pipeline-gap migrations; the baseline is 15/40. Only WhatsApp rows are submitted to Meta; email and in_app are `not_required`. A WhatsApp row cannot be `not_required`. A rejected template must carry `rejection_reason`; an approved one must carry `reviewed_at`. The worker skips an unapproved WhatsApp template and does not automatically enqueue or send an alternate channel. Approval state, not a provider error, is what gates WhatsApp delivery; role channel settings are checked separately under 10.8-10.9.
 
 ### 10.3 `POST /v1/admin/notification-templates` — create a template
 
-**Role:** admin. **Endpoint:** 86.
+**Role:** admin with the `templates` page permission. **Endpoint:** 86.
 
 | Field | Type | Required | Rule |
 | --- | --- | --- | --- |
@@ -2549,7 +2770,7 @@ For `channel = 'in_app'`, `to_address` is the recipient `users.id` rendered as t
 
 ### 10.4 `PUT /v1/admin/notification-templates/{id}` — update a template or Meta approval
 
-**Role:** admin. **Endpoint:** 87.
+**Role:** admin with the `templates` page permission. **Endpoint:** 87.
 
 **Body:** `subject`, `body`, `is_active`, `provider`, `provider_ref`, `approval_status`, `rejection_reason`. `key` and `channel` are immutable.
 
@@ -2596,20 +2817,198 @@ For `channel = 'in_app'`, `to_address` is the recipient `users.id` rendered as t
 | `admin_teacher_response` | WhatsApp, in_app | admins | May name the school. |
 | `otp_verification` | WhatsApp, in_app | user | WhatsApp only. Email OTP is not used; the in-app OTP body must be suppressed. |
 | `school_candidate_sent` | email, in_app | school | Candidate shared at 8.12. |
+| `admin_school_submitted` | email, in_app | admins | 5.9 school profile submitted. |
+| `school_contact_verify` | email | saved school contact address | 5.31 contact email verification. |
 | `school_verification_result` | email, in_app | school | 7.9 decision. |
+| `school_interview_response` | email, in_app | school | 8.6 interview accept/decline; no admin row. |
 | `teacher_approved` | email, in_app | teacher | 7.3 or 7.12 approval. |
 | `teacher_rejected` | email, in_app | teacher | 7.4 or 7.12 rejection; carries the reason. |
 | `strike_warning` | WhatsApp, email, in_app | teacher | One per strike; no school name. |
 | `teacher_interview_scheduled` | WhatsApp, email, in_app | teacher | No school name. |
 | `teacher_interview_result` | WhatsApp, email, in_app | teacher | No school name. |
+| `teacher_selected` | email, in_app | teacher | 8.15 candidate selected; no school name. |
+| `admin_interview_no_show` | email, in_app | admins | 8.19 no-show report, one row per active admin; may name the school. |
 | `teacher_joined` | email, in_app | admins | Admin-facing; no school name. |
 | `teacher_joined_reveal` | WhatsApp, email, in_app | teacher | The only teacher-facing key allowed to contain `school_name`. |
 | `teacher_commission_confirmed` | WhatsApp, email, in_app | teacher | Fires at 9.5, not when flags become true. |
 | `teacher_invoice_issued` | WhatsApp, email, in_app | teacher | 9.8. |
 | `teacher_commission_reminder` | WhatsApp, email, in_app | teacher | Daily overdue reminder; scoped `entity_ref`. |
 | `teacher_payment_received` | WhatsApp, email, in_app | teacher | 9.14; receipt. |
+| `auth_verify_email` | email | user | 4.1 register or 4.11 resend verification. |
+| `auth_reset_password` | email | user | 4.12 forgot password. |
+| `auth_admin_invite` | email | invited admin | 4.5 invite an admin. |
 
 `{{school_name}}` is allowed only in admin/school/internal templates and in `teacher_joined_reveal`. `teacher_joined` is admin-facing and must not carry the school name. There is no `school_new_request` and no `school_invoice_reminder`; both are retired/nonexistent.
+
+### 10.8 `GET /v1/admin/notification-settings` — role channel settings
+
+**Role:** admin with the `channel_settings` page permission. **Endpoint:** 129.
+
+**Success:** `200`:
+
+```json
+{
+  "data": {
+    "items": [
+      {
+        "role": "admin",
+        "channels": [
+          { "channel": "email", "is_enabled": true, "updated_at": "2026-12-22T12:00:00.000Z" },
+          { "channel": "in_app", "is_enabled": true, "updated_at": "2026-12-22T12:00:00.000Z" },
+          { "channel": "whatsapp", "is_enabled": true, "updated_at": "2026-12-22T12:00:00.000Z" }
+        ]
+      },
+      {
+        "role": "teacher",
+        "channels": [
+          { "channel": "email", "is_enabled": true, "updated_at": "2026-12-22T12:00:00.000Z" },
+          { "channel": "in_app", "is_enabled": true, "updated_at": "2026-12-22T12:00:00.000Z" },
+          { "channel": "whatsapp", "is_enabled": true, "updated_at": "2026-12-22T12:00:00.000Z" }
+        ]
+      },
+      {
+        "role": "school",
+        "channels": [
+          { "channel": "email", "is_enabled": true, "updated_at": "2026-12-22T12:00:00.000Z" },
+          { "channel": "in_app", "is_enabled": true, "updated_at": "2026-12-22T12:00:00.000Z" },
+          { "channel": "whatsapp", "is_enabled": true, "updated_at": "2026-12-22T12:00:00.000Z" }
+        ]
+      }
+    ]
+  }
+}
+```
+
+Items are ordered `admin`, `teacher`, `school`; channels are ordered `email`, `in_app`, `whatsapp`. The projection has no pagination, ids, actor or user fields.
+
+**Errors:** `401 AUTH_INVALID` / `AUTH_EXPIRED`; `403 NO_LOCAL_ACCOUNT`; `403 FORBIDDEN` for a non-admin.
+
+**Notes:** settings are role-level, not per-user or per-template. Protected keys ignore them: `otp_verification`, `auth_verify_email`, `auth_reset_password`, `auth_admin_invite` and `school_contact_verify`. All other keys obey the recipient role's setting for the channel being sent. Existing WhatsApp template approval, recipient-verification and `is_active` gates still apply. There is no automatic cross-channel fallback; disabling one channel never creates another row.
+
+### 10.9 `PUT /v1/admin/notification-settings/{role}` — update one role
+
+**Role:** admin with the `channel_settings` page permission. **Endpoint:** 130.
+
+Path `role` is one of `admin`, `teacher`, `school`. Body:
+
+```json
+{
+  "channels": [
+    { "channel": "email", "is_enabled": true },
+    { "channel": "in_app", "is_enabled": true },
+    { "channel": "whatsapp", "is_enabled": true }
+  ]
+}
+```
+
+**Validation:** `channels` must contain exactly `email`, `in_app` and `whatsapp`, once each; each `is_enabled` must be boolean. Unknown role, channel, duplicate, missing or extra channel returns `400 VALIDATION_ERROR` and changes nothing.
+
+**Action:** update all three rows for the role in one transaction and set `updated_at = now()` on each. The update is idempotent.
+
+**Success:** `200` with one item in the shape of 10.8 for the updated role.
+
+**Errors:** `400 VALIDATION_ERROR`; `401 AUTH_INVALID` / `AUTH_EXPIRED`; `403 NO_LOCAL_ACCOUNT`; `403 FORBIDDEN`.
+
+**Notes:** disabling a role/channel does not alter existing `sent` or `delivered` rows. It affects future enqueue checks and pending rows cancelled by the worker with `status = cancelled` and truncated `error_message = 'Channel disabled for role.'` before any provider call. Protected keys remain exempt. No alternate channel is enqueued and no existing WhatsApp template gate is bypassed.
+
+### 10.10 `GET /v1/admin/notifications` — admin delivery log
+
+**Role:** admin with the `delivery_failures` page permission. **Endpoint:** 131.
+
+**Filters:** `status` (`pending`, `sent`, `delivered`, `failed`, `cancelled`); `channel` (`whatsapp`, `email`, `in_app`); `template_key` (exact string; unknown keys return an empty page); `role` (`admin`, `teacher`, `school`; matches the recipient `users.role`); `page`, `limit` per 2.3. Invalid enum values return `400 VALIDATION_ERROR`. Results are ordered `created_at DESC, id DESC`.
+
+**Success:** `200` with the list envelope; items are:
+
+```json
+{
+  "id": "uuid",
+  "user_id": "uuid|null",
+  "role": "admin|teacher|school|null",
+  "template_key": "string|null",
+  "channel": "whatsapp|email|in_app",
+  "status": "pending|sent|delivered|failed|cancelled",
+  "attempts": 0,
+  "error_message": "string|null",
+  "created_at": "timestamp",
+  "sent_at": "timestamp|null",
+  "can_retry": false
+}
+```
+
+**Errors:** `400 VALIDATION_ERROR`; `401 AUTH_INVALID` / `AUTH_EXPIRED`; `403 NO_LOCAL_ACCOUNT`; `403 FORBIDDEN`.
+
+**Notes:** never includes `to_address`, `payload`, template body or provider request/response bodies. `error_message` is the stored truncated delivery error; clients render it as plain text. `can_retry` is true only when the row is `email` with status `failed` or `cancelled`; the template exists, is active and has non-empty subject and body; the recipient role exists; and the key is protected or that role's `email` setting is enabled. WhatsApp and in-app rows are read-only in this slice and return `can_retry = false`.
+
+### 10.11 `POST /v1/admin/notifications/{id}/retry` — manual email retry
+
+**Role:** admin with the `delivery_failures` page permission. **Endpoint:** 132.
+
+**Action:** requeue the same `notification_logs` row for email delivery: `status = pending`, `attempts = 0`, `error_message = null`, `provider_ref = null`, `sent_at = null`, `locked_until = null`. The row id, `entity_ref`, template key, channel, recipient and `created_at` do not change. No row is inserted and no other channel is enqueued.
+
+**Success:** `200` with the updated delivery-log projection; `status = pending`, `attempts = 0`, `can_retry = false`.
+
+**Errors:** `400 VALIDATION_ERROR` for an invalid id; `401 AUTH_INVALID` / `AUTH_EXPIRED`; `403 NO_LOCAL_ACCOUNT`; `403 FORBIDDEN`; `404 NOT_FOUND` for an unknown row; `409 NOTIFICATION_NOT_RETRYABLE` when the row is not retryable under 10.10's `can_retry` rules or a concurrent retry already requeued it.
+
+**Notes:** retry uses only the same channel and template and never triggers automatic fallback. Requeue is conditional inside the transaction on the row still satisfying the retry prerequisites, so concurrent retries cannot both succeed. By the requested administration policy, in-app/WhatsApp rows and sent/delivered rows remain read-only.
+
+### 10.12 `GET /v1/admin/email-delivery-settings` — global email provider settings
+
+**Role:** admin with the `email_delivery` page permission. **Endpoint:** 133.
+
+**Success:** `200`:
+
+```json
+{
+  "provider": "resend",
+  "from_address": "RBMTutorHire <no-reply@example.com>",
+  "resend_api_key": { "configured": true, "masked": ".abcd" },
+  "ses_region": null,
+  "ses_access_key_id": { "configured": false, "masked": null },
+  "ses_secret_access_key": { "configured": false, "masked": null },
+  "is_configured": true,
+  "sources": {
+    "provider": "settings",
+    "from_address": "settings",
+    "resend_api_key": "settings",
+    "ses_region": "default",
+    "ses_access_key_id": "default",
+    "ses_secret_access_key": "default"
+  },
+  "updated_at": "2026-12-23T12:00:00.000Z"
+}
+```
+
+The response is wrapped in the standard `{ success: true, data }` envelope. `provider` is `resend` or `ses`. `sources` values are `settings`, `env` or `default`. Credentials are never returned in plaintext: each credential field is `{ configured, masked }`, with `masked` exposing at most the last four characters (`.abcd`) or `.` for very short values.
+
+**Errors:** `401 AUTH_INVALID` / `AUTH_EXPIRED`; `403 NO_LOCAL_ACCOUNT`; `403 FORBIDDEN` for a non-admin.
+
+**Notes:** one global row controls all transactional email. When the stored row or a field is empty, `from_address` falls back to `EMAIL_FROM` (source `env`) and `resend_api_key` falls back to `RESEND_API_KEY` (source `env`); SES region and credentials have no environment fallback. `provider` defaults to `resend` (source `default`) when no row exists. `is_configured` is computed for the active provider only: `from_address` plus `resend_api_key` for Resend, or `from_address` plus `ses_region`, `ses_access_key_id` and `ses_secret_access_key` for SES. It reports local configuration presence, not live provider verification. When `is_configured` is false the outbox worker makes no provider call and leaves email rows `pending`. Switching provider never requeues failed rows and never triggers automatic fallback; pending rows and manual retries use the provider active when the worker resolves settings.
+
+### 10.13 `PUT /v1/admin/email-delivery-settings` — update global email provider settings
+
+**Role:** admin with the `email_delivery` page permission. **Endpoint:** 134.
+
+**Body:**
+
+```json
+{
+  "provider": "ses",
+  "from_address": "RBMTutorHire <no-reply@example.com>",
+  "ses_region": "ap-south-1",
+  "ses_access_key_id": "AKIA...",
+  "ses_secret_access_key": "secret"
+}
+```
+
+`provider` is required and is `resend` or `ses`. `from_address`, `resend_api_key`, `ses_region`, `ses_access_key_id` and `ses_secret_access_key` are optional. Omitted fields preserve their stored values. Explicit `null` (or an empty trimmed string) clears a field and restores environment fallback where one exists. Lengths are capped: `from_address` 3-320, `resend_api_key` 1-500, `ses_region` 3-32 matching `^[a-z0-9-]+$`, `ses_access_key_id` 1-256, `ses_secret_access_key` 1-500.
+
+**Action:** upsert the singleton row (`id = 1`) with the supplied fields, encrypt supplied credential values with AES-256-GCM before storage, set `updated_at` and record `updated_by` from the authenticated admin. An already-encrypted stored value supplied unchanged is not double-encrypted when preserved. The admin log records only the admin id and provider, never credentials.
+
+**Success:** `200` with the same masked projection as 10.12, reflecting the saved state.
+
+**Errors:** `400 VALIDATION_ERROR`; `401 AUTH_INVALID` / `AUTH_EXPIRED`; `403 NO_LOCAL_ACCOUNT`; `403 FORBIDDEN`.
+
+**Notes:** changing provider does not requeue failed rows or send through both providers. Stored credentials encrypted with a previous `EMAIL_CREDENTIALS_KEY` cannot be decrypted after key rotation unless re-entered through this endpoint. No endpoint tests provider connectivity or sends a test email.
 
 ## 11. Internal jobs and health
 
@@ -2688,13 +3087,13 @@ Every protected request runs the same order. The order is part of the contract, 
 
 1. Verify the access JWT. Missing, malformed, wrong audience or bad signature -> `401 AUTH_INVALID`; expired -> `401 AUTH_EXPIRED`.
 2. Load the local `users` row by the JWT `sub`. A valid token whose row was deleted -> `403 NO_LOCAL_ACCOUNT`.
-3. Check account state and email verification. Suspended -> `403 ACCOUNT_SUSPENDED`; email not verified -> `403 EMAIL_NOT_VERIFIED`.
-4. Check the role. A role without permission -> `403 FORBIDDEN`.
-5. Check resource visibility and ownership. A resource the caller may not see is `404 NOT_FOUND`, never `403`, so an id cannot be used as an enumeration oracle.
+3. Check account state and email verification. Suspended -> `403 ACCOUNT_SUSPENDED`; email not verified -> `403 EMAIL_NOT_VERIFIED`. For an admin, additionally require `member_status = "active"`, an active non-archived `admin_role_id`, and JWT `av` equal to `users.access_version`; revoked, invited or stale sessions -> `401 AUTH_INVALID`. A temporary-password admin (`must_change_password = true`) gets `403 PASSWORD_CHANGE_REQUIRED` on every route except 4.2 and 4.14.
+4. Check the role and, for admins, the effective permission set. A role without permission -> `403 FORBIDDEN`. Admin routes accept either a page permission or a fixed capability; the catalog and mapping are in `docs/PERMISSIONS.md` §2.8.
+5. Check resource visibility and ownership. A resource the caller may not see is `404 NOT_FOUND`, never `403`, so an id cannot be used as an enumeration oracle. For a pending-only admin role, non-pending teachers are hidden as `404 NOT_FOUND`.
 6. Check business gates: school approval, teacher approval, agreement, requirement open, school block, teacher ban/deletion.
 7. Validate the body. Missing or invalid fields -> `400 VALIDATION_ERROR` with `fields[]`.
 8. Check the state transition and money rules -> `409` with the specific code.
-9. Perform the write and enqueue notifications in one transaction; call external providers outside it.
+9. Perform the write, audit it and enqueue notifications in one transaction; call external providers outside it. Generic audit fallback covers admin mutations outside `/v1/auth/*`, `/v1/notifications/*` and `/v1/admin/audit-logs`; explicit audits cover reads and sensitive actions named in `docs/PERMISSIONS.md` §2.10.
 
 Gates run before body validation. A refused send must create no row, mint no short code and increment no counter; a teacher without current terms must be told `AGREEMENT_REQUIRED`, not that a note is too long.
 
@@ -2704,7 +3103,7 @@ Gates run before body validation. A refused send must create no row, mint no sho
 | --- | --- |
 | 4.1 register | Not idempotent; duplicate email or mobile is `409 ALREADY_EXISTS`. |
 | 5.22 agreement accept | Unique `(teacher_id, terms_version)`; identical repeat `200`, no second row. |
-| 8.1 send request | Rejected/expired row is reused with a fresh short code and expiry; a live row is `409 ALREADY_REQUESTED`. |
+| 8.1 send request | Any existing row for the pair, regardless of status including rejected/expired/joined, is `409 ALREADY_REQUESTED`; success is always `201`. |
 | 8.5 teacher respond | Not idempotent; a second response is `409 INVALID_STAGE_TRANSITION`. |
 | 8.21 mark joined | Unique `(requirement_id, teacher_id)`; repeat returns the existing commission and no duplicate reveal. |
 | 9.8 create invoice | Returns the existing active invoice `200`; never claims a second number. |
@@ -2741,12 +3140,11 @@ Persisted evidence:
 - `teacher_strikes.added_by` and reason.
 - `teacher_agreement_acceptances` with the exact version, rate, minimum, text snapshot, IP and user agent.
 - `notification_logs` as delivery audit.
+- `admin_audit_logs` for admin actions, login/logout, failed login, sensitive reads, team/role changes and message thread views; redacted payloads; retained 2 years and purged by the daily job. It records the admin actor, IP, user agent and request id for actions that have no actor column on legacy tables (school block, requirement status).
 
 Not persisted in v9; write to the application log and do not invent columns:
 
 - invoice cancellation actor and timestamp (S-11);
-- school block actor (S-29);
-- requirement status actor and timestamp (S-29);
 - pipeline transition history (S-30);
 - notification template reviewer (S-13).
 
@@ -2762,7 +3160,7 @@ Not persisted in v9; write to the application log and do not invent columns:
 
 ## 13. Error registry and guard order
 
-The envelope and field rules are in §2.2. This registry is closed: 49 codes, 45 active, 4 inactive (3 retired, 1 removed). Every code an endpoint raises appears here; no code is listed twice; every active code has at least one raiser. Do not invent a code at the handler. There is no `422`; validation is `400 VALIDATION_ERROR`. A `500 INTERNAL_ERROR` returns a generic message and the request id, never a stack, SQL, path, constraint name or provider body.
+The envelope and field rules are in §2.2. This registry is closed and mirrors `packages/contracts/src/error-codes.ts`: 101 codes, 97 active, 4 inactive (3 retired, 1 removed). The 44 WhatsApp module codes are active; `MEDIA_TOO_LARGE` is the single 422 exception and all other codes use the statuses below. Every code an endpoint raises appears here; no code is listed twice; every active code has at least one raiser. Do not invent a code at the handler. Every validation failure other than `MEDIA_TOO_LARGE` is `400 VALIDATION_ERROR`; there is no other `422`. A `500 INTERNAL_ERROR` returns a generic message and the request id, never a stack, SQL, path, constraint name or provider body.
 
 ### 13.1 Registry
 
@@ -2773,10 +3171,10 @@ The envelope and field rules are in §2.2. This registry is closed: 49 codes, 45
 | `OTP_EXPIRED` | 400 | 4.3 OTP past its 10-minute expiry. | Active |
 | `RATE_LIMITED` | 429 | 4.3/4.4 OTP limits; 4.7/4.8/4.11/4.12 auth limits; any edge rate limit. | Active |
 | `INVALID_CREDENTIALS` | 401 | 4.7 login: unknown email or wrong password (one generic response); 4.14 change-password with a wrong current password. | Active |
-| `ALREADY_EXISTS` | 409 | 4.1 duplicate email or mobile; 4.5 invited email already exists; 10.3 duplicate template key/channel. | Active |
+| `ALREADY_EXISTS` | 409 | 4.1 duplicate email or mobile; 4.5/4.15 invited email or mobile already exists; 7.15 duplicate member email/mobile; 10.3 duplicate template key/channel. | Active |
 | `LEGAL_VERSION_OUTDATED` | 409 | 4.1 consent version missing, unknown or no longer current; client refetches 5.24 and resubmits. | Active |
 | `INTERNAL_ERROR` | 500 | Unhandled exception. Generic body + `request_id`; cause logged server-side. | Active |
-| `AUTH_INVALID` | 401 | Missing, malformed, wrong-audience or bad-signature access JWT; missing, expired, revoked, replaced or reused refresh token. | Active |
+| `AUTH_INVALID` | 401 | Missing, malformed, wrong-audience or bad-signature access JWT; missing, expired, revoked, replaced or reused refresh token; revoked, invited or stale-`av` admin session. | Active |
 | `AUTH_EXPIRED` | 401 | Access JWT past `exp`; client refreshes and retries. | Active |
 | `EMAIL_NOT_VERIFIED` | 403 | 4.7 login before 4.10 verifies the email. | Active |
 | `ACCOUNT_SUSPENDED` | 403 | 4.7 login for a suspended account. | Active |
@@ -2787,12 +3185,13 @@ The envelope and field rules are in §2.2. This registry is closed: 49 codes, 45
 | `AUTH_PROVIDER_ERROR` | 502 | Retired with Supabase. Auth emails are outbox deliveries; no auth endpoint waits on a provider. | Retired |
 | `ADMIN_SELF_REGISTRATION` | 403 | 4.1 register posted `role = "admin"`. Admin is invite-only. | Active |
 | `TEACHER_NOT_APPROVED` | 409 | 8.1 send request; 8.12 send-to-school when the teacher is not approved. | Active |
-| `ALREADY_REQUESTED` | 409 | 8.1 a live row already exists for this `(requirement, teacher)` pair; only rejected/expired rows may be re-sourced. | Active |
+| `ALREADY_REQUESTED` | 409 | 8.1 any row already exists for this `(requirement, teacher)` pair, regardless of status; rejected and expired rows are not re-sourced. | Active |
 | `REQUIREMENT_CLOSED` | 409 | 6.4 update; 8.1 send request when the requirement is not `open`. | Active |
 | `INVALID_STAGE_TRANSITION` | 409 | 8.5, 8.6, 8.12, 8.15–8.21: illegal pipeline move. | Active |
 | `COMMISSION_RANGE` | 400 | 8.21 mark-joined when the accepted rate is outside 30–50. | Active |
-| `NOT_FOUND` | 404 | Missing resource or a resource the caller may not see (ownership/visibility returns 404, not 403). | Active |
-| `FORBIDDEN` | 403 | Role has no permission; internal route without a valid `X-Internal-Token`. | Active |
+| `NOT_FOUND` | 404 | Missing resource or a resource the caller may not see (ownership/visibility returns 404, not 403); 10.11 unknown notification id. | Active |
+| `FORBIDDEN` | 403 | Role/page/capability has no permission; Admin tries to manage an Owner or assign Owner; built-in role archive; internal route without a valid `X-Internal-Token`. | Active |
+| `NOTIFICATION_NOT_RETRYABLE` | 409 | 10.11 row is not a retryable email failure under 10.10's prerequisites or was already requeued concurrently. | Active |
 | `UNSUPPORTED_DOC_TYPE` | 400 | 5.5/5.6 `doc_type` outside `photo`, `qualification_certificate`, `resume`. | Active |
 | `CLASS_NOT_FOUND` | 404 | 5.19 class-subject mapping references a missing class. | Active |
 | `SUBJECT_NOT_FOUND` | 404 | 5.19 mapping references a missing subject. | Active |
@@ -2814,6 +3213,57 @@ The envelope and field rules are in §2.2. This registry is closed: 49 codes, 45
 | `SCHOOL_BLOCKED` | 409 | School writes only: 6.1, 6.4, 6.5, 8.10, 8.11 for a school caller, 8.15–8.21. Reads stay open. | Active |
 | `DISTRICT_NOT_LAUNCHED` | 409 | Requirement publish gates: 6.1 `status = "open"`, 6.4 moving an open requirement to an unlaunched district, 6.5 setting `open` when the district has `is_launched = false`. Draft saves stay allowed. | Active |
 | `CANDIDATE_NOT_FOUND` | 404 | 8.8 teacher-targeted message without a candidate on the requirement; 8.10 candidate outside the school's shared stage set. | Active |
+| `PASSWORD_CHANGE_REQUIRED` | 403 | Admin with `must_change_password = true` calls anything except 4.2 or 4.14. | Active |
+| `ROLE_NAME_EXISTS` | 409 | 7.15 role create/update with an existing name (case-insensitive). | Active |
+| `ROLE_IN_USE` | 409 | 7.15 archive a custom role still assigned to any admin, including revoked members. | Active |
+| `ROLE_ARCHIVED` | 409 | Assign, invite, resend, edit or accept an archived role. | Active |
+| `LAST_OWNER_REQUIRED` | 409 | Suspend, revoke, demote or otherwise deactivate the last active Owner. | Active |
+| `SELF_ACTION_NOT_ALLOWED` | 409 | Owner/Admin attempts self-suspend, self-revoke, self-password-reset or self-role-demotion. | Active |
+| `INVALID_MEMBER_TRANSITION` | 409 | Resend/cancel a non-pending invite, or another disallowed team-member state change. | Active |
+| `CONTACT_NOT_FOUND` | 404 | WhatsApp module contact id does not exist. | Active |
+| `CONTACT_EXISTS` | 409 | WhatsApp module contact duplicates an existing phone. | Active |
+| `TAG_NOT_FOUND` | 404 | WhatsApp module tag id does not exist. | Active |
+| `TAG_ALREADY_EXISTS` | 409 | WhatsApp module tag name already exists. | Active |
+| `TAG_IN_USE` | 409 | WhatsApp module tag cannot be deleted while referenced. | Active |
+| `CONVERSATION_NOT_FOUND` | 404 | WhatsApp module conversation id does not exist. | Active |
+| `TEMPLATE_NOT_FOUND` | 404 | WhatsApp module template id does not exist. | Active |
+| `CAMPAIGN_NOT_FOUND` | 404 | WhatsApp module campaign id does not exist. | Active |
+| `MESSAGE_NOT_FOUND` | 404 | WhatsApp module message id does not exist. | Active |
+| `NOTE_NOT_FOUND` | 404 | WhatsApp module note id does not exist. | Active |
+| `PHONE_IMMUTABLE` | 400 | WhatsApp module attempt to change a contact phone. | Active |
+| `CSV_HEADER_MISMATCH` | 400 | WhatsApp contact CSV header does not match the expected columns. | Active |
+| `PHONE_NOT_NORMALISABLE` | 400 | WhatsApp contact phone cannot be normalised to E.164. | Active |
+| `IMPORT_IN_PROGRESS` | 409 | A conflicting WhatsApp CSV import is already running. | Active |
+| `TEMPLATE_NAME_TAKEN` | 409 | WhatsApp template name already used. | Active |
+| `TEMPLATE_NOT_DRAFT` | 409 | WhatsApp template is not in draft for the requested edit/submit action. | Active |
+| `TEMPLATE_NOT_APPROVED` | 409 | WhatsApp send uses a template not approved by Meta. | Active |
+| `TEMPLATE_NOT_DISABLEABLE` | 409 | WhatsApp template cannot be disabled in its current state. | Active |
+| `TEMPLATE_VARIABLES_MISMATCH` | 409 | WhatsApp template variables do not match the payload example. | Active |
+| `NON_OPT_IN_NOT_ACKNOWLEDGED` | 400 | WhatsApp campaign for non-opt-in contacts without acknowledgement. | Active |
+| `CAMPAIGN_INVALID_TRANSITION` | 409 | WhatsApp campaign state change is not allowed. | Active |
+| `CAMPAIGN_RETRY_EXHAUSTED` | 409 | WhatsApp campaign retry budget exhausted. | Active |
+| `MEDIA_TOO_LARGE` | 422 | WhatsApp media exceeds the size limit (the only 422 code). | Active |
+| `WHATSAPP_NOT_CONFIGURED` | 503 | WhatsApp module called before Meta configuration is complete. | Active |
+| `WINDOW_CLOSED` | 409 | WhatsApp free-form reply outside the open 24-hour window. | Active |
+| `CONTACT_SUPPRESSED` | 409 | WhatsApp send to a suppressed/opted-out contact. | Active |
+| `MEDIA_EXPIRED` | 409 | WhatsApp media reference has expired. | Active |
+| `MEDIA_TEMPLATE_UNSUPPORTED` | 400 | WhatsApp template media header type is unsupported. | Active |
+| `SEND_BLOCKED` | 409 | WhatsApp send blocked by module policy/state. | Active |
+| `DAILY_LIMIT_REACHED` | 409 | WhatsApp daily send limit reached. | Active |
+| `TEMPLATE_IN_USE` | 409 | WhatsApp template is referenced by a campaign and cannot be removed. | Active |
+| `FREQUENCY_CAP_EXCEEDED` | 409 | WhatsApp per-contact frequency cap exceeded. | Active |
+| `META_SEND_FAILED` | 502 | Meta rejected or failed a WhatsApp send. | Active |
+| `META_TEMPLATE_SUBMIT_FAILED` | 502 | Meta failed a WhatsApp template submission. | Active |
+| `META_SYNC_FAILED` | 502 | Meta template/account sync failed. | Active |
+| `META_TEMPLATE_NOT_VISIBLE` | 502 | Submitted WhatsApp template is not yet visible from Meta. | Active |
+| `ACCOUNT_NOT_FOUND` | 404 | WhatsApp account id does not exist. | Active |
+| `ACCOUNT_NAME_EXISTS` | 409 | WhatsApp account name already exists. | Active |
+| `ACCOUNT_DEFAULT_REQUIRED` | 409 | WhatsApp account cannot be removed while it is the default. | Active |
+| `ACCOUNT_INACTIVE` | 409 | WhatsApp account is inactive for the requested action. | Active |
+| `AUDIENCE_NOT_FOUND` | 404 | WhatsApp audience id does not exist. | Active |
+| `AUDIENCE_NAME_EXISTS` | 409 | WhatsApp audience name already exists. | Active |
+| `AUDIENCE_INACTIVE` | 409 | WhatsApp audience is inactive for the requested action. | Active |
+| `AUDIENCE_LAST_ACTIVE` | 409 | WhatsApp last active audience cannot be removed. | Active |
 | `DUPLICATE_INVOICE_NUMBER` | 409 | Retired at v2.7. Was a client-supplied duplicate invoice number; unreachable once numbering became system-generated. Keep recognised; do not add to new handlers. | Retired |
 | `NOT_VERIFIED` | 403 | Retired as an HTTP code. Was for an unverified caller; the WhatsApp gate is worker-side, not an HTTP guard. Keep recognised. | Retired |
 | `PAYOUT_GUARD_BLOCKED` | 409 | Removed with the school-paid model. The school is never charged; no endpoint raises it. Do not re-add. | Removed |
@@ -2838,7 +3288,7 @@ The envelope and field rules are in §2.2. This registry is closed: 49 codes, 45
 ### 13.3 Provider mapping
 
 - Auth is local. Wrong email/password -> `401 INVALID_CREDENTIALS`; bad email/reset/invite token -> `400 AUTH_TOKEN_INVALID`/`AUTH_TOKEN_EXPIRED`; unverified email -> `403 EMAIL_NOT_VERIFIED`; suspended -> `403 ACCOUNT_SUSPENDED`; locked -> `429 ACCOUNT_LOCKED`. There is no auth provider error to map.
-- Meta/Resend/S3: asynchronous. A provider failure updates the notification row to `failed` and does not fail the business action. There is no `UPSTREAM_UNAVAILABLE` code; it was deliberately not added because no endpoint waits on those providers.
+- Meta/Resend/S3: asynchronous. A provider failure updates the notification row to `failed` and does not fail the business action. There is no automatic cross-channel fallback and no `UPSTREAM_UNAVAILABLE` code; it was deliberately not added because no endpoint waits on those providers. Admin retry of an email failure is explicit through 10.11.
 - Database: an unexpected constraint or connection failure is `500 INTERNAL_ERROR` with a request id; log the cause, never return it.
 
 ## 14. Field minimisation and exposure
@@ -2863,7 +3313,7 @@ A school sees a candidate only from `sent_to_school` onward and only on its own 
 
 ### 14.3 Admin
 
-Allowed: all teacher, school, requirement, pipeline, message, commission, invoice, template and notification data, plus the admin-only filters and audit views. Admin responses may include school names, teacher contact details, documents, verification history and strikes.
+Allowed: all teacher, school, requirement, pipeline, message, commission, invoice and template data, plus the admin-only filters and audit views. The admin delivery log and retry projection expose only 10.10's fields (never `to_address`, `payload` or provider bodies). Admin responses may include school names, teacher contact details, documents, verification history and strikes.
 
 Admin-only data must not leak into teacher or school payloads through a shared serializer. Build separate projections; do not return an ORM row and hide fields in the client.
 
@@ -2913,7 +3363,7 @@ Auth limits are defined in 15.4. For legacy business routes, v2.9 does not defin
 | API v2.9 leaves many success bodies unspecified. | This document defines minimal bodies per endpoint. The routes, guards and error codes are unchanged. |
 | API 4.2 names `qualification_ids`; the schema stores per-qualification detail. | The wire shape is a `qualifications` array carrying the id plus optional detail; an id-only object is valid. |
 | `personal_note` has no column. | Render it into `teacher_new_request`; do not persist it as a separate field. An optional `messages` row is a contract addition, not a schema column. |
-| Interview `notes` and completion `feedback` have no columns. | Accept them for the notification/admin view. For a rejection, store feedback in `requirement_teachers.reason`; for a selected result, log it and flag the gap. |
+| Interview `notes` and completion `feedback` lacked columns. | Resolved by `20261223100000_pipeline_notes_history_notifications`: nullable `requirement_teachers.interview_notes` and `interview_feedback` columns. 8.17 stores notes; 8.18 stores feedback for both selected and rejected results and also puts rejection feedback in `reason`. School/admin cards expose both; teacher projections do not. |
 | API says teacher response notifies the school, but the school scope rule hides the candidate before `send_to_school`. | 8.5 notifies the admin only; 8.12 is the first school notification. The source sentence is treated as applying to the interview response after the candidate is shared. |
 | API says `send_to_school` notifies the teacher, but v8 has no teacher-facing template for that stage. | Enqueue `school_candidate_sent` to the school only; the teacher sees the stage in 8.3/8.4. Do not invent a template. |
 | 8.21 said the school receives the new Commission summary, but a school has no commission permission. | Return the Pipeline card plus `{ commission_created: true, commission_status: "pending" }`; no rate, amount, payer or invoice data. Full commission stays admin/teacher only. |
@@ -2924,7 +3374,7 @@ Auth limits are defined in 15.4. For legacy business routes, v2.9 does not defin
 | PRD ADM-3 says an admin can add a teacher to a requirement pool as `sourced`, but no API route creates a `sourced` row; 8.1 creates `sent` directly. | Do not invent a route. `sourced` is an optional schema state with no send path; use 8.1 to send. A pool action needs a contract decision. |
 | `BUSINESS_RULES` 3.7/11.1 and API 9.15 say the replacement teacher carries no new commission, but 8.21 creates a commission for every `final_selected -> joined` row. | Unresolved. Do not implement replacement-specific commission suppression until decided; 8.21 remains unconditional. Flagged in `PIPELINE.md` 14. |
 | 8.16 says any shared-stage row may be rejected, and the shared set includes `joined`; post-join departure is defined on the commission. | Treat `joined` as terminal for 8.16; do not reject a joined row. A post-join exit uses 9.15. Needs confirmation. |
-| 8.6, 8.15 and 8.19 promise notifications for which v8 has no template (interview acceptance to school/admin, selection to teacher, no-show to admin). | Do not invent template keys. The state remains visible through the API; log the gap for `MESSAGES.md`. Existing 8.17/8.18/8.19 teacher templates still fire. |
+| 8.15 and 8.19 promise notifications. | Resolved by `20261223100000_pipeline_notes_history_notifications`: 8.15 enqueues `teacher_selected` (email + in-app to the teacher, no school name) and 8.19 enqueues `admin_interview_no_show` (email + in-app, one row per active admin). Neither has a WhatsApp template. 8.6's interview acceptance/decline is resolved by `school_interview_response` (email + in-app to the school user only). |
 | 8.12 re-checks school and teacher approval but not `requirements.status = 'open'`; a requirement closed after YES can still be shared. | Follow 8.12 as written; closing a requirement does not cancel existing rows. Re-checking is a contract change; flag for confirmation. |
 | School verification promises an audit trail; v9 had no actor/reason columns or history table. | Resolved: 7.9 writes `school_verification_history` with actor, previous/new status, reason and timestamp; S-12 is closed. |
 | Invoice cancellation promises an audit trail; v9 has only `cancel_reason`. | Log actor/timestamp to the application log. This is S-11. |
@@ -2939,12 +3389,14 @@ Auth limits are defined in 15.4. For legacy business routes, v2.9 does not defin
 | `INVOICE_ALREADY_EXISTS` and `INVOICE_EXISTS` look like duplicates. | `INVOICE_ALREADY_EXISTS` refuses a second create; `INVOICE_EXISTS` refuses to cancel a commission with a live invoice and carries the invoice identifiers. |
 | `users.is_banned` is named by the PRD but absent from v9. | Use `users.account_status = 'suspended'`, `teachers.is_banned` and session revocation. Do not write a non-existent column. |
 | `source_count` and `strike_count` have no triggers. | Increment atomically in the service; the counters are denormalised. |
-| `stage_history` is not stored. | Synthesise it from the surviving timestamps; do not claim a complete audit trail. |
+| `stage_history` is not stored; admin resync history is stored separately. | Synthesise `stage_history` from surviving timestamps; do not claim a complete audit trail. Expose persisted `status_history` on admin cards, newest-first. |
 | `storage_key` vs `teacher_documents.file_url`. | Store the private object key in `file_url`; mint presigned URLs at read time; never store a public URL. |
 | Email verification sets `users.account_status = 'active'`; school completion and teacher approval do not. | The school writes only its profile after activation; teacher approval makes the teacher requestable, while the auth account state is separate. |
 | PRD says a teacher account is usable after email confirmation. | The custom-auth migration closes this: 4.10 sets `users.email_verified_at`, 4.7 refuses an unverified email, and local account state is now an HTTP gate. |
 | The v2.9 `SCHOOL_BLOCKED` list does not include school profile update/complete (5.8/5.9). | Follow the enumerated list: those profile writes remain allowed while blocked; requirement creation, sourcing and pipeline writes are refused. |
 | API v2.9 contains `POST /v1/auth/bootstrap`, `POST /v1/admin/teachers/{id}/suspend` and `GET /v1/school/commissions`. | Retired with the custom-auth and teacher-paid model: bootstrap is replaced by 4.1 registration and 4.5 invites; suspend is folded into 4.6 ban/unban; school commissions are removed because the school has no commission read. |
+| Dynamic admin roles, Team & Access, audit log and admin message inbox were not in v2.9. | Added by `20261226100000_admin_rbac_audit` and endpoints 139-157: `admin_roles`, `admin_role_permissions`, `admin_audit_logs`, admin profile/lifecycle columns, fixed `team_access`/`audit_log` capabilities and 18 page keys. Owner is seeded as a permanent built-in role; Admin is seeded with all pages plus fixed capabilities. See 7.15-7.16, 8.23-8.24 and `docs/PERMISSIONS.md` §2.8-2.10. |
+| Admin invite/accept needed profile and mobile for team identity. | 4.5 now requires `full_name` and unique `mobile` with `admin_role_id`; 4.15 accepts required-when-missing `full_name` and `mobile`, returns `400 VALIDATION_ERROR` for an in-use mobile, and bumps `access_version`. Legacy admins with incomplete profile may remain active. |
 
 ### 16.2 Schema gaps (S-01–S-34)
 
@@ -2979,9 +3431,9 @@ The full descriptions and recommended migrations are in `SCHEMA.md` section 18. 
 | S-25 | Email case/mobile format not enforced. Normalise at sign-up/update; service validates the 10-digit mobile. |
 | S-26 | No GST-compliant invoice fields. D2; do not issue a real tax invoice until resolved. |
 | S-27 | No credit-note/refund table. A paid invoice cannot be reversed by 9.13; use the manual accounting process. |
-| S-28 | No notification read/delivered timestamps. `GET /v1/notifications` is history, not an unread inbox. |
-| S-29 | No general audit log; no school block actor; requirement status actor/timestamp absent. Log to the application log; do not claim schema audit. |
-| S-30 | No pipeline `updated_at`/history. `stage_history` is synthesised; 8.22 logs the change only to the application log. |
+| S-28 | Resolved for in-app read state by `20261225130000_notification_history_read_state`: `notification_logs.read_at` records read/unread and 10.1 returns `read_at`/`unread_count`; 10.1a/10.1b set it. `delivered_at` and `dismissed_at` remain absent; a `delivered` row has no distinct delivery timestamp. |
+| S-29 | Resolved for admin actions by `admin_audit_logs` (`20261226100000_admin_rbac_audit`), including school block and requirement status changes, with 2-year retention and redaction. Legacy `schools`/`requirements` actor columns remain absent; history lives in the audit log, not on those tables. |
+| S-30 | No pipeline `updated_at` and no full transition history. `stage_history` is synthesised; 8.22 records admin resync changes in `pipeline_status_history` and logs the attempt. |
 | S-31 | `commissions`/`invoices` `updated_at` nullable, no trigger. Service sets it on every update. |
 | S-32 | No salary/seat positivity or min<=max checks. 6.1 service-validates. |
 | S-33 | No `issued_by`/`created_by`. Invoice/commission creation is system-generated; document the decision. |
@@ -2998,7 +3450,7 @@ The full descriptions and recommended migrations are in `SCHEMA.md` section 18. 
 | S-06 — document storage | Open | Rename/add `storage_key`; the wire contract already uses it. |
 | S-11/S-13 — audit actors | Open | Add invoice cancellation actor and template reviewer, or keep application-log audit. S-12 is closed by school verification history. |
 
-D6 (OTP rate-limit enforcement), D9 (notification drain location) and S-07 (OTP storage) are closed by the approved blueprint. S-07 and S-08 are required pre-launch migrations in `docs/TECHNOLOGY.md` §25.3.
+D6 (OTP rate-limit enforcement), D9 (notification drain location) and S-07 (OTP storage) are closed by the approved blueprint. S-07 remains a required pre-launch migration in `docs/TECHNOLOGY.md` §25.3. S-08 is covered by the notification-management migration (`locked_until`, claimable/provider/user/admin indexes). `20261223090000_email_delivery_settings` adds the singleton provider table, and the later requirement-option, notification-read-state and admin RBAC/audit migrations bring the target to 46 tables; S-08 and notification management introduce no remaining schema gap.
 
 ## 17. Pins, references and changelog
 
@@ -3007,31 +3459,96 @@ D6 (OTP rate-limit enforcement), D9 (notification drain location) and S-07 (OTP 
 | Source | Version | Role |
 | --- | --- | --- |
 | `API_SPECIFICATION` (retired 2026-11-30) | v2.9 | Legacy route and guard source; fully reconciled into this document. |
-| `docs/API_ERROR_SPECIFICATION.md` | v2.7 | Envelope, error registry and guard order; custom-auth, legal, onboarding, school-verification and master-data codes aligned. |
+| `docs/API_ERROR_SPECIFICATION.md` | v2.14 | Envelope, error registry and guard order; custom-auth, legal, onboarding, school-verification, master-data, PIN, notification-management, email-delivery, requirement-master-option, experience-band, notification-history and admin RBAC alignment. |
 | `apps/api/prisma/migrations/0001_baseline/migration.sql` | v9 | Schema baseline; source of the initial Prisma migration. |
 | `apps/api/prisma/migrations/0004_signup_consents/migration.sql` | - | Legal documents and per-user consent evidence; placeholder terms/privacy rows. |
 | `apps/api/prisma/migrations/0005_auth_verify_email_copy/migration.sql` | - | Updates the email-verification copy only; no schema or row-count change. |
 | `apps/api/prisma/migrations/0006_s07_otp/migration.sql` | - | Replaces plaintext OTP storage with salted hashes and adds OTP event metadata. |
 | `apps/api/prisma/migrations/0007_auth_rate_events/migration.sql` | - | Adds the Postgres-backed auth rate-limit event table. |
 | `apps/api/prisma/migrations/0008_onboarding_improvements/migration.sql` | applied | Pending mobile, document metadata/current row, onboarding events and approval-result templates. |
-| `apps/api/prisma/seed.sql` | v8 | Baseline reference data: 15 template keys / 40 rows. The auth and onboarding migrations add 5 keys / 7 rows, and school verification adds 2 keys / 3 rows, for a target of 22 / 50. |
-| `docs/PRD.md` | v1.5 | Product intent and NFRs. |
-| `docs/BUSINESS_RULES.md` | v1.2 | Pipeline, commission, strike and replacement rules. |
-| `docs/ADMIN_SOP.md` | v1.2 | Operator remedies and daily checks. |
-| `docs/TECHNOLOGY.md` | v1.0 | Approved build blueprint and schema authority. |
+| `apps/api/prisma/seed.sql` | v8 | Baseline reference data: 15 template keys / 40 rows. The auth and onboarding migrations add 5 keys / 7 rows, school verification adds 2 / 3, school interview response adds 1 / 2, and `20261223100000_pipeline_notes_history_notifications` adds 2 / 4, for 25 keys / 56 rows. |
+| `apps/api/prisma/migrations/20261226100000_admin_rbac_audit/migration.sql` | applied | Dynamic admin roles/permissions, audit log, admin profile/lifecycle columns, seeded Owner and Admin roles, and backfill of existing admins to Admin. Adds 3 tables (46 total); no template rows changed. |
+| `docs/PRD.md` | v1.7 | Product intent and NFRs. |
+| `docs/BUSINESS_RULES.md` | v1.4 | Pipeline, commission, strike and replacement rules. |
+| `docs/ADMIN_SOP.md` | v1.8 | Operator remedies, Team & Access/audit/inbox operations and daily checks. |
+| `docs/TECHNOLOGY.md` | v1.6 | Approved build blueprint and schema authority. |
 | `SYSTEM_ARCHITECTURE.md` | v1.1 | Superseded on 2026-11-24; historical. |
-| `docs/SCHEMA.md` | v1.6 | Table shape, S-IDs and schema gaps. |
-| `docs/DECISIONS.md` | v1.6 | Decision register. |
-| `docs/PERMISSIONS.md` | v1.7 | Access-control specification and 125-endpoint-id permission matrix (124 live). |
-| `docs/PIPELINE.md` | v1.2 | Pipeline state model and transition matrix. |
-| `docs/JOBS.md` | v1.4 | Scheduled jobs, outbox drain, webhook processing and health reference. |
-| `docs/MESSAGES.md` | v1.4 | Message templates, channel presence and content rules. |
-| `docs/SCREENS.md` | v1.7 | Screen inventory, navigation and screen-to-API mapping. |
-| `docs/UI_DESIGN.md` | v1.6 | Visual system, component rules and interaction standards. |
-| `docs/API.md` | v1.5 | This contract. |
+| `docs/SCHEMA.md` | v1.14 | Table shape, S-IDs and schema gaps (46 tables). |
+| `docs/DECISIONS.md` | v1.13 | Decision register (including A25 dynamic admin RBAC, audit retention and shared admin inbox). |
+| `docs/PERMISSIONS.md` | v1.14 | Access-control specification, dynamic admin RBAC and 157-endpoint-id permission matrix (156 live). |
+| `docs/PIPELINE.md` | v1.5 | Pipeline state model, transition matrix and resync history. |
+| `docs/JOBS.md` | v1.8 | Scheduled jobs, outbox drain, email provider runtime resolution, webhook processing, audit retention and health reference. |
+| `docs/MESSAGES.md` | v1.11 | Message templates, channel presence, role settings and content rules (25 keys / 56 rows). |
+| `docs/SCREENS.md` | v2.6 | Screen inventory, navigation and screen-to-API mapping (Team & Access, Audit Log, admin inbox and permission-aware admin shell). |
+| `docs/UI_DESIGN.md` | v2.2 | Visual system, component rules and interaction standards. |
+| `docs/API.md` | v1.14 | This contract. |
 
 
 ### 17.2 Changelog
+
+**v1.14 - 2026-12-26 (dynamic admin RBAC, Team & Access, audit log and admin inbox)**
+
+- Added migration `20261226100000_admin_rbac_audit`: `admin_roles`, `admin_role_permissions`, `admin_audit_logs`; admin columns `full_name`, `admin_role_id`, `member_status`, `must_change_password`, `access_version`, `revoked_at`; seeded permanent Owner and built-in Admin roles; existing admins backfilled to Admin. Schema target is 46 tables; templates remain 25 keys / 56 rows.
+- Added endpoints 139-153 (7.15 Team & Access members/roles), 154-155 (7.16 audit log) and 156-157 (8.23-8.24 admin message inbox). Total is 157 endpoint ids (156 live; endpoint 23 reserved). Added 7 active error codes: `PASSWORD_CHANGE_REQUIRED`, `ROLE_NAME_EXISTS`, `ROLE_IN_USE`, `ROLE_ARCHIVED`, `LAST_OWNER_REQUIRED`, `SELF_ACTION_NOT_ALLOWED`, `INVALID_MEMBER_TRANSITION`; registry is 101 codes (97 active, 4 inactive).
+- Admin pages use 18 page-level permissions plus fixed `team_access` and `audit_log` capabilities. 2.10 maps every admin surface; pending-only roles are strictly scoped and non-pending teacher targets return `404 NOT_FOUND`. JWT carries `av`; admin session, forced password change, role/capability and visibility guards are in 12.1.
+- 4.5 invite requires `full_name`, unique `mobile` and `admin_role_id`. 4.15 accepts `full_name`/`mobile` when missing, returns `400 VALIDATION_ERROR` for an in-use mobile, and bumps `access_version`. Admin GET routes 7.1-7.14, 8.1-8.2, 8.8-8.12, 8.22-8.24, 9.x, 10.x and 5.15-5.23 are permission-gated per 2.10.
+- Admin writes and sensitive reads are recorded in `admin_audit_logs` with redacted payloads and 2-year retention (`audit_logs_purged` daily job); generic fallback covers admin mutations outside auth/own notifications/audit routes. Admin inbox lists existing threads only, returns each thread's `requirement_teacher_id` (nullable) so candidate threads can be opened with 8.9/8.24, uses shared admin unread state and explicit thread/message mark-seen.
+- `ADMIN_OWNER_EMAIL` startup guard ensures at least one active Owner or fails loudly; `admin:assign-owner` script supports explicit promotion.
+
+**v1.13 - 2026-12-25 (notification history content, deep links and read state)**
+
+- Added migration `20261225130000_notification_history_read_state`: nullable `notification_logs.read_at`. No new table, template, error code or role.
+- 10.1 now returns eligible own in-app rows as rendered `title`/`body` plus an allowlisted relative `deep_link`, `status`, `sent_at`, `created_at`, `read_at`, `pagination` and total `unread_count`. Raw `payload`, `to_address`, provider fields and `otp_verification` rows are excluded.
+- Added `PATCH /v1/notifications/{id}/read` (137) and `POST /v1/notifications/read-all` (138). Both are own-history read-state writes, idempotent and allowed for blocked schools; non-owned or ineligible ids return `404 NOT_FOUND`.
+- Deep links are derived server-side from existing role routes only: teacher `/teacher/requests/{requirement_teacher_id}` and `/teacher/profile`; school `/school/requirements/{requirement_id}/candidates/{requirement_teacher_id}` and `/school/profile`; otherwise `null`. Missing routes never become links.
+- Total is 138 endpoint ids (137 live; endpoint 23 reserved). Schema target remains 43 tables; notification templates remain 25 keys / 56 rows.
+
+**v1.12 - 2026-12-25 (experience month bands and multi-district teacher filters)**
+
+- Added `experience_levels.min_months` (nullable, unique, non-negative check) and migration `20261225120000_experience_level_ranges`. Active configured levels define month bands using stored `teachers.experience_months`; the next higher configured start is the exclusive upper bound.
+- Replaced active seed defaults with `Fresher (less than 1 year)` (0), `1–2 years` (12), `2–3 years` (24), `3–4 years` (36), `4–5 years` (48) and `5+ years` (60). Legacy `Fresher`, `0–2 years`, `2–5 years` and other active unconfigured rows are deactivated without rewriting requirement snapshots; existing `5+ years` is configured at 60.
+- Admin master experience-level create/update accepts `min_months` 0-1200; creation and reactivation of an unconfigured level require it and duplicate starts return `400 VALIDATION_ERROR` on `min_months`. Inactive unconfigured levels remain editable while inactive.
+- `GET /v1/admin/teachers` adds `experience_level_id` (active configured level only; null `experience_months` excluded) and repeatable `district_ids` (1-100 unique, state-scoped when combined with `state_id`; `district_ids` wins if `district_id` is also supplied). No endpoint, permission, error code or template changed; total remains 136 endpoint ids (135 live).
+
+**v1.11 - 2026-12-25 (admin-managed requirement options)**
+
+- Added public active reads `GET /v1/master/hiring-types` (135) and `GET /v1/master/experience-levels` (136), ordered by `display_order` then `name`.
+- Extended admin master data with `hiring_type` and `experience_level` types: list, filter, create, update/deactivate. Renaming either type updates matching `requirements.hiring_type` / `requirements.experience_required` snapshots in the same transaction; deactivation hides the option from new selections but leaves existing requirements unchanged.
+- 6.1/6.4 now require `experience_required` (active `experience_levels.name`, max 200) and `hiring_type` (active `hiring_types.name`, max 100); missing or unknown options return `400 VALIDATION_ERROR` field issues. On update, an unchanged saved value is accepted even when that option is inactive.
+- Added migration `20261225100000_requirement_master_options` and seed defaults: hiring types `Full time`, `Part time`, `Contract`, `Visiting`; experience levels `Fresher`, `0–2 years`, `2–5 years`, `5+ years`. Existing `2 years` maps to `2–5 years`; legacy hiring-type snapshots are canonicalised to master names and unknown distinct values are added as active options.
+- Schema target is 43 tables; no notification template, error code or role changed. Total is 136 endpoint ids (135 live; endpoint 23 reserved).
+
+**v1.10 - 2026-12-24 (strict single-request rule)**
+
+- 8.1 now allows at most one `requirement_teachers` row per `(requirement, teacher)` pair for its lifetime. Any existing row, including `rejected`, `expired` and `joined`, is never reused, updated or re-sent and returns `409 ALREADY_REQUESTED`; success is always `201`. The duplicate and any-status row guard runs before body validation, and concurrent duplicate sends map to `ALREADY_REQUESTED` without a second row, source counter increment or notification.
+- A replacement for a departed or declined teacher must be a different approved teacher with no existing row for the requirement. No endpoint, error code, schema change or notification template was added.
+
+**v1.9 - 2026-12-23 (pipeline notes, feedback, resync history and notifications)**
+
+- Added nullable `requirement_teachers.interview_notes` and `interview_feedback`; 8.17 persists optional scheduling `notes`, 8.18 persists optional `feedback` for both selected and rejected outcomes (rejections also retain it in `reason`). School pipeline cards, school candidate detail and admin request cards expose both fields; teacher projections do not.
+- Added `pipeline_status_history` and `AdminRequestCard.status_history` newest-first entries `{ previous_status, new_status, changed_by, created_at }`; 8.22 writes one row only when the status actually changes and passes the authenticated admin id as `changed_by`. `stage_history` remains synthesised.
+- 8.15 now enqueues `teacher_selected` (email + in-app to the teacher, no school name, `entity_ref = <requirement_teacher_id>`); 8.19 now enqueues `admin_interview_no_show` (email + in-app, one row per active admin, `entity_ref = <requirement_teacher_id>:no_show:<admin_id>`, may name the school). No WhatsApp templates were added and no automatic fallback exists.
+- Added `20261223100000_pipeline_notes_history_notifications`; template inventory is 25 keys / 56 rows (11 WhatsApp, 24 email, 21 in-app) and schema target is 41 tables. No endpoint id, route, guard, error code or transition was added.
+
+**v1.8 - 2026-12-23 (email delivery settings)**
+
+- Added admin-only global email delivery settings `GET /v1/admin/email-delivery-settings` (133) and `PUT /v1/admin/email-delivery-settings` (134) backed by singleton `email_delivery_settings`: one active `resend` or `ses` provider, shared From address, encrypted credentials and masked reads. No credential is ever returned.
+- Added `email_provider` (`resend` or `ses`) and `email_credential_source`/`email_delivery_source` projection rules for environment fallback; an incomplete SES configuration is not configured.
+- Outbox email delivery resolves active settings at runtime, makes no provider call and leaves email rows `pending` when the active provider is unconfigured, and never falls back to the other provider or channel. Provider switch does not requeue failed rows; pending rows and manual retries use the active provider. Outbox worker always starts.
+- Added `email_delivery_settings` target (40 tables) and migration `20261223090000_email_delivery_settings`; no template row or error code changed. Total is 134 endpoint ids (133 live; endpoint 23 is reserved) and 50 codes (46 active).
+
+**v1.7 - 2026-12-22 (notification management)**
+
+- Added admin-only role channel settings `GET /v1/admin/notification-settings` (129) and `PUT /v1/admin/notification-settings/{role}` (130) backed by `notification_channel_settings` seeded for `admin`, `teacher`, `school` × `email`, `in_app`, `whatsapp` (nine enabled rows). Five protected keys ignore settings.
+- Added admin redacted delivery log `GET /v1/admin/notifications` (131) and same-row email-only retry `POST /v1/admin/notifications/{id}/retry` (132); `can_retry` reflects retryable failed/cancelled email rows; projection never includes `to_address`, `payload`, template body or provider bodies.
+- Added `NOTIFICATION_NOT_RETRYABLE` (409) and documented `ONBOARDING_INCOMPLETE` in error restatement; registry is 50 codes (46 active). Worker cancels disabled pending rows with `Channel disabled for role.`, never auto-falls back, and S-08 schema changes are included in the notification-management migration. Total is 132 endpoint ids (131 live; endpoint 23 is reserved).
+- `docs/API_ERROR_SPECIFICATION.md` v2.9 aligns the previously missing `ONBOARDING_INCOMPLETE` and adds `NOTIFICATION_NOT_RETRYABLE`; counts reconcile to 50/46.
+
+**v1.6 - 2026-12-22 (8.6 school interview response)**
+
+- 8.6 accept/decline now enqueues `school_interview_response` to the school user on email and in-app (`entity_ref = <requirement_teacher_id>:interview:<accepted|declined>`). The school is notified, not the admin; the template is one per response value and repeated identical responses are idempotent. Email is skipped if the school user has no email; in-app is unconditional.
+- Added `GET /v1/school/requirements/{id}/messages` (endpoint 128): requirement-level notes visible to the caller's own school (addressed to school or authored by the school), excluding candidate threads. Blocked schools keep read access; unsubmitted schools receive `409 ONBOARDING_INCOMPLETE`. Total is 128 endpoint ids (127 live; endpoint 23 is reserved) and 47 codes.
+- `AdminRequestCard` now includes `stage_history`, synthesised from surviving timestamps using shared stages only.
 
 **v1.5 - 2026-12-06 (admin master filters)**
 

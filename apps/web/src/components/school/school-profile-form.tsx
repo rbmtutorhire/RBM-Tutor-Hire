@@ -18,7 +18,6 @@ import { FormField } from '@/components/ui/form-field';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { ApiError, api, fieldErrors as apiFieldErrors } from '@/lib/api-client';
-import { cn } from '@/lib/utils';
 
 export type SchoolProfileSection = 'full' | 'identity' | 'location' | 'contact';
 
@@ -46,7 +45,6 @@ export function SchoolProfileForm({
   school,
   section = 'full',
   submitLabel = 'Save details',
-  stickyActions = false,
   hideHeading = false,
   onSaved,
   onSaveExit,
@@ -56,7 +54,6 @@ export function SchoolProfileForm({
   school: SchoolSummary;
   section?: SchoolProfileSection;
   submitLabel?: string;
-  stickyActions?: boolean;
   hideHeading?: boolean;
   onSaved?: () => void;
   onSaveExit?: () => void;
@@ -152,6 +149,18 @@ export function SchoolProfileForm({
     });
   }
 
+  function clearError(field: string): void {
+    setErrors((current) => {
+      if (!(field in current)) {
+        return current;
+      }
+
+      const next = { ...current };
+      delete next[field];
+      return next;
+    });
+  }
+
   const [savedSnapshot, setSavedSnapshot] = useState(() => snapshot());
   const dirty = snapshot() !== savedSnapshot;
 
@@ -189,9 +198,13 @@ export function SchoolProfileForm({
     queryFn: () => api.master.districts(),
     enabled: districtId !== '' && resolvedDistrictName === '',
   });
-  const currentDistrict = (districtsQuery.data?.items ?? []).find((district) => district.id === districtId);
+  const currentDistrict = (districtsQuery.data?.items ?? []).find(
+    (district) => district.id === districtId,
+  );
   const displayDistrict = resolvedDistrictName || currentDistrict?.name || '';
-  const displayState = resolvedStateName || (currentDistrict ? (stateNameById.get(currentDistrict.state_id) ?? '') : '');
+  const displayState =
+    resolvedStateName ||
+    (currentDistrict ? (stateNameById.get(currentDistrict.state_id) ?? '') : '');
 
   const saveMutation = useMutation({
     mutationFn: (body: SchoolProfileUpdateRequest) => api.me.school.updateProfile(body),
@@ -343,6 +356,14 @@ export function SchoolProfileForm({
         </div>
       ) : null}
 
+      {Object.keys(errors).length > 0 ? (
+        <Alert variant="error" title="Check the highlighted fields">
+          {Object.keys(errors).length === 1
+            ? 'One field needs attention before the profile can be saved.'
+            : `${Object.keys(errors).length} fields need attention before the profile can be saved.`}
+        </Alert>
+      ) : null}
+
       <Card>
         {hideHeading ? null : (
           <CardHeader>
@@ -358,21 +379,41 @@ export function SchoolProfileForm({
         <CardContent>
           <form
             ref={formRef}
-            className="space-y-6"
+            className="space-y-7"
             noValidate
             onSubmit={(event) => void handleSave(event)}
           >
-            <div className="grid gap-5 md:grid-cols-2">
-              {showIdentity ? (
-                <>
+            {showIdentity ? (
+              <fieldset
+                className={
+                  section === 'full'
+                    ? 'rounded-card border border-line bg-canvas/35 p-4 sm:p-5'
+                    : undefined
+                }
+              >
+                {section === 'full' ? (
+                  <legend className="px-1.5 text-sm font-semibold text-primary">
+                    School identity
+                  </legend>
+                ) : null}
+                <div className="grid gap-5 md:grid-cols-2">
                   <FormField id="school-name" label="School name *" error={errors.name}>
-                    <Input value={name} onChange={(event) => setName(event.target.value)} />
+                    <Input
+                      value={name}
+                      onChange={(event) => {
+                        setName(event.target.value);
+                        clearError('name');
+                      }}
+                    />
                   </FormField>
 
                   <FormField id="school-type" label="School type *" error={errors.school_type_id}>
                     <Select
                       value={schoolTypeId}
-                      onChange={(event) => setSchoolTypeId(event.target.value)}
+                      onChange={(event) => {
+                        setSchoolTypeId(event.target.value);
+                        clearError('school_type_id');
+                      }}
                     >
                       <option value="">Choose a type</option>
                       {(schoolTypesQuery.data?.items ?? []).map((item) => (
@@ -392,7 +433,13 @@ export function SchoolProfileForm({
                   </FormField>
 
                   <FormField id="school-board" label="Board *" error={errors.board_id}>
-                    <Select value={boardId} onChange={(event) => setBoardId(event.target.value)}>
+                    <Select
+                      value={boardId}
+                      onChange={(event) => {
+                        setBoardId(event.target.value);
+                        clearError('board_id');
+                      }}
+                    >
                       <option value="">Choose a board</option>
                       {(boardsQuery.data?.items ?? []).map((item) => (
                         <option key={item.id} value={item.id}>
@@ -409,7 +456,13 @@ export function SchoolProfileForm({
                   </FormField>
 
                   <FormField id="school-website" label="Website" error={errors.website} optional>
-                    <Input value={website} onChange={(event) => setWebsite(event.target.value)} />
+                    <Input
+                      value={website}
+                      onChange={(event) => {
+                        setWebsite(event.target.value);
+                        clearError('website');
+                      }}
+                    />
                   </FormField>
 
                   <FormField
@@ -421,28 +474,53 @@ export function SchoolProfileForm({
                     <Input
                       inputMode="numeric"
                       value={establishedYear}
-                      onChange={(event) => setEstablishedYear(event.target.value)}
+                      onChange={(event) => {
+                        setEstablishedYear(event.target.value);
+                        clearError('established_year');
+                      }}
                     />
                   </FormField>
-                </>
-              ) : null}
+                </div>
+              </fieldset>
+            ) : null}
 
-              {showLocation ? (
-                <>
+            {showLocation ? (
+              <fieldset
+                className={
+                  section === 'full'
+                    ? 'rounded-card border border-line bg-canvas/35 p-4 sm:p-5'
+                    : undefined
+                }
+              >
+                {section === 'full' ? (
+                  <legend className="px-1.5 text-sm font-semibold text-primary">
+                    School location
+                  </legend>
+                ) : null}
+                <div className="grid gap-5 md:grid-cols-2">
                   <FormField
                     id="school-address"
                     label="Address *"
                     error={errors.address}
                     className="md:col-span-2"
                   >
-                    <Input value={address} onChange={(event) => setAddress(event.target.value)} />
+                    <Input
+                      value={address}
+                      onChange={(event) => {
+                        setAddress(event.target.value);
+                        clearError('address');
+                      }}
+                    />
                   </FormField>
 
                   <FormField
                     id="school-pincode"
                     label="PIN code *"
                     error={errors.pincode ?? pincodeError ?? undefined}
-                    hint={pincodeHint ?? 'Enter the 6-digit school PIN. State and district lock from it.'}
+                    hint={
+                      pincodeHint ??
+                      'Enter the 6-digit school PIN. State and district lock from it.'
+                    }
                   >
                     <Input
                       inputMode="numeric"
@@ -456,14 +534,8 @@ export function SchoolProfileForm({
                         setResolvedDistrictName('');
                         setResolvedStateName('');
                         setPincodeHint(null);
-                        setErrors((current) => {
-                          if (!('pincode' in current)) {
-                            return current;
-                          }
-                          const nextErrors = { ...current };
-                          delete nextErrors.pincode;
-                          return nextErrors;
-                        });
+                        clearError('pincode');
+                        clearError('district_id');
                       }}
                       onBlur={() => {
                         const pin = pincode.trim();
@@ -487,14 +559,31 @@ export function SchoolProfileForm({
                     <Input value={displayState} disabled placeholder="Resolved from PIN" />
                   </FormField>
 
-                  <FormField id="school-district" label="District (locked)" error={errors.district_id}>
+                  <FormField
+                    id="school-district"
+                    label="District (locked)"
+                    error={errors.district_id}
+                  >
                     <Input value={displayDistrict} disabled placeholder="Resolved from PIN" />
                   </FormField>
-                </>
-              ) : null}
+                </div>
+              </fieldset>
+            ) : null}
 
-              {showContact ? (
-                <>
+            {showContact ? (
+              <fieldset
+                className={
+                  section === 'full'
+                    ? 'rounded-card border border-line bg-canvas/35 p-4 sm:p-5'
+                    : undefined
+                }
+              >
+                {section === 'full' ? (
+                  <legend className="px-1.5 text-sm font-semibold text-primary">
+                    Authorized contact
+                  </legend>
+                ) : null}
+                <div className="grid gap-5 md:grid-cols-2">
                   <FormField
                     id="school-contact-person"
                     label="Contact person *"
@@ -502,7 +591,10 @@ export function SchoolProfileForm({
                   >
                     <Input
                       value={contactPerson}
-                      onChange={(event) => setContactPerson(event.target.value)}
+                      onChange={(event) => {
+                        setContactPerson(event.target.value);
+                        clearError('contact_person');
+                      }}
                     />
                   </FormField>
 
@@ -510,7 +602,10 @@ export function SchoolProfileForm({
                     <Input
                       inputMode="tel"
                       value={phone}
-                      onChange={(event) => setPhone(event.target.value)}
+                      onChange={(event) => {
+                        setPhone(event.target.value);
+                        clearError('phone');
+                      }}
                     />
                   </FormField>
 
@@ -518,33 +613,43 @@ export function SchoolProfileForm({
                     <Input
                       type="email"
                       value={email}
-                      onChange={(event) => setEmail(event.target.value)}
+                      onChange={(event) => {
+                        setEmail(event.target.value);
+                        clearError('email');
+                      }}
                     />
                   </FormField>
-                </>
-              ) : null}
-            </div>
+                </div>
+              </fieldset>
+            ) : null}
 
-            <div
-              className={cn(
-                'flex flex-wrap items-center gap-3',
-                stickyActions &&
-                  'sticky bottom-0 z-10 -mx-6 -mb-6 rounded-b-card border-t border-line bg-surface/95 px-6 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur sm:static sm:mx-0 sm:mb-0 sm:rounded-none sm:border-0 sm:bg-transparent sm:p-0',
-              )}
-            >
-              {onBack === undefined ? null : (
-                <Button type="button" variant="outline" className="min-h-11" onClick={onBack}>
-                  Back
+            <div className="flex flex-col gap-3 border-t border-line pt-5 sm:flex-row sm:flex-wrap sm:items-center">
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                {onBack === undefined ? null : (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="min-h-11 w-full sm:w-auto"
+                    onClick={onBack}
+                  >
+                    Back
+                  </Button>
+                )}
+                <Button type="submit" loading={saving} className="min-h-11 w-full sm:w-auto">
+                  {submitLabel}
                 </Button>
-              )}
-              <Button type="submit" loading={saving} className="min-h-11">
-                {submitLabel}
-              </Button>
-              {dirty ? (
-                <span className="text-sm font-semibold text-warning">Unsaved changes</span>
-              ) : (
-                <span className="text-sm text-ink-muted">All changes saved</span>
-              )}
+              </div>
+              <span
+                role="status"
+                aria-live="polite"
+                className={
+                  dirty
+                    ? 'text-sm font-semibold text-warning sm:ml-auto'
+                    : 'text-sm text-ink-muted sm:ml-auto'
+                }
+              >
+                {dirty ? 'Unsaved changes' : 'All changes saved'}
+              </span>
             </div>
           </form>
         </CardContent>

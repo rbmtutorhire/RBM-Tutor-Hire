@@ -10,7 +10,7 @@ import { z } from 'zod';
 
 import { ApiError } from '../lib/errors.js';
 import { parseBody, parseQuery } from '../lib/validation.js';
-import { requireAuth, requireSchoolOrAdmin, requireRole } from '../middleware/auth.js';
+import { requireAuth, requireSchoolOrAdminPage, requireRole } from '../middleware/auth.js';
 import { requireOnboardingComplete } from '../middleware/onboarding.js';
 import {
   changeRequirementStatus,
@@ -42,7 +42,7 @@ function callerRole(response: { locals: Record<string, unknown> }): 'school' | '
 
 requirementsRouter.get(
   '/',
-  requireSchoolOrAdmin,
+  requireSchoolOrAdminPage('requirements'),
   requireOnboardingComplete,
   async (request, response) => {
     const query = parseQuery(requirementListQuerySchema, request);
@@ -65,7 +65,7 @@ requirementsRouter.post('/', schoolOnly, requireOnboardingComplete, async (reque
 
 requirementsRouter.get(
   '/:id',
-  requireSchoolOrAdmin,
+  requireSchoolOrAdminPage('requirements'),
   requireOnboardingComplete,
   async (request, response) => {
     const data = await getRequirement(
@@ -80,7 +80,7 @@ requirementsRouter.get(
 
 requirementsRouter.put(
   '/:id',
-  requireSchoolOrAdmin,
+  requireSchoolOrAdminPage('requirements'),
   requireOnboardingComplete,
   async (request, response) => {
     const input = parseBody(requirementUpdateRequestSchema, request);
@@ -97,7 +97,7 @@ requirementsRouter.put(
 
 requirementsRouter.patch(
   '/:id/status',
-  requireSchoolOrAdmin,
+  requireSchoolOrAdminPage('requirements'),
   requireOnboardingComplete,
   async (request, response) => {
     const input = parseBody(requirementStatusRequestSchema, request);

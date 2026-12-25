@@ -4,6 +4,7 @@ import type {
   RequestCreateResponse,
   RequestListQuery,
   RequestRespondRequest,
+  TeacherInterviewResponseRequest,
   TeacherRequest,
   TeacherRequestListResponse,
 } from '@rbm/contracts';
@@ -15,6 +16,8 @@ import { webBaseUrl } from '../config.js';
 import type { Prisma } from '../generated/prisma/client.js';
 import { getDb } from '../lib/db.js';
 import { ApiError } from '../lib/errors.js';
+import { notificationChannelAllowed } from './notifications.js';
+import { stageHistory } from './pipeline.js';
 
 const shortCodeAlphabet = 'ABCDEFGHJKLMNPQRTUVWXYZ2346789';
 const shortCodeLength = 6;
@@ -53,6 +56,9 @@ const requirementInclude = {
         select: { id: true, email: true, mobile: true },
       },
     },
+  },
+  pipeline_status_history: {
+    orderBy: { created_at: 'desc' },
   },
 } satisfies Prisma.requirement_teachersInclude;
 
@@ -177,6 +183,14 @@ function serializePipelineCard(row: RequirementTeacherRow): AdminRequestCard {
     reason: row.reason,
     reason_source: reasonSource(row.reason_source),
     rejected_at: row.rejected_at === null ? null : row.rejected_at.toISOString(),
+    stage_history: stageHistory(row),
+    status_history: row.pipeline_status_history.map((history) => ({
+      previous_status:
+        history.previous_status === null ? null : pipelineStatus(history.previous_status),
+      new_status: pipelineStatus(history.new_status),
+      changed_by: history.changed_by,
+      created_at: history.created_at.toISOString(),
+    })),
     interview:
       interviewDate === null || interviewTime === null
         ? null
@@ -194,6 +208,8 @@ function serializePipelineCard(row: RequirementTeacherRow): AdminRequestCard {
                 ? row.interview_status
                 : null,
           },
+    interview_notes: row.interview_notes,
+    interview_feedback: row.interview_feedback,
     joined_on: isoDate(row.joined_on),
     salary_confirmed: row.salary_confirmed ?? false,
     salary_amount: salaryAmount(row.salary_amount),
@@ -218,6 +234,19 @@ function serializePipelineCard(row: RequirementTeacherRow): AdminRequestCard {
     },
     school: school === null ? null : { id: school.id, name: school.name },
   };
+}
+
+export async function getAdminRequestCard(id: string): Promise<AdminRequestCard> {
+  const row = await getDb().requirement_teachers.findUnique({
+    where: { id },
+    include: requirementInclude,
+  });
+
+  if (row === null) {
+    throw ApiError.notFound('Request not found.');
+  }
+
+  return serializePipelineCard(row);
 }
 
 function validationFields(error: z.ZodError): Array<{ field: string; issue: string }> {
@@ -301,7 +330,15 @@ async function enqueueTeacherNewRequest(
   const entityRef = input.row.short_code ?? '';
 
   if (input.row.short_code !== null) {
-    if (user.mobile !== null && user.mobile.length > 0) {
+    if (
+      user.mobile !== null &&
+      user.mobile.length > 0 &&
+      (await notificationChannelAllowed(tx, {
+        role: 'teacher',
+        channel: 'whatsapp',
+        templateKey: 'teacher_new_request',
+      }))
+    ) {
       await tx.notification_logs.create({
         data: {
           user_id: user.id,
@@ -316,7 +353,14 @@ async function enqueueTeacherNewRequest(
       });
     }
 
-    if (user.email.length > 0) {
+    if (
+      user.email.length > 0 &&
+      (await notificationChannelAllowed(tx, {
+        role: 'teacher',
+        channel: 'email',
+        templateKey: 'teacher_new_request',
+      }))
+    ) {
       await tx.notification_logs.create({
         data: {
           user_id: user.id,
@@ -331,18 +375,26 @@ async function enqueueTeacherNewRequest(
       });
     }
 
-    await tx.notification_logs.create({
-      data: {
-        user_id: user.id,
+    if (
+      await notificationChannelAllowed(tx, {
+        role: 'teacher',
         channel: 'in_app',
-        template_key: 'teacher_new_request',
-        to_address: user.id,
-        payload,
-        status: 'pending',
-        entity_ref: entityRef,
-        created_at: input.now,
-      },
-    });
+        templateKey: 'teacher_new_request',
+      })
+    ) {
+      await tx.notification_logs.create({
+        data: {
+          user_id: user.id,
+          channel: 'in_app',
+          template_key: 'teacher_new_request',
+          to_address: user.id,
+          payload,
+          status: 'pending',
+          entity_ref: entityRef,
+          created_at: input.now,
+        },
+      });
+    }
   }
 }
 
@@ -371,7 +423,15 @@ async function enqueueAdminTeacherResponse(
   for (const admin of admins) {
     const entityRef = `${input.row.short_code ?? ''}:response:${admin.id}`;
 
-    if (admin.mobile !== null && admin.mobile.length > 0) {
+    if (
+      admin.mobile !== null &&
+      admin.mobile.length > 0 &&
+      (await notificationChannelAllowed(tx, {
+        role: 'admin',
+        channel: 'whatsapp',
+        templateKey: 'admin_teacher_response',
+      }))
+    ) {
       await tx.notification_logs.create({
         data: {
           user_id: admin.id,
@@ -386,19 +446,107 @@ async function enqueueAdminTeacherResponse(
       });
     }
 
-    await tx.notification_logs.create({
-      data: {
-        user_id: admin.id,
+    if (
+      await notificationChannelAllowed(tx, {
+        role: 'admin',
         channel: 'in_app',
-        template_key: 'admin_teacher_response',
-        to_address: admin.id,
-        payload,
-        status: 'pending',
-        entity_ref: entityRef,
-        created_at: input.now,
-      },
+        templateKey: 'admin_teacher_response',
+      })
+    ) {
+      await tx.notification_logs.create({
+        data: {
+          user_id: admin.id,
+          channel: 'in_app',
+          template_key: 'admin_teacher_response',
+          to_address: admin.id,
+          payload,
+          status: 'pending',
+          entity_ref: entityRef,
+          created_at: input.now,
+        },
+      });
+    }
+  }
+}
+
+async function enqueueSchoolInterviewResponse(
+  tx: Prisma.TransactionClient,
+  input: {
+    row: RequirementTeacherRow;
+    requirement: NonNullable<RequirementTeacherRow['requirements']>;
+    accept: boolean;
+    now: Date;
+  },
+): Promise<void> {
+  const school = input.requirement.schools;
+
+  if (school === null || school.user_id === null) {
+    return;
+  }
+
+  const schoolUser = await tx.users.findUnique({
+    where: { id: school.user_id },
+    select: { id: true, email: true },
+  });
+
+  if (schoolUser === null) {
+    return;
+  }
+
+  const response = input.accept ? 'accepted' : 'declined';
+  const payload: Prisma.InputJsonObject = {
+    teacher_name: input.row.teachers?.full_name ?? 'Teacher',
+    school_name: school.name,
+    response,
+    requirement_title: input.requirement.title ?? 'Requirement',
+    url: `${webBaseUrl()}/school/requirements/${input.requirement.id}/candidates/${input.row.id}`,
+  };
+  const entityRef = `${input.row.id}:interview:${response}`;
+  const rows: Prisma.notification_logsCreateManyInput[] = [];
+
+  if (
+    schoolUser.email.length > 0 &&
+    (await notificationChannelAllowed(tx, {
+      role: 'school',
+      channel: 'email',
+      templateKey: 'school_interview_response',
+    }))
+  ) {
+    rows.push({
+      user_id: schoolUser.id,
+      channel: 'email',
+      template_key: 'school_interview_response',
+      to_address: schoolUser.email,
+      payload,
+      status: 'pending',
+      entity_ref: entityRef,
+      created_at: input.now,
     });
   }
+
+  if (
+    await notificationChannelAllowed(tx, {
+      role: 'school',
+      channel: 'in_app',
+      templateKey: 'school_interview_response',
+    })
+  ) {
+    rows.push({
+      user_id: schoolUser.id,
+      channel: 'in_app',
+      template_key: 'school_interview_response',
+      to_address: schoolUser.id,
+      payload,
+      status: 'pending',
+      entity_ref: entityRef,
+      created_at: input.now,
+    });
+  }
+
+  await tx.notification_logs.createMany({
+    data: rows,
+    skipDuplicates: true,
+  });
 }
 
 export async function sendTeacherRequest(
@@ -491,15 +639,14 @@ export async function sendTeacherRequest(
         teacher_id: teacher.id,
       },
     },
-    include: requirementInclude,
+    select: { id: true },
   });
 
-  if (
-    existingRow !== null &&
-    existingRow.status !== 'rejected' &&
-    existingRow.status !== 'expired'
-  ) {
-    throw new ApiError('ALREADY_REQUESTED', 'This teacher already has a live request.');
+  if (existingRow !== null) {
+    throw new ApiError(
+      'ALREADY_REQUESTED',
+      'This teacher has already been requested for this requirement.',
+    );
   }
 
   const parsed = requestCreateRequestSchema.safeParse(rawBody);
@@ -515,104 +662,75 @@ export async function sendTeacherRequest(
     const shortCode = await uniqueShortCode();
 
     try {
-      if (existingRow === null) {
-        const createdId = await db.$transaction(async (tx) => {
-          const created = await tx.requirement_teachers.create({
-            data: {
+      const createdId = await db.$transaction(async (tx) => {
+        const created = await tx.requirement_teachers.create({
+          data: {
+            requirement_id: requirement.id,
+            teacher_id: teacher.id,
+            status: 'sent',
+            short_code: shortCode,
+            expires_at: expiresAt,
+            created_at: now,
+          },
+          select: { id: true },
+        });
+
+        await tx.requirements.update({
+          where: { id: requirement.id },
+          data: { source_count: { increment: 1 } },
+        });
+
+        const row = await tx.requirement_teachers.findUniqueOrThrow({
+          where: { id: created.id },
+          include: requirementInclude,
+        });
+
+        await enqueueTeacherNewRequest(tx, {
+          row,
+          requirement,
+          now,
+          personalNote: parsed.data.personal_note,
+        });
+
+        return created.id;
+      });
+
+      const row = await db.requirement_teachers.findUniqueOrThrow({
+        where: { id: createdId },
+        select: { id: true, status: true, short_code: true, expires_at: true },
+      });
+
+      return {
+        created: true,
+        data: {
+          id: row.id,
+          status: 'sent',
+          short_code: row.short_code ?? shortCode,
+          expires_at: (row.expires_at ?? expiresAt).toISOString(),
+        },
+      };
+    } catch (error) {
+      if (isUniqueConstraintError(error)) {
+        const concurrentRow = await db.requirement_teachers.findUnique({
+          where: {
+            requirement_id_teacher_id: {
               requirement_id: requirement.id,
               teacher_id: teacher.id,
-              status: 'sent',
-              short_code: shortCode,
-              expires_at: expiresAt,
-              created_at: now,
             },
-            select: { id: true },
-          });
-
-          await tx.requirements.update({
-            where: { id: requirement.id },
-            data: { source_count: { increment: 1 } },
-          });
-
-          const row = await tx.requirement_teachers.findUniqueOrThrow({
-            where: { id: created.id },
-            include: requirementInclude,
-          });
-
-          await enqueueTeacherNewRequest(tx, {
-            row,
-            requirement,
-            now,
-            personalNote: parsed.data.personal_note,
-          });
-
-          return created.id;
-        });
-
-        const row = await db.requirement_teachers.findUniqueOrThrow({
-          where: { id: createdId },
-          select: { id: true, status: true, short_code: true, expires_at: true },
-        });
-
-        return {
-          created: true,
-          data: {
-            id: row.id,
-            status: 'sent',
-            short_code: row.short_code ?? shortCode,
-            expires_at: (row.expires_at ?? expiresAt).toISOString(),
           },
-        };
-      } else {
-        const row = await db.$transaction(async (tx) => {
-          const updated = await tx.requirement_teachers.update({
-            where: { id: existingRow.id },
-            data: {
-              status: 'sent',
-              response: null,
-              responded_at: null,
-              reason: null,
-              reason_source: null,
-              rejected_at: null,
-              expires_at: expiresAt,
-              short_code: shortCode,
-            },
-            select: { id: true },
-          });
-
-          await tx.requirements.update({
-            where: { id: requirement.id },
-            data: { source_count: { increment: 1 } },
-          });
-
-          const updatedRow = await tx.requirement_teachers.findUniqueOrThrow({
-            where: { id: updated.id },
-            include: requirementInclude,
-          });
-
-          await enqueueTeacherNewRequest(tx, {
-            row: updatedRow,
-            requirement,
-            now,
-            personalNote: parsed.data.personal_note,
-          });
-
-          return updatedRow;
+          select: { id: true },
         });
 
-        return {
-          created: false,
-          data: {
-            id: row.id,
-            status: 'sent',
-            short_code: row.short_code ?? shortCode,
-            expires_at: (row.expires_at ?? expiresAt).toISOString(),
-          },
-        };
-      }
-    } catch (error) {
-      if (isUniqueConstraintError(error) && attempt < 7) {
-        continue;
+        if (concurrentRow !== null) {
+          throw new ApiError(
+            'ALREADY_REQUESTED',
+            'This teacher has already been requested for this requirement.',
+          );
+        }
+
+        if (attempt < 7) {
+          continue;
+        }
       }
 
       throw error;
@@ -741,6 +859,72 @@ export async function respondToTeacherRequest(
         row,
         requirement: row.requirements,
         response: input.response,
+        now,
+      });
+    }
+
+    return row;
+  });
+
+  return serializeTeacherRequest(result);
+}
+
+export async function respondToTeacherInterview(
+  userId: string,
+  id: string,
+  input: TeacherInterviewResponseRequest,
+): Promise<TeacherRequest> {
+  const teacher = await ownTeacher(userId);
+  const db = getDb();
+
+  const result = await db.$transaction(async (tx) => {
+    const existing = await tx.requirement_teachers.findFirst({
+      where: { id, teacher_id: teacher.id },
+      select: { id: true, status: true },
+    });
+
+    if (existing === null) {
+      throw ApiError.notFound('Request not found.');
+    }
+
+    if (existing.status !== 'interview_scheduled') {
+      throw new ApiError(
+        'INVALID_STAGE_TRANSITION',
+        'This interview can no longer be answered.',
+      );
+    }
+
+    const now = new Date();
+
+    if (!input.accept) {
+      const updated = await tx.requirement_teachers.updateMany({
+        where: { id, teacher_id: teacher.id, status: 'interview_scheduled' },
+        data: {
+          status: 'rejected',
+          reason: 'declined interview',
+          reason_source: 'teacher',
+          rejected_at: now,
+        },
+      });
+
+      if (updated.count !== 1) {
+        throw new ApiError(
+          'INVALID_STAGE_TRANSITION',
+          'This interview can no longer be answered.',
+        );
+      }
+    }
+
+    const row = await tx.requirement_teachers.findUniqueOrThrow({
+      where: { id },
+      include: requirementInclude,
+    });
+
+    if (row.requirements !== null) {
+      await enqueueSchoolInterviewResponse(tx, {
+        row,
+        requirement: row.requirements,
+        accept: input.accept,
         now,
       });
     }

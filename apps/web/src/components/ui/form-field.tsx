@@ -9,6 +9,7 @@ interface FormFieldProps {
   error?: string;
   hint?: string;
   optional?: boolean;
+  required?: boolean;
   children: ReactNode;
   className?: string;
 }
@@ -19,6 +20,7 @@ export function FormField({
   error,
   hint,
   optional = false,
+  required = false,
   children,
   className,
 }: FormFieldProps) {
@@ -30,14 +32,21 @@ export function FormField({
         id,
         'aria-describedby': describedBy,
         'aria-invalid': error === undefined ? undefined : true,
+        'aria-labelledby': `${id}-label`,
       })
     : children;
 
   return (
     <div className={cn('space-y-1.5', className)}>
       <div className="flex items-baseline justify-between gap-3">
-        <Label htmlFor={id}>{label}</Label>
-        {optional ? <span className="text-xs text-ink-muted">Optional</span> : null}
+        <Label id={`${id}-label`} htmlFor={id}>
+          {label}
+        </Label>
+        {required ? (
+          <span className="text-xs text-ink-muted">Required</span>
+        ) : optional ? (
+          <span className="text-xs text-ink-muted">Optional</span>
+        ) : null}
       </div>
       {control}
       {hint !== undefined && error === undefined ? (

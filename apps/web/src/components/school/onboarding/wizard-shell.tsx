@@ -13,7 +13,7 @@ import {
   useOnboardingNavigationGuard,
   useOnboardingSaveExitControls,
 } from '@/components/onboarding/save-exit';
-import { SchoolStatusBanner } from '@/components/school/school-status-banner';
+import { SchoolStatusCard } from '@/components/school/school-status-card';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Logo } from '@/components/ui/logo';
@@ -54,19 +54,20 @@ function OnboardingHeader({ exitLabel }: { exitLabel: string }) {
   }
 
   return (
-    <header className="sticky top-0 z-30 border-b border-line bg-surface/95 backdrop-blur">
-      <div className="mx-auto flex w-full max-w-[45rem] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
-        <Logo href="/onboarding/school" className="shrink-0" />
-        <div className="flex items-center gap-2">
-          <Button
-            variant="ghost"
-            size="sm"
-            loading={saving}
-            disabled={!hasHandler}
-            onClick={() => void saveExit()}
-          >
-            {exitLabel}
-          </Button>
+    <header className="school-topbar sticky top-0 z-30 border-b">
+      <div className="mx-auto flex w-full max-w-[68rem] flex-wrap items-center justify-between gap-2 px-4 py-3 sm:px-6">
+        <div className="flex min-w-0 items-center gap-3">
+          <Logo href="/onboarding/school" className="shrink-0" />
+          <span className="hidden rounded-full border border-line bg-surface/80 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-secondary md:inline-flex">
+            School onboarding
+          </span>
+        </div>
+        <div className="ml-auto flex items-center gap-1">
+          {hasHandler ? (
+            <Button variant="outline" size="sm" loading={saving} onClick={() => void saveExit()}>
+              {exitLabel}
+            </Button>
+          ) : null}
           <Button
             variant="ghost"
             size="sm"
@@ -98,11 +99,17 @@ function StepList({
   return (
     <section
       aria-labelledby="school-onboarding-progress-heading"
-      className="rounded-card border border-line bg-surface p-4 shadow-card sm:p-5"
+      className="rounded-card border border-line bg-surface/95 p-4 shadow-[0_12px_36px_rgb(15_23_42/0.06)] sm:p-5"
     >
       <div className="flex flex-wrap items-end justify-between gap-2">
         <div>
-          <h2 id="school-onboarding-progress-heading" className="text-sm font-semibold text-ink">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-ink-muted">
+            Onboarding progress
+          </p>
+          <h2
+            id="school-onboarding-progress-heading"
+            className="mt-1 text-sm font-semibold text-ink"
+          >
             Step {stepIndex + 1} of {schoolOnboardingSteps.length}
           </h2>
           <p className="mt-0.5 text-xs text-ink-secondary">
@@ -117,7 +124,7 @@ function StepList({
         </div>
         <button
           type="button"
-          className="inline-flex min-h-11 items-center gap-1.5 text-sm font-semibold text-primary"
+          className="-mr-2 inline-flex min-h-11 items-center gap-1.5 rounded-control px-2 text-sm font-semibold text-primary transition-colors hover:bg-primary-soft/60"
           aria-controls="school-onboarding-step-list"
           aria-expanded={showSteps}
           onClick={() => setShowSteps((current) => !current)}
@@ -131,7 +138,7 @@ function StepList({
       </div>
 
       <div
-        className="mt-3 grid grid-cols-5 gap-1"
+        className="mt-4 grid grid-cols-5 gap-1.5"
         role="progressbar"
         aria-valuemin={0}
         aria-valuemax={schoolOnboardingSteps.length}
@@ -142,19 +149,19 @@ function StepList({
           <span
             key={item.slug}
             className={cn(
-              'h-2 rounded-full',
+              'h-2.5 rounded-full transition-colors',
               progress.completed[item.slug]
                 ? 'bg-success'
                 : item.slug === step
                   ? 'bg-primary'
-                  : 'bg-subtle',
+                  : 'bg-line',
             )}
           />
         ))}
       </div>
 
       {showSteps ? (
-        <ol id="school-onboarding-step-list" className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-5">
+        <ol id="school-onboarding-step-list" className="mt-4 grid grid-cols-2 gap-2 xl:grid-cols-1">
           {schoolOnboardingSteps.map((item, index) => {
             const done = progress.completed[item.slug];
             const reachable = unlocked[item.slug];
@@ -183,17 +190,17 @@ function StepList({
                   <Link
                     aria-current={item.slug === step ? 'step' : undefined}
                     className={cn(
-                      'flex min-h-14 flex-col justify-center rounded-control border px-3 py-2',
+                      'flex min-h-16 flex-col justify-center gap-0.5 rounded-control border px-3 py-2.5 transition-colors',
                       item.slug === step
-                        ? 'border-accent bg-accent-soft text-accent-text'
-                        : 'border-line bg-surface text-ink hover:bg-subtle',
+                        ? 'border-accent/70 bg-accent-soft text-accent-text shadow-[inset_3px_0_0_var(--color-accent)]'
+                        : 'border-line bg-surface text-ink hover:border-line-strong hover:bg-subtle',
                     )}
                     href={schoolOnboardingPath(item.slug)}
                   >
                     {content}
                   </Link>
                 ) : (
-                  <span className="flex min-h-14 flex-col justify-center rounded-control border border-line bg-subtle px-3 py-2 text-ink-muted">
+                  <span className="flex min-h-16 flex-col justify-center gap-0.5 rounded-control border border-dashed border-line bg-subtle/50 px-3 py-2.5 text-ink-muted">
                     {content}
                   </span>
                 )}
@@ -232,22 +239,30 @@ export function SchoolOnboardingShell({
   }, [step]);
 
   if (meQuery.isLoading) {
-    return <PageLoader label="Loading school onboarding" />;
+    return (
+      <div className="school-app school-ambient min-h-dvh bg-canvas">
+        <PageLoader label="Loading school onboarding" />
+      </div>
+    );
   }
 
   if (meQuery.isError) {
     return (
-      <Alert variant="error" title="Could not load school onboarding">
-        Refresh the page and try again.
-      </Alert>
+      <div className="school-app school-ambient flex min-h-dvh items-center justify-center bg-canvas p-4">
+        <Alert variant="error" title="Could not load school onboarding" className="w-full max-w-lg">
+          Refresh the page and try again.
+        </Alert>
+      </div>
     );
   }
 
   if (school === undefined) {
     return (
-      <Alert variant="error" title="School profile missing">
-        Contact the admin team. Your account has no school profile row.
-      </Alert>
+      <div className="school-app school-ambient flex min-h-dvh items-center justify-center bg-canvas p-4">
+        <Alert variant="error" title="School profile missing" className="w-full max-w-lg">
+          Contact the admin team. Your account has no school profile row.
+        </Alert>
+      </div>
     );
   }
 
@@ -256,17 +271,17 @@ export function SchoolOnboardingShell({
 
   return (
     <OnboardingSaveExitProvider>
-      <div className="min-h-dvh bg-canvas">
+      <div className="school-app school-ambient min-h-dvh bg-canvas">
         <OnboardingHeader
           exitLabel={exitLabel ?? (step === null ? 'Go to dashboard' : 'Save & exit')}
         />
 
-        <main className="mx-auto w-full max-w-[45rem] px-4 pb-32 pt-6 sm:px-6 sm:pb-12 sm:pt-10">
+        <main className="mx-auto w-full max-w-[68rem] px-4 pb-12 pt-6 sm:px-6 sm:pt-8 lg:pt-10">
           {step === null || meta === null ? (
-            children
+            <div className="mx-auto w-full max-w-[48rem]">{children}</div>
           ) : (
-            <div className="space-y-6">
-              <header className="space-y-3">
+            <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_18rem] xl:grid-rows-[auto_auto_1fr] xl:items-start">
+              <header className="min-w-0 space-y-3 xl:col-start-1 xl:row-start-1">
                 {step === schoolOnboardingSteps[0].slug ? (
                   <p className="text-sm font-semibold uppercase tracking-[0.16em] text-accent-text">
                     School onboarding
@@ -275,7 +290,7 @@ export function SchoolOnboardingShell({
                 <h1
                   ref={headingRef}
                   tabIndex={-1}
-                  className="font-serif text-3xl font-semibold leading-tight text-primary focus:outline-none sm:text-4xl"
+                  className="scroll-mt-24 font-serif text-3xl font-semibold leading-tight text-primary focus:outline-none sm:text-4xl"
                 >
                   {meta.title}
                 </h1>
@@ -284,11 +299,15 @@ export function SchoolOnboardingShell({
                 </p>
               </header>
 
-              <SchoolStatusBanner school={school} hideCompletionWarning={progress.allComplete} />
+              <div className="min-w-0 xl:col-start-1 xl:row-start-2">
+                <SchoolStatusCard school={school} hideCompletionWarning={progress.allComplete} />
+              </div>
 
-              <StepList step={step} school={school} documentCount={documentCount} />
+              <aside className="min-w-0 xl:sticky xl:top-24 xl:col-start-2 xl:row-span-3 xl:row-start-1 xl:self-start">
+                <StepList step={step} school={school} documentCount={documentCount} />
+              </aside>
 
-              {children}
+              <div className="min-w-0 xl:col-start-1 xl:row-start-3">{children}</div>
             </div>
           )}
         </main>

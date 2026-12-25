@@ -143,29 +143,35 @@ export function PersonalStep() {
       ) : null}
 
       <Card>
-        <CardContent className="space-y-6">
-          <p className="text-sm text-ink-secondary">
-            All fields except About are required before submission.
+        <CardContent className="space-y-6 p-5 sm:p-6">
+          <p className="text-sm leading-6 text-ink-secondary">
+            Tell schools who you are and what kind of teaching role you want. Fields marked{' '}
+            <span className="font-semibold text-ink">Required</span> must be completed before you
+            continue.
           </p>
           <form
-            className="space-y-7"
+            className="space-y-6"
             noValidate
             onSubmit={form.handleSubmit(
-              (values) => void persist(values, 'next'),
+              (values) => {
+                if (!mutation.isPending) {
+                  void persist(values, 'next');
+                }
+              },
               () => setAttempted(true),
             )}
           >
             <section className="space-y-4">
               <h3 className="text-sm font-semibold uppercase tracking-wide text-ink-secondary">
-                About you
+                Your details
               </h3>
 
-              <FormField id="full_name" label="Full name" error={errors.full_name?.message}>
+              <FormField id="full_name" label="Full name" required error={errors.full_name?.message}>
                 <Input autoComplete="name" required {...form.register('full_name')} />
               </FormField>
 
               <div className="grid gap-4 lg:grid-cols-2">
-                <FormField id="gender" label="Gender" error={errors.gender?.message}>
+                <FormField id="gender" label="Gender" required error={errors.gender?.message}>
                   <Select required {...form.register('gender', optionalValue)}>
                     <option value="">Select gender</option>
                     <option value="male">Male</option>
@@ -176,6 +182,7 @@ export function PersonalStep() {
                 <FormField
                   id="date_of_birth"
                   label="Date of birth"
+                  required
                   error={errors.date_of_birth?.message}
                 >
                   <Input
@@ -188,6 +195,7 @@ export function PersonalStep() {
                 <FormField
                   id="marital_status"
                   label="Marital status"
+                  required
                   error={errors.marital_status?.message}
                 >
                   <Select required {...form.register('marital_status', optionalValue)}>
@@ -201,6 +209,7 @@ export function PersonalStep() {
                 <FormField
                   id="english_level"
                   label="English level"
+                  required
                   error={errors.english_level?.message}
                 >
                   <Select required {...form.register('english_level', optionalValue)}>
@@ -223,6 +232,7 @@ export function PersonalStep() {
                 <FormField
                   id="experience_months"
                   label="Experience in months"
+                  required
                   hint="For example, 24 months is 2 years."
                   error={errors.experience_months?.message}
                 >
@@ -237,6 +247,7 @@ export function PersonalStep() {
                 <FormField
                   id="expected_salary"
                   label="Expected salary (INR)"
+                  required
                   hint="Use the amount for one hour or one month, based on salary type."
                   error={errors.expected_salary?.message}
                 >
@@ -248,7 +259,12 @@ export function PersonalStep() {
                     {...form.register('expected_salary', optionalNumber)}
                   />
                 </FormField>
-                <FormField id="salary_type" label="Salary type" error={errors.salary_type?.message}>
+                <FormField
+                  id="salary_type"
+                  label="Salary type"
+                  required
+                  error={errors.salary_type?.message}
+                >
                   <Select required {...form.register('salary_type', optionalValue)}>
                     <option value="">Select salary type</option>
                     <option value="hourly">Hourly</option>
@@ -259,7 +275,7 @@ export function PersonalStep() {
                 <label className="flex min-h-11 items-center gap-3 self-end text-sm font-semibold text-ink">
                   <input
                     type="checkbox"
-                    className="size-5 rounded border-line-strong"
+                    className="size-5 rounded border-line-strong accent-primary"
                     {...form.register('has_conveyance')}
                   />
                   I have conveyance
@@ -268,19 +284,25 @@ export function PersonalStep() {
             </section>
 
             <FormField id="about" label="About you" optional error={errors.about?.message}>
-              <Textarea rows={4} {...form.register('about')} />
+              <Textarea
+                rows={4}
+                placeholder="Share your teaching approach, strengths or availability."
+                {...form.register('about')}
+              />
             </FormField>
 
             <OnboardingActions
               previous={previous}
               primaryLabel="Save and continue"
               primaryLoading={mutation.isPending}
-              onPrimary={() =>
-                void form.handleSubmit(
-                  (values) => void persist(values, 'next'),
-                  () => setAttempted(true),
-                )()
-              }
+              onPrimary={() => {
+                if (!mutation.isPending) {
+                  void form.handleSubmit(
+                    (values) => void persist(values, 'next'),
+                    () => setAttempted(true),
+                  )();
+                }
+              }}
             />
           </form>
         </CardContent>

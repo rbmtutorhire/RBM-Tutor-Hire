@@ -32,6 +32,29 @@ model school_types {
   @@index([is_active, display_order, name])
 }
 
+model hiring_types {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name          String   @unique
+  is_active     Boolean  @default(true)
+  display_order Int      @default(0)
+  created_at    DateTime @default(now()) @db.Timestamp(6)
+  updated_at    DateTime @default(now()) @db.Timestamp(6)
+
+  @@index([is_active, display_order, name])
+}
+
+model experience_levels {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name          String   @unique
+  min_months    Int?     @unique
+  is_active     Boolean  @default(true)
+  display_order Int      @default(0)
+  created_at    DateTime @default(now()) @db.Timestamp(6)
+  updated_at    DateTime @default(now()) @db.Timestamp(6)
+
+  @@index([is_active, display_order, name])
+}
+
 model class_subjects {
   class_id               String                   @db.Uuid
   subject_id             String                   @db.Uuid
@@ -198,13 +221,46 @@ model notification_logs {
   error_message          String?
   sent_at                DateTime?               @db.Timestamp(6)
   created_at             DateTime?               @default(now()) @db.Timestamp(6)
+  read_at                DateTime?               @db.Timestamp(6)
   entity_ref             String?
+  locked_until           DateTime?               @db.Timestamp(6)
   notification_templates notification_templates? @relation(fields: [template_key, channel], references: [key, channel], onDelete: NoAction, onUpdate: NoAction)
   users                  users?                  @relation(fields: [user_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
   @@unique([template_key, channel, entity_ref], map: "uq_notification_idempotency", where: raw("(entity_ref IS NOT NULL)"))
   @@index([status, created_at], map: "idx_notification_logs_pending", where: raw("(status = 'pending'::text)"))
+  @@index([status, created_at], map: "idx_notification_logs_claimable", where: raw("(status = 'pending'::text AND locked_until IS NULL)"))
+  @@index([provider_ref], map: "idx_notification_logs_provider_ref")
+  @@index([user_id, created_at(sort: Desc)], map: "idx_notification_logs_user_created")
+  @@index([created_at(sort: Desc)], map: "idx_notification_logs_created")
   @@index([status, created_at], map: "idx_notification_logs_status")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model email_delivery_settings {
+  id                    Int      @id @default(1)
+  provider              String   @default("resend")
+  from_address          String?
+  resend_api_key        String?
+  ses_region            String?
+  ses_access_key_id     String?
+  ses_secret_access_key String?
+  updated_by            String?
+  updated_at            DateTime @default(now()) @db.Timestamp(6)
+  created_at            DateTime @default(now()) @db.Timestamp(6)
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model notification_channel_settings {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  role         String
+  template_key String   @default("")
+  channel      String
+  is_enabled   Boolean  @default(true)
+  updated_at   DateTime @default(now()) @db.Timestamp(6)
+
+  @@unique([role, template_key, channel], map: "uq_notification_channel_settings_role_template_channel")
+  @@index([role, template_key], map: "idx_notification_channel_settings_role_template")
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
@@ -269,32 +325,49 @@ model qualifications {
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 model requirement_teachers {
-  id               String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  requirement_id   String?       @db.Uuid
-  teacher_id       String?       @db.Uuid
-  response         String?
-  responded_at     DateTime?     @db.Timestamp(6)
-  status           String?       @default("sourced")
-  expires_at       DateTime?     @db.Timestamp(6)
-  reason           String?
-  reason_source    String?
-  rejected_at      DateTime?     @db.Timestamp(6)
-  interview_date   DateTime?     @db.Date
-  interview_time   DateTime?     @db.Time(6)
-  interview_mode   String?
-  interview_status String?
-  joined_on        DateTime?     @db.Date
-  salary_confirmed Boolean?      @default(false)
-  salary_amount    Decimal?      @db.Decimal
-  created_at       DateTime?     @default(now()) @db.Timestamp(6)
-  short_code       String?       @unique
-  messages         messages[]
-  requirements     requirements? @relation(fields: [requirement_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
-  teachers         teachers?     @relation(fields: [teacher_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  id                      String                    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  requirement_id          String?                   @db.Uuid
+  teacher_id              String?                   @db.Uuid
+  response                String?
+  responded_at            DateTime?                 @db.Timestamp(6)
+  status                  String?                   @default("sourced")
+  expires_at              DateTime?                 @db.Timestamp(6)
+  reason                  String?
+  reason_source           String?
+  rejected_at             DateTime?                 @db.Timestamp(6)
+  interview_date          DateTime?                 @db.Date
+  interview_time          DateTime?                 @db.Time(6)
+  interview_mode          String?
+  interview_status        String?
+  joined_on               DateTime?                 @db.Date
+  salary_confirmed        Boolean?                  @default(false)
+  salary_amount           Decimal?                  @db.Decimal
+  interview_notes         String?
+  interview_feedback      String?
+  created_at              DateTime?                 @default(now()) @db.Timestamp(6)
+  short_code              String?                   @unique
+  messages                messages[]
+  pipeline_status_history pipeline_status_history[]
+  requirements            requirements?             @relation(fields: [requirement_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  teachers                teachers?                 @relation(fields: [teacher_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
   @@unique([requirement_id, teacher_id])
   @@index([status, expires_at], map: "idx_req_teacher_expires")
   @@index([requirement_id, status, response], map: "idx_req_teacher_status")
+}
+
+model pipeline_status_history {
+  id                     String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  requirement_teacher_id String               @db.Uuid
+  previous_status        String?
+  new_status             String
+  changed_by             String?              @db.Uuid
+  created_at             DateTime             @default(now()) @db.Timestamp(6)
+  requirement_teachers   requirement_teachers @relation(fields: [requirement_teacher_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  users                  users?               @relation("pipeline_status_history_changed_by", fields: [changed_by], references: [id], onDelete: SetNull, onUpdate: NoAction)
+
+  @@index([requirement_teacher_id, created_at(sort: Desc)], map: "idx_pipeline_status_history_row_created")
+  @@index([changed_by], map: "idx_pipeline_status_history_changed_by")
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
@@ -619,9 +692,61 @@ model teachers {
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 /// This model contains an expression index which requires additional setup for migrations. Visit https://pris.ly/d/expression-indexes for more info.
+model admin_roles {
+  id            String                    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name          String                    @unique
+  description   String?
+  builtin_key   String?                   @unique
+  is_archived   Boolean                   @default(false)
+  created_at    DateTime                  @default(now()) @db.Timestamp(6)
+  updated_at    DateTime                  @default(now()) @db.Timestamp(6)
+  users         users[]
+  permissions   admin_role_permissions[]
+
+  @@index([is_archived, name])
+}
+
+model admin_role_permissions {
+  role_id     String      @db.Uuid
+  permission  String
+  admin_roles admin_roles @relation(fields: [role_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@id([role_id, permission])
+}
+
+model admin_audit_logs {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  actor_user_id  String?   @db.Uuid
+  actor_email    String?
+  actor_name     String?
+  action         String
+  category       String
+  entity_type    String?
+  entity_id      String?
+  summary        String
+  before_data    Json?
+  after_data     Json?
+  ip_address     String?
+  user_agent     String?
+  request_id     String?
+  created_at     DateTime  @default(now()) @db.Timestamp(6)
+  actor          users?    @relation("admin_audit_logs_actor", fields: [actor_user_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
+
+  @@index([created_at(sort: Desc)])
+  @@index([category, created_at(sort: Desc)])
+  @@index([actor_user_id, created_at(sort: Desc)])
+  @@index([entity_type, entity_id])
+}
+
 model users {
   id                                                      String                         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   role                                                    String
+  full_name                                               String?
+  admin_role_id                                           String?                        @db.Uuid
+  member_status                                           String?
+  must_change_password                                    Boolean                        @default(false)
+  access_version                                          Int                            @default(0)
+  revoked_at                                              DateTime?                      @db.Timestamp(6)
   mobile                                                  String?                        @unique
   pending_mobile                                          String?                        @unique(map: "users_pending_mobile_key", where: raw("(pending_mobile IS NOT NULL)"))
   pending_mobile_requested_at                             DateTime?                      @db.Timestamptz(6)
@@ -637,6 +762,8 @@ model users {
   failed_login_attempts                                   Int                            @default(0)
   locked_until                                            DateTime?                      @db.Timestamptz(6)
   last_login_at                                           DateTime?                      @db.Timestamptz(6)
+  admin_role                                              admin_roles?                   @relation(fields: [admin_role_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  admin_audit_logs                                        admin_audit_logs[]             @relation("admin_audit_logs_actor")
   auth_sessions                                           auth_sessions[]
   auth_tokens                                             auth_tokens[]
   commissions_commissions_cancelled_byTousers             commissions[]                  @relation("commissions_cancelled_byTousers")
@@ -648,6 +775,7 @@ model users {
   notification_logs                                       notification_logs[]
   onboarding_events                                       onboarding_events[]
   otp_logs                                                otp_logs[]
+  pipeline_status_history                                 pipeline_status_history[]      @relation("pipeline_status_history_changed_by")
   platform_settings                                       platform_settings[]
   school_documents                                        school_documents[]
   school_verification_history                             school_verification_history[]
@@ -658,6 +786,9 @@ model users {
   teachers_teachers_approved_byTousers                    teachers[]                     @relation("teachers_approved_byTousers")
   teachers_teachers_user_idTousers                        teachers?                      @relation("teachers_user_idTousers")
   user_consents                                           user_consents[]
+
+  @@index([admin_role_id])
+  @@index([role, member_status])
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
@@ -769,14 +900,14 @@ model pincodes {
 }
 
 model wa_accounts {
-  id                  String                    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  name                String                    @unique(map: "uq_wa_accounts_name")
-  webhook_key         String                    @unique(map: "uq_wa_accounts_webhook_key")
-  timezone            String                    @default("Asia/Kolkata")
-  is_default          Boolean                   @default(false)
-  is_active           Boolean                   @default(true)
-  created_at          DateTime                  @default(now()) @db.Timestamp(6)
-  updated_at          DateTime                  @default(now()) @db.Timestamp(6)
+  id                  String                   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name                String                   @unique(map: "uq_wa_accounts_name")
+  webhook_key         String                   @unique(map: "uq_wa_accounts_webhook_key")
+  timezone            String                   @default("Asia/Kolkata")
+  is_default          Boolean                  @default(false)
+  is_active           Boolean                  @default(true)
+  created_at          DateTime                 @default(now()) @db.Timestamp(6)
+  updated_at          DateTime                 @default(now()) @db.Timestamp(6)
   contacts            wa_contacts[]
   tags                wa_tags[]
   imports             wa_imports[]
@@ -797,14 +928,14 @@ model wa_accounts {
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 model wa_audiences {
-  id         String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  account_id String        @default("00000000-0000-4000-8000-000000000001") @db.Uuid
+  id         String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  account_id String         @default("00000000-0000-4000-8000-000000000001") @db.Uuid
   name       String
-  is_default Boolean       @default(false)
-  is_active  Boolean       @default(true)
-  created_at DateTime      @default(now()) @db.Timestamp(6)
-  updated_at DateTime      @default(now()) @db.Timestamp(6)
-  account    wa_accounts   @relation(fields: [account_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  is_default Boolean        @default(false)
+  is_active  Boolean        @default(true)
+  created_at DateTime       @default(now()) @db.Timestamp(6)
+  updated_at DateTime       @default(now()) @db.Timestamp(6)
+  account    wa_accounts    @relation(fields: [account_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
   contacts   wa_contacts[]
   imports    wa_imports[]
   templates  wa_templates[]
@@ -858,12 +989,12 @@ model wa_contacts {
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 model wa_tags {
-  account_id  String       @default("00000000-0000-4000-8000-000000000001") @db.Uuid
+  account_id  String      @default("00000000-0000-4000-8000-000000000001") @db.Uuid
   tag         String
   color       String?
   description String?
-  created_at  DateTime     @default(now()) @db.Timestamp(6)
-  account     wa_accounts  @relation(fields: [account_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  created_at  DateTime    @default(now()) @db.Timestamp(6)
+  account     wa_accounts @relation(fields: [account_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
 
   @@id([account_id, tag], map: "wa_tags_pkey")
   @@index([account_id], map: "idx_wa_tags_account")
@@ -871,22 +1002,22 @@ model wa_tags {
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 model wa_imports {
-  id              String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  account_id      String      @default("00000000-0000-4000-8000-000000000001") @db.Uuid
-  audience_id     String      @db.Uuid
+  id              String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  account_id      String       @default("00000000-0000-4000-8000-000000000001") @db.Uuid
+  audience_id     String       @db.Uuid
   file_name       String
   file_size_bytes Int
   mapping         Json
-  tags            String[]  @default([])
+  tags            String[]     @default([])
   rows_total      Int
-  imported        Int       @default(0)
-  skipped         Int       @default(0)
-  invalid         Int       @default(0)
-  rejected_sample Json      @default("[]")
-  status          String    @default("running")
-  created_at      DateTime  @default(now()) @db.Timestamp(6)
-  finished_at     DateTime?   @db.Timestamp(6)
-  account         wa_accounts @relation(fields: [account_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  imported        Int          @default(0)
+  skipped         Int          @default(0)
+  invalid         Int          @default(0)
+  rejected_sample Json         @default("[]")
+  status          String       @default("running")
+  created_at      DateTime     @default(now()) @db.Timestamp(6)
+  finished_at     DateTime?    @db.Timestamp(6)
+  account         wa_accounts  @relation(fields: [account_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
   audience        wa_audiences @relation(fields: [audience_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
 
   @@unique([account_id, status], map: "uq_wa_imports_account_running", where: raw("(status = 'running'::text)"))
@@ -924,11 +1055,11 @@ model wa_templates {
   account          wa_accounts         @relation(fields: [account_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
   audience         wa_audiences?       @relation(fields: [audience_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
 
-  @@index([account_id], map: "idx_wa_templates_account")
-  @@index([account_id, audience_id], map: "idx_wa_templates_account_audience")
   @@unique([account_id, name, language, version], map: "uq_wa_templates_account_name_lang_version")
   @@unique([account_id, name, language], map: "uq_wa_templates_account_pending", where: raw("(status = 'pending')"))
   @@unique([account_id, name, language], map: "uq_wa_templates_account_approved", where: raw("(status = 'approved')"))
+  @@index([account_id], map: "idx_wa_templates_account")
+  @@index([account_id, audience_id], map: "idx_wa_templates_account_audience")
   @@index([status, category], map: "idx_wa_templates_status")
 }
 
@@ -999,10 +1130,10 @@ model wa_campaign_recipients {
   contact         wa_contacts? @relation(fields: [contact_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
   account         wa_accounts  @relation(fields: [account_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
 
-  @@index([account_id], map: "idx_wa_recipients_account")
-  @@index([account_id, campaign_id], map: "idx_wa_recipients_account_campaign")
   @@unique([campaign_id, phone_e164], map: "uq_wa_recipients_campaign_phone")
   @@unique([campaign_id, contact_id], map: "uq_wa_recipients_campaign_contact", where: raw("(contact_id IS NOT NULL)"))
+  @@index([account_id], map: "idx_wa_recipients_account")
+  @@index([account_id, campaign_id], map: "idx_wa_recipients_account_campaign")
   @@index([campaign_id, status, next_attempt_at], map: "idx_wa_recipients_due", where: raw("(status = 'queued')"))
   @@index([campaign_id, claimed_at], map: "idx_wa_recipients_claim", where: raw("(status = 'queued')"))
   @@index([campaign_id, status_rank], map: "idx_wa_recipients_status")
@@ -1071,16 +1202,16 @@ model wa_messages {
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 model wa_number_health {
-  id                   String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  account_id           String   @default("00000000-0000-4000-8000-000000000001") @db.Uuid
+  id                   String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  account_id           String      @default("00000000-0000-4000-8000-000000000001") @db.Uuid
   phone_number_id      String
   quality_rating       String?
   messaging_limit_tier String?
   throughput           Int?
-  is_send_blocked      Boolean  @default(false)
+  is_send_blocked      Boolean     @default(false)
   blocked_reason       String?
-  checked_at           DateTime @default(now()) @db.Timestamp(6)
-  created_at           DateTime @default(now()) @db.Timestamp(6)
+  checked_at           DateTime    @default(now()) @db.Timestamp(6)
+  created_at           DateTime    @default(now()) @db.Timestamp(6)
   account              wa_accounts @relation(fields: [account_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
 
   @@index([account_id], map: "idx_wa_number_health_account")

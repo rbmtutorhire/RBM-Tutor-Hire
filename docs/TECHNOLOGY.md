@@ -4,13 +4,13 @@
 | --- | --- |
 | Product | RBMTutorHire - managed teacher-hiring marketplace, Delhi NCR |
 | Doc set | `docs/` v1.1 |
-| Status | Approved v1.0 - 2026-11-24; custom-auth alignment 2026-11-30; signup/legal alignment 2026-12-01; onboarding alignment 2026-12-05; school-verification alignment 2026-12-06; admin-master alignment 2026-12-06; admin-master filter alignment 2026-12-06. Supersedes `SYSTEM_ARCHITECTURE.md` v1.1. |
+| Status | Approved v1.6 - 2026-12-26 (admin RBAC, Team & Access, audit and inbox); base v1.0 - 2026-11-24 with alignments through 2026-12-26. Supersedes `SYSTEM_ARCHITECTURE.md` v1.1. |
 | Owner | Engineering |
 | Approvers | Product, Engineering, Security |
-| Last change | 2026-12-06 - admin master filters; 125 endpoint ids (124 live), 38 tables, 47 codes. |
+| Last change | 2026-12-26 - dynamic admin RBAC, Owner bootstrap, audit fallback/retention, admin inbox and router-scoped permission guards; 157 endpoint ids (156 live), 46 tables, 101 codes (97 active). |
 | Launch target | Phase 1 MVP, 0-10k users, 10-14 weeks, under USD 200/month infrastructure |
-| Contract source | `docs/API.md` v1.5 |
-| Product source | `docs/PRD.md` v1.5 |
+| Contract source | `docs/API.md` v1.14 |
+| Product source | `docs/PRD.md` v1.7 |
 | Data source | `apps/api/prisma/migrations/0001_baseline/migration.sql` v9 baseline; Prisma Migrate owns go-forward schema |
 | Scope | End-to-end Phase 1 blueprint: web, API, data, integrations, infrastructure, CI/CD, security, observability and delivery |
 
@@ -18,14 +18,14 @@
 
 ### 0.1 Authority order
 
-1. `docs/API.md` v1.5 is the sole API contract and the implementation reference for all 125 endpoint ids (124 live). It reconciles and retires `API_SPECIFICATION.txt` v2.9, whose Supabase-only auth model is superseded by section 4.
-2. `docs/PRD.md` v1.5 owns product scope and business rules.
-3. `docs/SCHEMA.md` v1.6 and the committed Prisma migrations own table shape and database behaviour.
+1. `docs/API.md` v1.14 is the sole API contract and the implementation reference for all 157 endpoint ids (156 live). It reconciles and retires `API_SPECIFICATION.txt` v2.9, whose Supabase-only auth model is superseded by section 4.
+2. `docs/PRD.md` v1.7 owns product scope and business rules.
+3. `docs/SCHEMA.md` v1.14 and the committed Prisma migrations own table shape and database behaviour.
 4. This document owns stack choices, topology, repository layout, delivery process and operations.
 5. `SYSTEM_ARCHITECTURE.md` v1.1 was superseded on 2026-11-24. It is historical and must not override this blueprint.
-6. `docs/DECISIONS.md` v1.6 records decision IDs, status, owner and the owning source. It is an index, not a contract, and does not override this blueprint or any domain source.
+6. `docs/DECISIONS.md` v1.9 records decision IDs, status, owner and the owning source. It is an index, not a contract, and does not override this blueprint or any domain source.
 
-`docs/BUSINESS_RULES.md` v1.2, `docs/PERMISSIONS.md` v1.7, `docs/ADMIN_SOP.md` v1.2 and `docs/MESSAGES.md` v1.4 remain behavioural sources for their domains. Where they conflict with `docs/API.md`, the API contract wins.
+`docs/BUSINESS_RULES.md` v1.4, `docs/PERMISSIONS.md` v1.14, `docs/ADMIN_SOP.md` v1.8 and `docs/MESSAGES.md` v1.11 remain behavioural sources for their domains. Where they conflict with `docs/API.md`, the API contract wins.
 
 ### 0.2 Schema authority transition
 
@@ -88,7 +88,7 @@ Phase 1 is one Next.js web application, one Express API on a single AWS EC2 inst
 
 ### 1.2 Non-negotiable outcomes
 
-- All 124 live operations in `docs/API.md` are implemented with the documented guard order and error registry; endpoint 23 is reserved.
+- All 156 live operations in `docs/API.md` are implemented with the documented guard order and error registry; endpoint 23 is reserved.
 - The teacher-paid commission lifecycle is correct and idempotent.
 - A school never sees a teacher identity before `joined`, never sees documents, strikes, agreements or money columns, and never pays a commission.
 - Authentication credentials live only in the application database. Passwords are Argon2id hashes; sessions are server-side `auth_sessions` rows.
@@ -118,8 +118,8 @@ Phase 1 is one Next.js web application, one Express API on a single AWS EC2 inst
 
 ### 1.4 What does not change
 
-- The API contract, 125 endpoint ids (124 live) and 47-code error registry; 43 codes are active.
-- The 38-table target data model and its money invariants (27 baseline tables plus auth, legal, onboarding, exact-pair, school-verification and admin-master tables).
+- The API contract, 157 endpoint ids (156 live) and 101-code error registry; 97 codes are active.
+- The 46-table target data model and its money invariants (27 baseline tables plus auth, legal, onboarding, exact-pair, school-verification, admin-master, notification-channel-settings, email-delivery-settings, requirement-master-option, notification-read-state and admin-rbac-audit tables).
 - Custom auth as the only credential store; no Supabase.
 - The Postgres outbox and the no-Redis Phase 1 constraint.
 - Private S3 documents and images.
@@ -138,7 +138,7 @@ Phase 1 is one Next.js web application, one Express API on a single AWS EC2 inst
 - Admin teacher approval, rejection, strikes and local ban with session revocation.
 - Sourcing, teacher response, interview scheduling and school pipeline.
 - Commission eligibility, confirmation, invoicing, payment and cancellation.
-- Notification templates, outbox delivery, WhatsApp webhook and email fallback.
+- Notification templates, outbox delivery, role channel settings, WhatsApp webhook and email-only manual retry.
 - Daily and hourly internal jobs.
 - Admin operational surfaces required by `docs/ADMIN_SOP.md`.
 - Production deployment, backups, monitoring, runbooks and CI/CD.
@@ -203,7 +203,7 @@ The chosen posture is a balanced phased approach: ship the MVP quickly, harden a
 | --- | --- |
 | Teacher | Register, verify mobile, complete profile, accept terms, respond to requests, attend interviews, view commissions and invoices, read notifications |
 | School | Register, complete profile, create requirements, review shared candidates, schedule interviews, select, reject, mark joined, message admin/teacher |
-| Admin | Approve/reject teachers, record strikes, ban/unban, verify/block schools, source and send requests, manage pipeline, commissions, invoices, templates and failed notifications |
+| Admin | Approve/reject teachers, record strikes, ban/unban, verify/block schools, source and send requests, manage pipeline, commissions, invoices, templates, notification channel settings and the redacted delivery log/email retry |
 | Scheduler | Calls protected internal job endpoints on a schedule |
 | Provider | AWS, S3, Resend, Meta and Sentry callbacks or APIs |
 
@@ -214,8 +214,8 @@ The chosen posture is a balanced phased approach: ship the MVP quickly, harden a
 | Custom auth | Credentials, email verification, access JWT, refresh sessions | Internal to the API and Postgres. A failure is `500 INTERNAL_ERROR` or a registered 4xx; there is no auth provider to call. |
 | AWS RDS PostgreSQL | All application state | API returns `500 INTERNAL_ERROR` with a request id. No silent fallback. |
 | AWS S3 | Private documents and images | Presign is local and fails as `500 INTERNAL_ERROR`; object operations are client-side. No endpoint proxies file bytes. |
-| Resend | All transactional email, including auth verification, reset and invite | Notification row goes to `failed`; email fallback is exhausted; the business action still commits. |
-| Meta WhatsApp Cloud API | WhatsApp OTP and notifications, inbound replies, status callbacks | Non-approved template is skipped before the call; provider failure becomes `failed` with retry and email fallback. |
+| Resend | All transactional email, including auth verification, reset and invite | Notification row goes to `failed`; no automatic alternate-channel fallback; the business action still commits. |
+| Meta WhatsApp Cloud API | WhatsApp OTP and notifications, inbound replies, status callbacks | Non-approved or disabled-channel row is skipped/cancelled before the call; provider failure becomes `failed` with retries only on the same row/channel, no automatic email fallback. |
 | Sentry | Error tracking | Loss of Sentry does not affect requests. |
 | CloudWatch | Logs, metrics and alarms | Loss of shipping does not affect requests; alerting degrades. |
 
@@ -439,7 +439,7 @@ Next.js App Router with four route areas:
 | `/auth` | Register, sign in, verify email, verify mobile, forgot/reset password, admin invite accept | Client components for forms; static shell |
 | `/teacher` | Dashboard, requests, interviews, commissions, invoices, profile, documents, agreement, notifications | Authenticated client panels |
 | `/school` | Dashboard, requirements, pipeline, candidate detail, messages | Authenticated client panels, desktop-first |
-| `/admin` | Approvals, schools, sourcing, pipeline, commissions, invoices, templates, failed notifications | Authenticated client panels, desktop-first |
+| `/admin` | Approvals, schools, sourcing, pipeline, commissions, invoices, templates, notification settings and delivery failures | Authenticated client panels, desktop-first |
 
 The API is a separate origin. The web app never imports API server code.
 
@@ -452,6 +452,7 @@ The API is a separate origin. The web app never imports API server code.
 - A client route guard redirects unauthenticated users to `/auth`; the API remains the authority.
 - A `401 AUTH_INVALID` or `AUTH_EXPIRED` triggers one `POST /v1/auth/refresh`, then a retry; a failed refresh signs the user out.
 - On a cold load, the client calls refresh once to recover the access token, then calls `GET /v1/auth/session`.
+- Admin navigation, dashboard tiles and action buttons are derived from the live `admin.permissions` and `admin.capabilities` returned by `GET /v1/auth/session`, never from JWT claims or hardcoded role labels. A `403 PASSWORD_CHANGE_REQUIRED` sends an admin to the forced password-change screen; `403 FORBIDDEN` renders a permission-denied state.
 - No database URL, JWT secret or provider secret is present in any `NEXT_PUBLIC_*` variable.
 
 ### 8.3 API client
@@ -559,9 +560,9 @@ Every protected request runs the same order:
 1. Request id and structured logging.
 2. Security headers, CORS and body-size limit.
 3. Access JWT verification.
-4. Local `users` lookup by the JWT `sub`.
-5. Account-state and email-verification check, then role check.
-6. Resource visibility and ownership check.
+4. Local `users` lookup by the JWT `sub`; for admin tokens also verify JWT `av` equals live `users.access_version` and member is active/not invited/revoked (`401 AUTH_INVALID` when stale).
+5. Account-state and email-verification check, forced-password-change check (`403 PASSWORD_CHANGE_REQUIRED`), then role check.
+6. Admin access check: live role row + page permission or fixed capability (`team_access`, `audit_log`), then resource visibility and ownership check (pending-only admins see non-pending teachers as `404 NOT_FOUND`).
 7. Business gates: school approval, teacher approval, agreement, requirement open, school block, teacher ban/deletion.
 8. Request validation.
 9. State-transition and money checks.
@@ -584,8 +585,11 @@ The API uses named middleware in an explicit order per route group.
 | `jsonBody` | JSON parser with a 1 MB limit |
 | `rawWebhookBody` | Raw body for the WhatsApp webhook only |
 | `authenticate` | Verifies the access JWT |
-| `loadUser` | Loads the local `users` row and role |
-| `requireRole` | Capability check |
+| `loadUser` | Loads the local `users` row and verifies admin `av` against `access_version` |
+| `requireAdmin` / `requireCapability` | Admin member/suspension/forced-password checks plus live page-permission or fixed-capability check (`team_access`, `audit_log`) |
+| `adminAudit` | After-response admin mutation fallback audit, excluding `/v1/auth/*`, `/v1/notifications/*`, `/v1/admin/audit-logs`; explicit service audits mark the request handled |
+| `requestContext` | Async-local request metadata (`request_id`, actor, IP, audit id) used by audit and invite notifications |
+| `requireRole` | Fixed role/capability check for teacher, school and admin routes |
 | `requireVisible` | Ownership and scope check |
 | `requireGate` | Named business gate |
 | `validate` | Zod validation and `fields[]` mapping |
@@ -632,7 +636,7 @@ There is no generic idempotency-key table. Idempotency is expressed through busi
 | Register | Duplicate email or mobile returns `409 ALREADY_EXISTS` |
 | Refresh | One-time rotation; reuse revokes the session family |
 | Logout | Idempotent `204` and clears the cookie |
-| Send request | One live row per requirement and teacher; reuse rejected or expired rows |
+| Send request | At most one row per requirement and teacher for its lifetime; any repeat, including rejected or expired, returns `409 ALREADY_REQUESTED` and rows are never reused |
 | Teacher response | State transition only once |
 | Mark joined | One commission per requirement and teacher |
 | Create invoice | One active invoice per commission; repeat returns the existing invoice |
@@ -645,7 +649,10 @@ A retry must never claim a second invoice number, create a second commission or 
 
 | Module | Owns |
 | --- | --- |
-| `auth` | `users`, `auth_sessions`, `auth_tokens`, register/login/refresh/logout, email verification, password reset, invites, ban |
+| `auth` | `users`, `auth_sessions`, `auth_tokens`, register/login/refresh/logout, email verification, password reset, invites, ban, forced first-login password change |
+| `admin-rbac` | `admin_roles`, `admin_role_permissions`, `admin_audit_logs`, Team & Access member/role lifecycle, live page/capability guards, Owner bootstrap |
+| `admin-audit` | Append-only admin audit service, redaction, paginated audit reads, 2-year retention purge |
+| `admin-messages` | Shared admin inbox reads, filter/search, explicit thread mark-seen and seen audit |
 | `profile` | `teachers`, `schools`, profile joins |
 | `documents` | `teacher_documents`, S3 keys |
 | `master-data` | States, districts, subjects, classes, qualifications, mappings |
@@ -701,7 +708,7 @@ The readiness response uses the success envelope. It does not expose secrets or 
 
 ### 10.1 Shape
 
-Phase 1 has 38 tables after admin master data: 27 baseline plus auth, legal and onboarding tables, plus exact-pair, school-verification and admin-master tables. `0003_auth_templates` adds the three auth email rows, `0008_onboarding_improvements` adds the approval-result rows, school verification adds submission/contact rows, and the admin-master migration seeds boards and school types:
+Phase 1 has 46 tables at the current target: 27 baseline plus auth, legal, onboarding, exact-pair, school-verification, admin-master, `notification_channel_settings`, `email_delivery_settings`, pipeline-gap, requirement-option, notification-read-state and admin-rbac-audit tables (`admin_roles`, `admin_role_permissions`, `admin_audit_logs`). `0003_auth_templates` adds the three auth email rows, `0008_onboarding_improvements` adds the approval-result rows, school verification adds submission/contact rows, the admin-master migration seeds boards and school types, the school-interview-response migration adds its two template rows, the notification-management migration adds `locked_until`/indexes and nine role-channel settings, and `20261223090000_email_delivery_settings` adds the global email provider singleton:
 
 - Identity and auth: `users`, `auth_sessions`, `auth_tokens`, `auth_rate_events`.
 - Legal: `legal_documents`, `user_consents`.
@@ -712,7 +719,8 @@ Phase 1 has 38 tables after admin master data: 27 baseline plus auth, legal and 
 - Pipeline: `requirement_teachers`.
 - Messaging: `messages`.
 - OTP: `otp_logs`.
-- Notifications: templates and logs.
+- Notifications: templates, logs, `notification_channel_settings` and `email_delivery_settings`.
+- Admin access and audit: `admin_roles`, `admin_role_permissions`, `admin_audit_logs`; admin columns on `users` (`full_name`, `admin_role_id`, `member_status`, `must_change_password`, `access_version`, `revoked_at`).
 - Onboarding analytics: `onboarding_events`.
 - Money: `commissions`, `invoices`, `invoice_number_counters`.
 - Agreements and settings: acceptance and platform settings.
@@ -732,7 +740,7 @@ The transition is a planned cutover, not an ad hoc `db push`.
 6. Use `prisma migrate dev --create-only` for new changes.
 7. Hand-edit the generated migration for `CHECK`, generated columns, partial indexes and expression indexes.
 8. Apply with `prisma migrate deploy`.
-9. Apply the pre-launch hardening migrations for S-07 and S-08 in 25.3.
+9. Apply the pre-launch hardening migration for S-07 in 25.3; S-08 is included in the notification-management migration.
 10. The API and schema pins were updated on approval (2026-11-24).
 
 The baseline migration is the only migration that is marked applied without being generated by Prisma.
@@ -849,12 +857,23 @@ is the only writer of credentials and sessions.
 3. Reject a valid token whose row no longer exists as `403 NO_LOCAL_ACCOUNT`.
 4. Refuse a suspended account with `403 ACCOUNT_SUSPENDED` and an unverified email with
    `403 EMAIL_NOT_VERIFIED`.
-5. Authorise from `users.role`, never from the token body.
-6. Apply route capability and resource scope checks.
+5. For admin tokens, verify JWT `av` equals live `users.access_version`: stale, revoked, invited or
+   role-missing sessions return `401 AUTH_INVALID`; an admin with `must_change_password = true`
+   gets `403 PASSWORD_CHANGE_REQUIRED` on every admin API except 4.2 session and 4.14
+   change-password.
+6. Authorise from `users.role` and the live `admin_role_permissions` rows (or fixed capabilities),
+   never from the token body or JWT-embedded permissions.
+7. Apply route capability, page-permission and resource scope checks.
 
 Access tokens are HS256 JWTs: issuer `rbm-api`, audience `rbm-web`, 15-minute expiry,
-`sub = users.id`. The signing secret is at least 32 random bytes in SSM, never in the repository or
-the browser. Rotation uses a short overlap window with the previous secret, or forces one sign-in.
+`sub = users.id`. Admin tokens also carry `av`, the `users.access_version` at issuance. The signing
+secret is at least 32 random bytes in SSM, never in the repository or the browser. Rotation uses a
+short overlap window with the previous secret, or forces one sign-in.
+
+Any access-affecting admin change (role change, permission edit, suspend, revoke, password reset,
+invite acceptance, Owner backfill) increments `access_version` and revokes active sessions in the
+same transaction. Suspension takes effect immediately through the live user lookup and
+`access_version`, not after the access token expires.
 
 Refresh tokens are opaque 32-byte values, stored only as SHA-256 hashes in `auth_sessions` and sent
 in the `rbm_refresh` cookie. Every refresh rotates the token; presenting a replaced or revoked token
@@ -866,7 +885,13 @@ revokes the whole family. There is no JWKS endpoint and no provider introspectio
 | --- | --- |
 | Teacher | Own profile, own requests, own messages, own commissions, own invoices, own notifications |
 | School | Own profile, own requirements, own pipeline, own messages, own notifications |
-| Admin | Cross-tenant operations defined in `docs/API.md` |
+| Admin (Owner) | Built-in Owner role; full access; only Owners can assign/manage Owners and edit built-in Admin permissions; multiple Owners allowed with a last-active-Owner guard |
+| Admin (role-assigned) | Built-in Admin (all 18 pages plus fixed Team & Access and Audit Log capabilities) or a custom role with a subset of the 18 page keys; one role per member; fixed capabilities `team_access`/`audit_log` are not selectable for custom roles |
+
+Admin permissions are page-level and checked live per request; a page permission also grants the
+read-only supporting APIs that page needs. Admin routes never trust client-supplied permissions.
+Team & Access and audit/inbox routes are scoped routers so the `/v1/admin` mount guard does not
+intercept routes that require different capabilities. `docs/PERMISSIONS.md` v1.14 owns the matrix.
 
 A teacher is requestable only when approved, not banned and not soft-deleted. A school must be
 approved before it can receive candidates. A blocked school can read but cannot perform the blocked
@@ -893,6 +918,12 @@ Unban clears `teachers.is_banned` and restores active state, but does not restor
 The user must sign in again. There is no ban-duration field; the account stays suspended until an
 admin unbans it.
 
+Admin suspension uses the same immediate-revocation pattern: it sets `users.member_status =
+'suspended'` and `account_status = 'suspended'`, increments `access_version`, revokes active
+sessions and writes an audit row. Reactivation from `suspended` keeps the password; reactivation
+from `revoked` requires an active assigned role, forces `must_change_password = true` and uses a
+temporary password set at revoke time.
+
 ### 11.6 OTP
 
 - WhatsApp only.
@@ -917,32 +948,49 @@ This closes the OTP rate-limit question recorded as D6 in `docs/API.md`. Until t
 ships, OTP rate limits are not reliably enforceable and the feature is not launch-ready. Hashing is
 not deferred to Phase 2.
 
-### 11.7 Admin invite and first-admin bootstrap
+### 11.7 Admin invite, first-admin bootstrap and Owner backfill
 
-An admin is invite-only. 4.5 creates the local `users` row with `role = 'admin'`,
-`account_status = 'inactive'`, `password_hash = NULL`, plus a 7-day `admin_invite` token, and
-enqueues `auth_admin_invite`. 4.15 sets the password, marks the email verified and activates the
-admin. There is no public admin registration path.
+There is no public admin registration path. Admins are created through Team & Access (7.15,
+endpoints 139-153) or legacy 4.5:
 
-The first admin is created by a one-time operator command, not an HTTP route:
+- **Invite mode** creates the local `users` row with `role = 'admin'`, `member_status = 'invited'`,
+  `account_status = 'inactive'`, `password_hash = NULL`, the selected active role, and a 7-day
+  single-use `admin_invite` token; it enqueues `auth_admin_invite`. Resend (147) cancels the prior
+  pending invite token/notification and issues a fresh one. Cancel (148) deletes the unaccepted
+  user and pending invite notification rows so email/mobile can be reused.
+- **Direct mode** creates an active admin immediately with a temporary password,
+  `must_change_password = true`, `access_version = 1`; no email is sent. The member must change
+  the password before any admin API works.
+- **Accept (4.15)** sets the password, requires `full_name` and unique `mobile` when missing, marks
+  the email verified, activates the admin, increments `access_version`, consumes the token and
+  audits the acceptance. Duplicate mobile is a field-level precheck (`400 VALIDATION_ERROR`); a
+  concurrent collision maps to `409 ALREADY_EXISTS`. An archived assigned role returns
+  `409 ROLE_ARCHIVED`.
 
-1. Before public launch, an operator runs `pnpm auth:bootstrap-admin --email <email>` on the API
-   instance through SSM. The command refuses if an active admin already exists.
-2. It creates the admin row with `account_status = 'inactive'`, `password_hash = NULL`, and a
-   single-use `admin_invite` token, then prints the accept URL and/or enqueues the invite email.
-3. The operator delivers the accept URL over a secure channel. 4.15 is the only way to set the
-   password.
-4. The command writes an application-log audit line with the operator identity and target email,
-   never the token. It is removed from the normal deployment path after use.
+`20261226100000_admin_rbac_audit` seeds built-in Owner and Admin roles and backfills existing
+admins to the built-in Admin role. Owner is then ensured before the API starts listening by
+`ensureAdminOwner`, using `ADMIN_OWNER_EMAIL`:
 
-This closes the bootstrap gap in the Supabase model: there is no first-admin password in an
-environment variable and no unaudited admin insert.
+1. Migration/seed creates the Owner role (`00000000-0000-4000-8000-000000000001`) and built-in
+   Admin role (`...0002`, all 18 page keys plus fixed capabilities).
+2. Existing `role = 'admin'` rows without a role are backfilled to built-in Admin and retain
+   access after signing in again.
+3. On startup, if no active Owner exists, `ensureAdminOwner` promotes the configured active admin
+   email (`ADMIN_OWNER_EMAIL`) to Owner, increments `access_version`, revokes sessions and writes
+   `team.owner_backfilled` audit. If `ADMIN_OWNER_EMAIL` is unset or not an active admin, startup
+   fails loudly.
+4. Operators can run `pnpm --filter @rbm/api admin:assign-owner -- --email <email>` (or use
+   `ADMIN_OWNER_EMAIL` as fallback) to assign Owner to an existing active admin. The command
+   refuses an unknown or inactive admin and never writes the password or token to logs.
+
+Rollout requires existing admins to sign in again because access tokens now carry `av`. There is
+no first-admin password in an environment variable and no unaudited admin insert.
 
 ## 12. API contract implementation
 
 ### 12.1 Contract surface
 
-`docs/API.md` contains 125 endpoint ids (124 live) across custom auth, profile and master data, requirements, admin trust, school onboarding and documents, sourcing and messaging, pipeline, commissions and invoices, notifications and webhooks, legal, and internal jobs and health.
+`docs/API.md` contains 157 endpoint ids (156 live; 23 reserved) across custom auth, profile and master data, requirements, admin trust, school onboarding and documents, sourcing and messaging, pipeline, commissions and invoices, notifications, channel settings, email delivery settings, Team & Access (139-153), admin audit (154-155), admin inbox (156-157), legal, and internal jobs and health.
 
 Implementation must match:
 
@@ -983,13 +1031,14 @@ Failure:
 
 ### 12.3 Error registry
 
-- 47 codes total.
-- 43 active, 3 retired, 1 removed.
-- No `422`.
+- Canonical catalog: 101 codes total (`packages/contracts/src/error-codes.ts`).
+- 97 active, 4 inactive (`AUTH_PROVIDER_ERROR`, `DUPLICATE_INVOICE_NUMBER`, `NOT_VERIFIED`, `PAYOUT_GUARD_BLOCKED`).
+- 18 selectable admin page permissions and 2 fixed capabilities (`team_access`, `audit_log`); admin page/capability failures are `403 FORBIDDEN`.
+- Business-rule failures are 409. The single active 422 is `MEDIA_TOO_LARGE` for oversized standalone WhatsApp media uploads.
 - Validation is `400 VALIDATION_ERROR`.
 - `500 INTERNAL_ERROR` is generic.
-- Retired codes are recognised but never thrown.
-- New codes require a contract change.
+- Inactive codes are never thrown.
+- New codes require a contract change and a catalog/test update.
 
 ### 12.4 No public teacher deletion route
 
@@ -1005,21 +1054,26 @@ Phase 1 uses `docs/API.md` as the canonical contract and shared Zod schemas for 
 
 A business transaction inserts one or more `notification_logs` rows with `status = 'pending'`. This includes auth verification, reset and invite emails. The transaction commits before any provider call.
 
-The API process drains pending rows on a short interval and through the internal job endpoints. There is no Redis and no external broker.
+The API process drains pending rows on a short interval and through the internal job endpoints. The outbox drain always starts; email provider configuration is resolved at runtime from `email_delivery_settings` with environment fallback rather than disabling the worker. There is no Redis and no external broker.
 
 ### 13.2 Drain pass
 
-1. Claim a bounded batch of pending rows with `FOR UPDATE SKIP LOCKED`.
-2. Set a short `locked_until` lease on each claimed row and commit the claim.
-3. Render the template.
-4. Decide channel availability.
-5. Send outside the claim transaction.
-6. Update `sent`, `failed` or `cancelled`.
-7. Record the provider reference.
-8. Apply retry or email fallback.
-9. Clear the lease.
+1. Resolve the global email delivery settings (`email_delivery_settings` plus `EMAIL_FROM`/`RESEND_API_KEY` fallback) and select only the active provider (`resend` or `ses`). If the active provider is not configured, no email provider sender exists for this pass.
+2. Claim a bounded batch of pending rows with `FOR UPDATE SKIP LOCKED`, using `locked_until` for lease recovery.
+3. Set a short `locked_until` lease on each claimed row and commit the claim.
+4. Render the template.
+5. Check template activity, role channel settings (`notification_channel_settings`) and channel gates. The five protected keys bypass settings.
+6. If the role/channel setting is disabled, set `status = cancelled` with truncated `error_message = 'Channel disabled for role.'`, clear the lease and make no provider call; never create an alternate-channel row.
+7. For an email row when the active sender is unavailable, clear the lease and leave the row `pending`; make no provider call and increment no attempt.
+8. Send the row's existing channel outside the claim transaction with the active provider only.
+9. Update `sent`, `failed` or `cancelled`; stored provider errors are sanitised and truncated.
+10. Record the provider reference.
+11. Retry provider failure on the same row/channel only; no automatic cross-provider or cross-channel fallback.
+12. Clear the lease.
 
-The v9 schema has no processing lock. A post-baseline Prisma hardening migration adds `notification_logs.locked_until`, an index for claimable rows and an index on `provider_ref` for webhook callbacks, closing S-08. Until that migration ships, the single API process uses a single-flight drain guard and a conservative recovery procedure for stale claims.
+Switching provider changes which provider future claims and manual retries use; it does not create alternate rows or requeue failed rows.
+
+The notification-management migration adds `notification_logs.locked_until`, an index for claimable pending rows, an index on `provider_ref` for webhook callbacks, own-history and admin-list indexes, and `notification_channel_settings` with nine enabled role/channel seed rows, closing S-08. Admin 10.10 reads the redacted delivery log and 10.11 resets one eligible failed/cancelled email row to pending on the same row/channel/template; it never creates a new row.
 
 A crashed process must not leave a row permanently claimed. An expired lease makes the row claimable again without a manual database edit.
 
@@ -1027,17 +1081,20 @@ A crashed process must not leave a row permanently claimed. An expired lease mak
 
 | Situation | Behaviour |
 | --- | --- |
-| WhatsApp template not approved | Skip WhatsApp before the provider call; use the email variant |
-| Recipient not WhatsApp-verified | Skip WhatsApp; use email |
-| Email provider fails | Mark failed; business action stands |
-| WhatsApp provider fails | Retry with backoff; then email fallback |
-| In-app only | No provider call |
+| Role channel disabled (non-protected key) | Cancel pending row before provider call with `error_message = 'Channel disabled for role.'`; no alternate channel |
+| Protected key | Ignore role setting; existing approval/verification gates still apply |
+| WhatsApp template not approved | Skip WhatsApp before the provider call; no automatic email fallback |
+| Recipient not WhatsApp-verified | Skip WhatsApp; no automatic email fallback |
+| Active email provider unconfigured | No provider call; release lease and leave email rows `pending`; no fallback to the other provider |
+| Email provider fails | Mark failed; business action stands; same-row email retry is available through 10.11 when prerequisites pass |
+| WhatsApp provider fails | Retry with backoff on same row/channel; no automatic email fallback and no admin WhatsApp retry |
+| In-app pending | No provider call; history eligibility follows role `in_app` setting unless protected |
 | Duplicate send key | Ignore; do not send twice |
 
 ### 13.4 Templates
 
-- 22 template keys and 50 seeded rows after `0003_auth_templates`, `0008_onboarding_improvements` and the school-verification migration.
-- 11 WhatsApp, 21 email, 18 in-app. The 3 auth keys are email-only: `auth_verify_email`, `auth_reset_password`, `auth_admin_invite`. The 2 approval-result keys are email + in-app: `teacher_approved`, `teacher_rejected`. The 2 school-verification keys are `admin_school_submitted` (email + in-app) and `school_contact_verify` (email).
+- 25 template keys and 56 seeded rows after `0003_auth_templates`, `0008_onboarding_improvements`, the school-verification migration, the school-interview-response migration and `20261223100000_pipeline_notes_history_notifications`. Admin RBAC, audit and inbox add no template rows.
+- 11 WhatsApp, 24 email, 21 in-app. The 3 auth keys are email-only: `auth_verify_email`, `auth_reset_password`, `auth_admin_invite`. The 2 approval-result keys are email + in-app: `teacher_approved`, `teacher_rejected`. The 2 school-verification keys are `admin_school_submitted` (email + in-app) and `school_contact_verify` (email). `school_interview_response` is email + in-app to the school user only. `teacher_selected` and `admin_interview_no_show` are email + in-app.
 - WhatsApp starts in `draft` until an admin approves it.
 - `teacher_joined_reveal` is the only teacher-facing template allowed to contain the school name.
 - `notification_logs.to_address` for `in_app` is the recipient `users.id` as text.
@@ -1057,8 +1114,20 @@ Phase 1 does not add a separate webhook event table. Idempotency comes from the 
 
 - Three or more failures on one template within an hour trigger an admin alert.
 - A pending backlog older than the drain window triggers an alert.
-- Failed notifications appear in the admin operational view.
-- Retries and manual re-sends are safe because of the per-send key.
+- Admin-only 10.10 shows failed and other delivery rows through a redacted projection (id, user_id, role, template_key, channel, status, attempts, error_message, created_at, sent_at, `can_retry`) with server filters status/channel/template_key/role and pagination.
+- The projection never returns `to_address`, `payload`, template body or provider bodies.
+- Admin-only 10.11 retries one retryable failed/cancelled email row in place (same id/channel/template, reset status/attempts/error/provider_ref/sent_at/leased state, return `can_retry = false`); non-retryable or concurrently requeued rows return `409 NOTIFICATION_NOT_RETRYABLE`.
+- There is no bulk retry, no WhatsApp retry and no in-app retry. Automatic provider retries reuse the same send key.
+
+### 13.7 Notification management
+
+- `notification_channel_settings` holds one row per `(role, channel)` for roles `admin`, `teacher`, `school` and channels `email`, `in_app`, `whatsapp`, seeded nine rows all enabled.
+- Admin-only `GET /v1/admin/notification-settings` (10.8) returns rows ordered role `admin`, `teacher`, `school`, channel `email`, `in_app`, `whatsapp`. `PUT /v1/admin/notification-settings/{role}` (10.9) requires all three channels exactly once with boolean `is_enabled` and updates one role atomically.
+- Protected keys ignore settings: `otp_verification`, `auth_verify_email`, `auth_reset_password`, `auth_admin_invite`, `school_contact_verify`.
+- Admin-only 10.10/10.11 own the delivery log and email retry. No per-user or per-template setting or template delete route exists.
+- The worker cancels pending rows whose non-protected role/channel is disabled before any provider call and never auto-falls back across channels. A failed/cancelled email row may be manually retried by admin only through 10.11.
+- Admin-only 10.12/10.13 own the single global email delivery configuration: provider (`resend` or `ses`), shared From address and encrypted credentials. Reads return masked credentials only; no provider test-send route exists.
+- Email delivery settings are resolved per drain; an unconfigured active provider pauses email sends by leaving rows `pending` without failing business actions or falling back to the other provider.
 
 ## 14. Scheduled jobs
 
@@ -1077,6 +1146,7 @@ The token is read from the environment file. A missing or wrong token returns `4
 - Set the 30-day retention state.
 - Queue overdue commission reminders.
 - Run invoice and commission reconciliation.
+- Purge `admin_audit_logs` older than 2 years (`2 * 365 days`) and return `audit_logs_purged`.
 - Never auto-confirm a commission.
 
 ### 14.3 Hourly job
@@ -1169,17 +1239,17 @@ No malware scanning exists in Phase 1. Documents are private and accessible only
 - Presigned upload and download.
 - Versioning and encryption.
 - IAM role on EC2 grants only the bucket actions the API needs.
-- No long-lived AWS keys in application configuration.
+- No long-lived AWS keys in application configuration for S3; SES email credentials are admin-managed encrypted database values, not environment config.
 
-### 16.4 Resend
+### 16.4 Email delivery (Resend or Amazon SES)
 
-- All transactional email, including auth verification, reset and invite.
+- All transactional email, including auth verification, reset and invite, uses one global active provider managed through admin 10.12-10.13: Resend or Amazon SES. There is no automatic provider fallback.
 - Auth email is enqueued through the notification outbox; no synchronous auth-provider SMTP path.
-- Provider call: `POST https://api.resend.com/emails` with `Authorization: Bearer $RESEND_API_KEY` and JSON `{ from, to, subject, html, reply_to }`.
-- From address is `$EMAIL_FROM`; reply-to is per template. Acceptance is HTTP `202`.
-- Verified sending domain with SPF, DKIM and DMARC.
-- Provider failure marks the notification failed; it never rolls back the business action.
-- No inbound email webhook in Phase 1.
+- Runtime settings come from singleton `email_delivery_settings`. `from_address` falls back to `EMAIL_FROM`; the Resend key falls back to `RESEND_API_KEY`. SES region/access key/secret have no environment fallback and are stored encrypted. Credentials are encrypted with AES-256-GCM and masked on read.
+- Resend call: `POST https://api.resend.com/emails` with `Authorization: Bearer <resolved key>` and JSON `{ from, to, subject, html, reply_to }`; acceptance is HTTP `202`.
+- SES call: SESv2 `SendEmailCommand` with the configured region and credentials, `FromEmailAddress`, destination `ToAddresses`, simple HTML subject/body and reply-to when present. Region and credentials must be valid for the selected account.
+- If the active provider is unconfigured, no provider call is made and email rows remain `pending`; the business action is unaffected. Provider failure marks the notification failed and never rolls back the business action.
+- Verified sending domain/identity with SPF, DKIM and DMARC is an operator prerequisite. No inbound email webhook exists in Phase 1.
 
 ### 16.5 Meta WhatsApp Cloud API
 
@@ -1192,7 +1262,8 @@ No malware scanning exists in Phase 1. Documents are private and accessible only
 - Template approval state is stored locally and gates sends.
 - Test phone numbers are used in staging.
 - Meta approval of the 11 WhatsApp templates is an operations task, not a code task.
-- Until approval, email carries notifications.
+- No automatic email fallback; channel rows follow role settings and their gates.
+- Until Meta approval, WhatsApp rows are skipped and email/in-app rows continue according to role settings.
 
 ### 16.6 Sentry and CloudWatch
 
@@ -1392,14 +1463,14 @@ Migrations are expand-and-contract. A migration must be backward-compatible with
 | Class | Examples |
 | --- | --- |
 | Public client configuration | API base URL, Sentry DSN |
-| Server secrets | RDS URL and password, `AUTH_JWT_SECRET`, S3 access through the instance role, Resend key, Meta tokens, internal job token |
+| Server secrets | RDS URL and password, `AUTH_JWT_SECRET`, S3 access through the instance role, Resend fallback key, admin-entered Resend/SES credentials, `EMAIL_CREDENTIALS_KEY`, Meta tokens, internal job token |
 | Build secrets | Sentry auth token, deploy role ARN |
 
 Only public client configuration may use a `NEXT_PUBLIC_*` variable.
 
 ### 19.3 Rotation
 
-- Provider keys rotate on a schedule and after any suspected exposure.
+- Provider keys rotate on a schedule and after any suspected exposure. Email provider credentials can be replaced through admin 10.13; rotating `EMAIL_CREDENTIALS_KEY` requires re-entering stored email credentials because there is no key-version column.
 - RDS passwords rotate through RDS and SSM.
 - The internal job token rotates with a deploy.
 - The JWT signing secret rotates with a short overlap window; old tokens expire within 15 minutes.
@@ -1416,7 +1487,7 @@ Required server settings:
 - `AUTH_REFRESH_TTL_DAYS=30`.
 - `AUTH_COOKIE_NAME=rbm_refresh`.
 - `AUTH_WEB_ORIGINS` - comma-separated allowlist; no wildcard.
-- `AUTH_BOOTSTRAP_EMAIL` - one-time operator input, not a standing environment variable.
+- `ADMIN_OWNER_EMAIL` - optional non-secret email of an existing active admin promoted to Owner at startup when no active Owner exists; if unset in that state, startup fails loudly. Operational fallback: `pnpm --filter @rbm/api admin:assign-owner -- --email <email>`.
 
 There is no ban-duration setting. A ban is indefinite until an admin unbans the account.
 
@@ -1446,7 +1517,7 @@ There is no ban-duration setting. A ban is indefinite until an admin unbans the 
 | File upload abuse | Private bucket; presigned key scope; type and size limits; no public URL |
 | Secret leakage | SSM and GitHub Environments; no secrets in client; log scrubbing |
 | PII in logs | Mask mobile; exclude OTP, tokens, terms text, document URLs and provider bodies |
-| Provider outage | Outbox retries and email fallback; business action stands |
+| Provider outage | Outbox retries on same row/channel; no automatic cross-channel fallback; business action stands |
 | Direct database exposure | No client DB path; private RDS subnet; server-only role; no PostgREST |
 | Dependency compromise | Lockfile, Dependabot, audit, minimal dependencies |
 | EC2 compromise | No public SSH; SSM only; least-privilege instance role; patching; Sentry and CloudWatch |
@@ -1617,7 +1688,7 @@ Indexes exist for the documented hot paths. Add an index only for a measured que
 | --- | --- | --- |
 | Unit | Vitest | Domain rules, money math, transitions, error mapping |
 | API integration | Supertest plus Postgres | Envelope, guards, validation, transactions, constraints |
-| Contract | Vitest | 125 endpoint ids (124 live), 47-code registry, projections, pagination |
+| Contract | Vitest | 157 endpoint ids (156 live), 101-code registry, projections, pagination |
 | Browser | Playwright | Teacher, school and admin critical journeys |
 | Load | k6 | Peak read and write paths |
 | Accessibility | Playwright plus axe | Critical forms and tables |
@@ -1631,7 +1702,7 @@ Indexes exist for the documented hot paths. Add an index only for a measured que
 - Guard order for requests that violate multiple guards.
 - School scope and teacher identity leakage.
 - Money idempotency and concurrency.
-- Notification skip, fallback, retry, claim-lease expiry and dedupe.
+- Notification role-setting cancellation, protected-key bypass, no-fallback, same-row email retry, claim-lease expiry and dedupe.
 - Job double-run no-op.
 - Webhook bad signature, duplicate delivery event and duplicate inbound response.
 - File upload authorisation.
@@ -1667,12 +1738,12 @@ The plan assumes 1-3 engineers and a frozen Phase 1 scope. If the deadline moves
 | 2 | Custom auth core: `0002_custom_auth` + `0003_auth_templates`, Argon2id, register, login, refresh, logout, email verification, password reset, lockout | Auth flows and session rotation pass integration tests; no Supabase dependency |
 | 3 | Resend verification, forgot/change password, admin invite/accept, first-admin CLI, mobile OTP, S-07 migration | Invite and bootstrap work; OTP limits are Postgres-backed; ban revokes sessions |
 | 4 | Teacher profile, documents, master data, agreement, school profile | Teacher can reach `pending`; school can reach `pending` |
-| 5 | Requirements, teacher approval, sourcing, short code, request expiry | Send gates and row reuse pass |
+| 5 | Requirements, teacher approval, sourcing, short code, request expiry | Send gates and no-resend rules pass |
 | 6 | Pipeline transitions, school scope, messaging | School gets 404 for foreign resources; invalid transition is 409 |
 | 7 | Commissions, invoices, numbering, one-active-invoice | Concurrent invoice creation is safe; repeat returns existing |
 | 8 | Commission cancel, mark-left, invoice cancel, mark paid | Money transitions and guards pass |
-| 9 | Notifications, auth email templates, drain, S-08 claim lease, fallback, webhook | Provider outage leaves business action committed; an expired claim recovers |
-| 10 | Jobs, admin surfaces, failed-notification view | Daily and hourly jobs double-run safely; **MVP scope complete** |
+| 9 | Notifications, auth email templates, drain, notification-management migration/S-08 lease, role settings gate, webhook | Provider outage leaves business action committed; disabled rows cancel; an expired claim recovers |
+| 10 | Jobs, admin surfaces, notification settings and redacted log/email retry | Daily and hourly jobs double-run safely; **MVP scope complete** |
 | 11 | Frontend polish, error states, accessibility, mobile | Core journeys pass Playwright and axe |
 | 12 | Staging UAT, load test, backup restore, deployment rehearsal | Runbooks and restore drill pass |
 | 13 | Hypercare rehearsal, production deploy, smoke tests | Alerts active; rollback and restore rehearsed |
@@ -1680,11 +1751,11 @@ The plan assumes 1-3 engineers and a frozen Phase 1 scope. If the deadline moves
 
 ### 24.1 Definition of done
 
-- All 124 live operations implemented; endpoint 23 is reserved.
+- All 156 live operations implemented; endpoint 23 is reserved.
 - All endpoint sections have role, success and error behaviour.
 - Registry and guard-order tests green.
 - Money invariants tested under concurrency.
-- Notification fallback, claim-lease recovery and webhook idempotency tested.
+- Notification role settings/cancellation, protected-key bypass, no-fallback, same-row email retry, claim-lease recovery and webhook idempotency tested.
 - OTP hashing, 48-hour retention and Postgres rate windows tested; outstanding OTPs invalidated at deploy.
 - School identity and document leakage tests green.
 - Production deployment, rollback and restore rehearsed.
@@ -1705,7 +1776,7 @@ The plan assumes 1-3 engineers and a frozen Phase 1 scope. If the deadline moves
 | Prisma cannot model every constraint | Wrong 4xx or missed invariant | Hand-written SQL migrations and named-constraint mapping tests |
 | x64 CI builds an ARM64-incompatible native artifact | API or migration CLI fails on the EC2 instance | ARM64 build runner, pinned engines and an ARM64 artifact smoke test |
 | D2 tax decision delays invoicing | First real invoice blocked | Keep `tax_treatment` null; invoice remains a billing record |
-| Meta template approval delays WhatsApp | Notifications fall back to email | Submit templates early; test email path first |
+| Meta template approval delays WhatsApp | WhatsApp rows remain undelivered until approved; other configured channels continue independently | Submit templates early; test email/in-app paths first; no automatic fallback |
 | Auth email deliverability | Users cannot verify or reset | Verify Resend domain, monitor bounces, and test the outbox path before launch |
 | OTP stored as plaintext and no rate window | Database exposure and OTP abuse risk | Required S-07 migration: salted hash, `created_at`, index; invalidate outstanding codes; launch gate |
 | Rate limiter is per instance | Bypass after scaling | One instance in Phase 1; move to shared storage before a second instance |
@@ -1736,7 +1807,7 @@ These are required before launch, not Phase 2 work. They are internal schema cha
 | Gap | Migration | Closes | Launch gate |
 | --- | --- | --- | --- |
 | S-07 | Add `otp_logs.created_at` and `kind` (`issued`/`verify_attempt`), replace plaintext OTP with a salted `scrypt` hash, add `(user_id, created_at)` index, retain rows for 48 hours and purge by `created_at` | OTP rate window, plaintext storage and verify-attempt counting | Limits are computed from Postgres; outstanding OTPs are invalidated |
-| S-08 | Add `notification_logs.locked_until`, a claimable-row index and a `provider_ref` index | Outbox processing lock and webhook lookup | A crashed drainer recovers through an expired lease; no manual claim reset |
+| S-08 | Added by notification-management migration: `notification_logs.locked_until`, claimable-row index, `provider_ref` index, user-history/admin-list indexes and nine `notification_channel_settings` rows | Outbox processing lock and webhook lookup | A crashed drainer recovers through an expired lease; no manual claim reset |
 
 ## 26. ADR register
 
@@ -1770,6 +1841,7 @@ These are required before launch, not Phase 2 work. They are internal schema cha
 | `PORT` | API | No | Loopback port, default 3000 |
 | `APP_ORIGINS` | API | No | Comma-separated allowed web origins |
 | `API_ORIGIN` | Web | No | API base URL |
+| `NEXT_PUBLIC_APP_ENV` | Web | No | Admin environment badge: maps `local`, `staging` and `production` to Local, Staging and Production; another trimmed label up to 24 characters shows as entered; blank, unset or too long falls back to `Admin console`. Inlined at build time. |
 | `DATABASE_URL` | API | Yes | RDS PostgreSQL connection string |
 | `DIRECT_URL` | CI and API | Yes | Direct RDS migration connection |
 | `AUTH_JWT_SECRET` | API | Yes | HS256 signing secret, 32+ bytes |
@@ -1780,11 +1852,13 @@ These are required before launch, not Phase 2 work. They are internal schema cha
 | `AUTH_COOKIE_NAME` | API | No | `rbm_refresh` |
 | `AUTH_WEB_ORIGINS` | API | No | Cookie-bearing route Origin allowlist |
 | `AUTH_WEB_BASE_URL` | API | No | Base URL for auth email links; defaults to the first allowed origin |
+| `ADMIN_OWNER_EMAIL` | API | No | Existing active admin promoted to Owner at startup when no active Owner exists; startup fails if absent in that state |
 | `AWS_REGION` | API | No | `ap-south-1` |
 | `S3_BUCKET` | API | No | Private document bucket |
 | `S3_PRESIGN_TTL_SECONDS` | API | No | Presigned URL lifetime |
-| `RESEND_API_KEY` | API | Yes | Email delivery |
-| `EMAIL_FROM` | API | No | Verified sender |
+| `RESEND_API_KEY` | API | Yes | Resend fallback credential when no stored key exists |
+| `EMAIL_FROM` | API | No | Fallback verified From address |
+| `EMAIL_CREDENTIALS_KEY` | API | Yes | AES-256-GCM key for stored email provider credentials; falls back to the WhatsApp credential key when unset |
 | `WHATSAPP_ACCESS_TOKEN` | API | Yes | Meta Graph API |
 | `WHATSAPP_PHONE_NUMBER_ID` | API | No | Meta sender |
 | `WHATSAPP_APP_SECRET` | API | Yes | Webhook HMAC |
@@ -1848,7 +1922,7 @@ These are required before launch, not Phase 2 work. They are internal schema cha
 ### E. Production launch checklist
 
 - All CI gates green.
-- All 124 live endpoints covered by contract tests; endpoint 23 is reserved.
+- All 156 live endpoints covered by contract tests; endpoint 23 is reserved.
 - Staging UAT signed off.
 - Security checklist complete.
 - Secrets rotated and stored in SSM.
@@ -1867,23 +1941,53 @@ These are required before launch, not Phase 2 work. They are internal schema cha
 
 | Document | Version | Role |
 | --- | --- | --- |
-| `docs/PRD.md` | v1.5 | Canonical product source |
-| `docs/API.md` | v1.5 | API contract |
-| `docs/DECISIONS.md` | v1.6 | Decision register |
-| `docs/PERMISSIONS.md` | v1.7 | Access-control specification |
-| `docs/PIPELINE.md` | v1.2 | Pipeline state and transition reference |
-| `docs/JOBS.md` | v1.4 | Scheduled jobs and recurring process reference |
-| `docs/MESSAGES.md` | v1.4 | Message templates and channel reference |
-| `docs/SCREENS.md` | v1.7 | Screen inventory and navigation reference |
-| `docs/UI_DESIGN.md` | v1.6 | Visual system and component-styling reference |
-| `docs/API_ERROR_SPECIFICATION.md` | v2.7 | Envelope and error registry; custom-auth, legal, onboarding, master-data and filter alignment |
+| `docs/PRD.md` | v1.7 | Canonical product source |
+| `docs/API.md` | v1.14 | API contract (157 endpoint ids, 156 live) |
+| `docs/DECISIONS.md` | v1.13 | Decision register (includes A25 admin RBAC/Team/Audit/inbox) |
+| `docs/PERMISSIONS.md` | v1.14 | Access-control specification; dynamic admin RBAC matrix |
+| `docs/PIPELINE.md` | v1.5 | Pipeline state and transition reference |
+| `docs/JOBS.md` | v1.8 | Scheduled jobs and recurring process reference (includes audit retention) |
+| `docs/MESSAGES.md` | v1.11 | Message templates and channel reference (25 keys / 56 rows) |
+| `docs/SCREENS.md` | v2.6 | Screen inventory and navigation reference (Team & Access, audit, inbox) |
+| `docs/UI_DESIGN.md` | v2.2 | Visual system and component-styling reference |
+| `docs/API_ERROR_SPECIFICATION.md` | v2.14 | Envelope and error registry; 101 codes (97 active, 4 inactive) including admin RBAC and WhatsApp module |
 | `apps/api/prisma/migrations/0001_baseline/migration.sql` | v9 | Baseline schema; Prisma Migrate owns go-forward |
-| `docs/SCHEMA.md` | v1.6 | Schema reference |
-| `docs/BUSINESS_RULES.md` | v1.2 | Business rules |
-| `docs/ADMIN_SOP.md` | v1.2 | Admin operations |
+| `apps/api/prisma/migrations/20261226100000_admin_rbac_audit/migration.sql` | applied | Admin roles, role permissions, audit logs and admin user columns |
+| `docs/SCHEMA.md` | v1.14 | Schema reference (46-table target) |
+| `docs/BUSINESS_RULES.md` | v1.4 | Business rules |
+| `docs/ADMIN_SOP.md` | v1.8 | Admin operations |
 | `SYSTEM_ARCHITECTURE.md` | v1.1 | Superseded 2026-11-24 |
 
 ## 28. Change log
+
+**v1.6 - 2026-12-26 (admin RBAC, Team & Access, audit and inbox)**
+
+- Added dynamic admin RBAC: `admin_roles`, `admin_role_permissions`, `admin_audit_logs` and admin columns on `users`; 18 page permissions plus fixed `team_access`/`audit_log` capabilities; one role per member; last-active-Owner and self-action guards.
+- Admin JWTs carry `av` matching `users.access_version`; access-affecting changes increment `access_version`, revoke sessions and force password change where specified. Forced-change admins receive `403 PASSWORD_CHANGE_REQUIRED` outside 4.2/4.14.
+- Added Team & Access APIs 139-153, admin audit reads 154-155 and admin inbox 156-157; router-scoped guards for `/team`, `/roles`, `/audit-logs`, notification management and inbox.
+- Added explicit service audits plus fallback middleware audit for admin mutations outside `/v1/auth/*`, `/v1/notifications/*` and `/v1/admin/audit-logs`; redaction preserves boolean/null metadata; daily job purges audit rows older than 2 years (`JOBS.md` v1.8).
+- Replaced first-admin invite-only bootstrap prose with migration-seeded Owner/Admin roles, `ADMIN_OWNER_EMAIL` startup backfill and `admin:assign-owner`; documented invite vs direct create and invite cancellation/cleanup.
+- Target 46 tables, 157 endpoint ids (156 live), 101 error codes (97 active, 4 inactive); re-pinned API v1.14, SCHEMA v1.14, PERMISSIONS v1.14, SCREENS v2.6, DECISIONS v1.13, JOBS v1.8, MESSAGES v1.11, UI_DESIGN v2.2, ADMIN_SOP v1.8 and error spec v2.14.
+
+**v1.5 - 2026-12-24 (strict single-request rule)**
+
+- 8.1 allows at most one `requirement_teachers` row per `(requirement, teacher)` pair; rejected, expired and joined rows are never reused and return `409 ALREADY_REQUESTED`. Replacement must be a different teacher. No endpoint, table or code changed.
+
+**v1.4 - 2026-12-23 (email delivery settings)**
+
+- Added admin-managed global email provider settings (`email_delivery_settings`, endpoints 133-134): one active provider (`resend` or `ses`), shared From address and AES-256-GCM encrypted credentials with masked reads.
+- Outbox email delivery now resolves runtime settings; an unconfigured active provider leaves email rows `pending` with no provider call and no cross-provider fallback. The outbox worker always starts.
+- Added target 40 tables, 134 endpoint ids (133 live) and `EMAIL_CREDENTIALS_KEY`; no template or error-code change.
+
+**v1.3 - 2026-12-22 (notification management)**
+
+- Added role channel settings (`notification_channel_settings`, nine enabled seed rows) for admin/teacher/school across email/in_app/WhatsApp with five protected keys and no automatic cross-channel fallback.
+- Added admin 10.10 redacted delivery log and 10.11 same-row email-only retry; pending rows disabled by settings are cancelled by the outbox with `Channel disabled for role.`.
+- Included S-08 (`locked_until`, claimable/provider/user/admin indexes) in the notification-management migration; target 39 tables, 132 endpoint ids (131 live) and 50 codes (46 active).
+
+**v1.2 - 2026-12-22 (8.6 school interview response)**
+
+- Added `school_interview_response` (email + in-app, school user only) for 8.6 accept/decline; target 23 keys / 52 rows. No provider, schema or delivery-mechanism change.
 
 **v1.2 - 2026-12-06 (admin master filters)**
 

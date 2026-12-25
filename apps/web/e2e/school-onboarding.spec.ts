@@ -66,7 +66,9 @@ async function login(page: Page, email: string): Promise<void> {
   }
 
   await page.goto('/school');
-  await expect(page.getByRole('button', { name: 'Sign out' }).first()).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: /^(Account menu|Sign out)$/ }).first(),
+  ).toBeVisible();
 }
 
 test('v2 school onboarding saves identity, shows last saved, and guards unsaved navigation', async ({

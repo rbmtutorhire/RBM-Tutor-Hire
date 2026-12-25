@@ -4,11 +4,11 @@
 | --- | --- |
 | Product | RBMTutorHire - managed teacher-hiring marketplace, Delhi NCR |
 | Audience | Admin / owner: distributor, filter, quality gate and collections |
-| Version | v1.2 (school verification gate, 2026-12-06) |
+| Version | v1.8 (admin RBAC, Team & Access, audit and inbox, 2026-12-26) |
 | Status | Draft - blocked on accountant review of GST/TDS (see section 12) |
-| Contract sources | `docs/API.md` v1.5 (125 endpoint ids; 124 live), `docs/SCHEMA.md` v1.6, `docs/PRD.md` v1.5, `docs/PERMISSIONS.md` v1.7, `docs/MESSAGES.md` v1.4, `docs/JOBS.md` v1.4, `docs/PIPELINE.md` v1.2, `docs/DECISIONS.md` v1.6 |
-| Data sources | `apps/api/prisma/migrations/0001_baseline/migration.sql` v9, `apps/api/prisma/seed.sql` v8 |
-| Error source | `docs/API_ERROR_SPECIFICATION.md` v2.7 |
+| Contract sources | `docs/API.md` v1.14 (157 endpoint ids; 156 live), `docs/SCHEMA.md` v1.14 (46 tables), `docs/PRD.md` v1.7, `docs/PERMISSIONS.md` v1.14, `docs/MESSAGES.md` v1.11 (25 keys / 56 rows), `docs/JOBS.md` v1.8, `docs/PIPELINE.md` v1.5, `docs/DECISIONS.md` v1.13 (A25), `docs/SCREENS.md` v2.6, `docs/TECHNOLOGY.md` v1.6 |
+| Data sources | `apps/api/prisma/migrations/0001_baseline/migration.sql` v9, `apps/api/prisma/seed.sql` v8, `apps/api/prisma/migrations/20261226100000_admin_rbac_audit/migration.sql` |
+| Error source | `docs/API_ERROR_SPECIFICATION.md` v2.14 (101 codes: 97 active, 4 inactive) |
 
 ## 0. Authority and scope
 
@@ -21,7 +21,7 @@ This playbook describes the admin's daily operating procedure. It does not repla
 - `docs/MESSAGES.md` owns template keys and channel rules.
 - `docs/JOBS.md` owns scheduled and internal jobs.
 
-The admin is the only role that sends a teacher to a school and manages the pipeline. The MVP runs with one admin (the owner); more admins are added through `POST /v1/admin/invites` (endpoint 5), and the invite is accepted through `POST /v1/auth/invite/accept` (endpoint 102).
+Only admins send teachers to schools and manage the pipeline. Admin access is dynamic: one built-in Owner role (full access), one built-in Admin role (all 18 pages plus Team & Access and Audit Log) and custom roles built from 18 page keys. Team members are invited or created directly by an Owner or any admin holding the fixed `team_access` capability through Team & Access (7.15, endpoints 139-153); the invite is accepted through `POST /v1/auth/invite/accept` (4.15, endpoint 102). The MVP can start with one Owner; more Owners may be added, and at least one active Owner must always remain.
 
 All times are IST. All logins and money actions are audited.
 
@@ -43,7 +43,9 @@ Admin = **Distributor + Filter + Quality Gate + Collections**.
 - [ ] **First-salary follow-ups:** placements past about 30 days with no first salary recorded. Ask the school and record the salary through endpoint 70. This gates all revenue.
 - [ ] **New requirements:** review published requirements from approved schools and plan sourcing. Draft requirements are school-private and never appear in the admin queue.
 - [ ] **Overdue invoices:** chase the **teacher**. `teacher_commission_reminder` fires daily. The school owes nothing.
-- [ ] **Notification failures:** resend or fix the template. Check `approval_status` first. A template still in `draft` is skipped by design, with email silently carrying the load.
+- [ ] **Notification failures:** review the admin delivery log at Notifications > Delivery failures (`GET /v1/admin/notifications`, 10.10), check `approval_status` and role channel settings, then retry a retryable failed/cancelled email row (10.11) or fix the template. An unapproved WhatsApp template is skipped by design; it does not fall back to email. Requires the `delivery_failures` page permission or Owner.
+- [ ] **Admin inbox:** open Messages (`SCR-A-12`, 8.23-8.24) if `admin_messages` is granted, review unread requirement/candidate threads and open the thread to mark it seen. New threads start only from requirement/candidate screens; the inbox never starts a new conversation.
+- [ ] **Team & Access (weekly or on access change):** if holding `team_access`, review pending invites, suspended/revoked members and role assignments; Owner reviews Owners and built-in Admin permissions. See §10.3.
 
 ### 2.2 Evening (10 minutes)
 
@@ -93,7 +95,7 @@ Reply handling:
 - `YES` -> `interested`; next step is send-to-school through endpoint 57.
 - `NO` or 48-hour no reply -> `rejected` or `expired`; no strike, no penalty.
 
-A teacher appears once per requirement. A duplicate send to a live row is blocked with `409 ALREADY_REQUESTED`. Re-sending to a teacher previously rejected or expired on that requirement is allowed and reuses the existing row.
+A teacher appears once per requirement. Any repeat send for the same `(requirement, teacher)` pair is blocked with `409 ALREADY_REQUESTED`, including when the prior row is rejected, expired or joined. Existing rows are never reused or re-sent; a replacement must be a different teacher with no row on that requirement.
 
 **Local operating rule, not enforced by the system:** do not send a teacher to more than two active requirements at once until they accept one. This avoids two live conversations the teacher cannot track. The API will not stop you.
 
@@ -140,7 +142,7 @@ The school provides the documented gross salary; the platform records it. `mark-
 - Do not raise an invoice.
 - `teacher_joined_reveal` restates the teacher-paid rate, INR 6,000 minimum, first-salary condition and 30-day condition.
 
-**The rate is not yours to set.** The commission copies the rate and minimum the teacher accepted through the current agreement (teacher endpoints 27 and 28; publish terms through endpoint 29). It records the acceptance it came from. If the rate is wrong, correct the agreement evidence and re-source; never edit `commission_rate` or invoice a rate the teacher did not accept. There is no default rate.
+**The rate is not yours to set.** The commission copies the rate and minimum the teacher accepted through the current agreement (teacher endpoints 27 and 28; publish terms through endpoint 29). It records the acceptance it came from. If the rate is wrong, correct the agreement evidence and replace the candidate with a different teacher who has no existing row on that requirement; never edit `commission_rate` or invoice a rate the teacher did not accept. There is no default rate.
 
 ### 7.2 First salary - mandatory admin action
 
@@ -197,7 +199,7 @@ No commission is owed.
 2. Do not use the generic cancel endpoint 83 for a departure; it accepts only `reason` and does not capture the departure evidence.
 3. Tell the teacher plainly that there is nothing to pay.
 
-Cancellation always records `cancel_reason`, `cancelled_at` and `cancelled_by`; the reason is not optional. The same requirement may be re-sourced free of charge, and the replacement carries no new commission.
+Cancellation always records `cancel_reason`, `cancelled_at` and `cancelled_by`; the reason is not optional. The same requirement may be re-sourced free of charge to a different teacher who has no existing row there, and the replacement carries no new commission.
 
 ### 7.8 Teacher leaves after first salary or at any point
 
@@ -214,7 +216,7 @@ Outcome:
 
 If the teacher left within 30 days of joining, endpoint 82 returns `strike_required: true`. Issue **one** `left_within_30_days` strike through endpoint 39. It never creates or preserves a payable commission.
 
-Departure is not a pipeline status. Do not set `replacement` or `left` on the candidate. Re-sourcing is a manual action on the **same requirement**; it is never automatic and never creates a new requirement. Re-inviting a candidate previously rejected or expired on that requirement reuses their existing row.
+Departure is not a pipeline status. Do not set `replacement` or `left` on the candidate. Re-sourcing is a manual action on the **same requirement**; it is never automatic and never creates a new requirement. A teacher who already has any row on that requirement, including a rejected or expired row, cannot be sent again; choose a different teacher for the replacement.
 
 ### 7.9 Tax
 
@@ -243,7 +245,7 @@ Unblocking does not approve a school. Approving does not unblock it. A school as
 
 **Block behavior:** reasons are logged. A blocked school keeps read access to its own profile, requirements, mini pipeline, candidate card, history and thread. Its own marketplace writes return `409 SCHOOL_BLOCKED`: create/publish/update/close requirement, school note, mark message seen as a school caller, select, reject, schedule, complete, no-show, final-select and mark-joined. Profile update/complete, contact verification and document upload/list/preview/remove remain allowed so the school can clear the block. Existing requirements and pipeline rows are not deleted.
 
-**Source gap:** `docs/API.md` v1.5 does not assign `SCHOOL_BLOCKED` to admin sends; an approved but blocked school can still be sent a request. Do not rely on block as a send gate, and do not invent a new error code.
+**Source gap:** `docs/API.md` v1.14 does not assign `SCHOOL_BLOCKED` to admin sends; an approved but blocked school can still be sent a request. Do not rely on block as a send gate, and do not invent a new error code.
 
 **No school liability:** never quote a fee, raise an invoice or apply payment pressure. If a school offers to pay, explain that the platform charges the teacher, not the school.
 
@@ -253,8 +255,10 @@ Unblocking does not approve a school. Approving does not unblock it. A school as
 
 ## 9. Master data and commercial terms
 
-- Keep districts, subjects, classes and qualifications tidy as NCR expands.
-- Master-data changes affect new requests only. An existing requirement keeps the subject, class and salary it was created with; a late edit never rewrites a placement in flight.
+- Keep boards, school types, hiring types, experience levels, districts, subjects, classes and qualifications tidy as NCR expands. Maintain them in Admin -> Master data and deactivate rather than delete. New rows default active with display order 0; set the order to control dropdown sequence.
+- Hiring types and experience levels are maintained through the generic admin master endpoints 21, 22, 123 and 124 (types `hiring_type` and `experience_level`). Defaults are seeded for both lists; admins add, rename, reorder, deactivate and reactivate options. The requirement form always requires one active option from each list. Every new experience level and reactivation of an unconfigured level requires a unique starting month from 0 to 1200; active defaults are `Fresher (less than 1 year)` 0, `1–2 years` 12, `2–3 years` 24, `3–4 years` 36, `4–5 years` 48 and `5+ years` 60. The next higher start ends a band and the highest band is unbounded. Legacy unconfigured levels remain inactive.
+- Master-data edits do not rewrite placements in flight or pipeline rows. Renaming a hiring type or experience level updates the saved label on matching requirement snapshots in the same transaction, so future views and edits show the current name; starting-month edits do not rewrite requirement snapshots. Deactivating one hides it from new selections but leaves existing requirements unchanged; editing another field can keep an unchanged inactive saved value, but changing it requires an active option. Existing requirement subject, class and salary stay as created.
+- In Admin → Requirements, open requirements expose Bulk source. The sheet starts from the requirement's class, subject, state, single district and matching active experience level when one exists; admins may reset to that match and search approved teachers by name, mobile, state, one or more districts inside that state (none checked means all districts in the state), subject, class, experience band and home PIN. Changing state clears selected districts; cross-state district selection is not offered. Teachers already requested for the requirement are disabled and never re-sent; selecting teachers then proceeds through Review and Send on 8.1.
 - Manage class-subject mappings through the API, not SQL. Adding an existing mapping is rejected. Do not delete mappings in bulk to reset them; removing a class or subject removes its mappings.
 - Publish commission terms through `POST /v1/admin/agreement/terms` (endpoint 29). A new `terms_version` changes what **new** teachers must accept; it never rewrites a past acceptance. A teacher who accepted keeps the rate they signed.
 - Confirm the 30-50% band and the INR 6,000 minimum with the accountant before publishing. Never publish outside the promised band or below the floor.
@@ -267,7 +271,7 @@ Unblocking does not approve a school. Approving does not unblock it. A school as
 | Approvals | Pending teacher count and time-to-approve |
 | Collections | Pending (not owed), awaiting first salary, eligible-unconfirmed, invoiced, overdue, paid this month, revenue |
 | Dead commissions | `left_before_first_salary` count; a rise signals early churn |
-| Notifications | Failures, WhatsApp approval status and redeliveries |
+| Notifications | Failures, WhatsApp approval status, role channel settings and retryable email rows |
 
 - Watch `rejected` and `expired` as closely as `joined`; a funnel that stops at joined hides where candidates die.
 - Track "awaiting first salary" explicitly. It is the biggest silent revenue leak.
@@ -279,18 +283,62 @@ Approval state is recorded in the database, not in config.
 
 1. Submit the template to Meta.
 2. After approval, set `provider_ref` to the approved template name and `approval_status = 'approved'` under Notifications > Templates.
-3. Until then the worker skips that WhatsApp template and falls back to email.
+3. Until then the worker skips that WhatsApp row before any provider call. There is no automatic email fallback; a separate email row delivers only if that channel is enabled and the row exists.
 
-Check all **11 WhatsApp templates** before go-live. The current inventory is **22 template keys / 50 channel rows** after the custom-auth, onboarding and school-verification migrations: 11 WhatsApp, 21 email and 18 in-app. The eleven non-WhatsApp keys are email and/or in-app by design; do not look for a Meta submission for them. The three auth email keys and the two approval-result keys also have no WhatsApp row.
+Check all **11 WhatsApp templates** before go-live. The current inventory is **25 template keys / 56 channel rows** after the custom-auth, onboarding, school-verification, school-interview-response and pipeline-notification migrations: 11 WhatsApp, 24 email and 21 in-app. The 14 non-WhatsApp keys are email and/or in-app by design; do not look for a Meta submission for them. Admin RBAC, Team & Access, audit and the admin inbox add no template row; Team & Access invite/resend reuse the protected email-only `auth_admin_invite` template.
 
 The OTP verification message is the unresolved exception: `docs/MESSAGES.md` records a P0 contradiction because the recipient is not yet WhatsApp-verified. Do not bypass the verification gate until a decision is recorded.
+
+### 10.2 Admin notification management
+
+- **Channel settings (Notifications > Channel settings, 10.8-10.9):** admin-only role-level toggles for `email`, `in_app` and `whatsapp` across `admin`, `teacher` and `school`. All nine seed enabled. Disable a channel to stop future sends and cancel pending rows for that role/channel; this never creates another channel row. The protected keys `otp_verification`, `auth_verify_email`, `auth_reset_password`, `auth_admin_invite` and `school_contact_verify` ignore these settings.
+- **Delivery failures (Notifications > Delivery failures, 10.10):** admin-only filterable log ordered newest first. It never displays `to_address`, `payload`, template body or provider bodies.
+- **Manual retry (10.11):** available only for a failed/cancelled email row when `can_retry` is true (active template with subject/body, valid recipient, protected key or enabled role email setting). Retry reuses the same row, channel and template; it does not create a new row. Sent, delivered, pending, WhatsApp, in-app and otherwise ineligible rows remain read-only and return `409 NOTIFICATION_NOT_RETRYABLE`.
+- No bulk retry, WhatsApp retry or in-app retry exists. Never promise automatic cross-channel fallback.
+
+### 10.3 Team & Access, roles and Owner recovery
+
+Team & Access (`/admin/team`, `SCR-A-27`; `/admin/team/roles`, `SCR-A-28`) is visible to Owners and members whose custom role has the fixed `team_access` capability. Built-in Owner and built-in Admin always have access. Audit Log (`/admin/audit-logs`, `SCR-A-29`) is a separate fixed `audit_log` capability; it does not grant Team & Access and vice versa. Role permission edits force affected members to sign in again because `access_version` increments and sessions are revoked.
+
+**Roles**
+- Built-in Owner: full access; only an Owner can assign it or manage another Owner; it cannot be edited, archived or deleted. Multiple Owners are allowed, but the last active Owner cannot be demoted, suspended or revoked (`409 LAST_OWNER_REQUIRED`).
+- Built-in Admin: starts with all 18 page permissions plus both fixed capabilities. Only an Owner can edit its permissions; its name/description are locked. Non-Owners cannot edit it (`403 FORBIDDEN`).
+- Custom roles: choose at least one of the 18 page permissions; fixed capabilities are shown as badges and cannot be selected. Create (149), update (150), archive (151), restore (152). Archive is refused with `409 ROLE_IN_USE` while any user—including a revoked user—is still assigned; reassign all members first. An archived role cannot be assigned or used to accept/resend/reactivate; restore it first. Duplicate names return `409 ROLE_NAME_EXISTS`.
+- Page permissions are page-level only: one permission grants the page and the read-only supporting APIs it needs. A custom role with `teachers_pending` sees only pending teachers and approval actions; non-pending teachers return `404 NOT_FOUND`. A custom role with `teachers` gets the full teacher list/detail and ban/strike/correction actions. Do not describe permissions as action-level.
+
+**Members**
+- Invite mode (139): requires full name, email, unique mobile, active role; creates an inactive invited admin and emails `auth_admin_invite` (7-day single-use). Direct mode creates an active admin with a temporary password, no email, and forces password change. Email is fixed after creation.
+- Pending invites can be resent (147, new 7-day token, old token/notification cancelled) or cancelled (148, deletes the unaccepted user and pending notification rows so email/mobile are reusable). Other statuses return `409 INVALID_MEMBER_TRANSITION`.
+- Suspend (144) blocks access and revokes sessions immediately; reactivate (145) from `suspended` restores access with the existing password. Revoke (146) requires a role and a new temporary password, revokes sessions and forces password change; reactivate from `revoked` needs an active role and uses that temporary password with forced change.
+- Reset password (143): sets a new temporary password, revokes sessions, forces change on next login. It works only for `active` or `suspended` members. A member cannot reset, suspend, reactivate, revoke or change the role of their own account (`409 SELF_ACTION_NOT_ALLOWED`); another Owner must act for an Owner.
+- Duplicate email/mobile on create/invite returns `409 ALREADY_EXISTS`. At invite acceptance (4.15), a duplicate mobile precheck returns field-level `400 VALIDATION_ERROR`; a concurrent collision returns `409 ALREADY_EXISTS`. An archived role returns `409 ROLE_ARCHIVED`.
+
+**Owner bootstrap and recovery**
+- The migration seeds Owner (`00000000-0000-4000-8000-000000000001`) and Admin (`...0002`) and backfills existing admins to Admin. Rollout requires existing admins to sign in again.
+- On API startup `ensureAdminOwner` checks for an active Owner. If none exists, it promotes the existing active admin named by `ADMIN_OWNER_EMAIL` to Owner, increments `access_version`, revokes sessions and writes `team.owner_backfilled` audit. If no active Owner exists and `ADMIN_OWNER_EMAIL` is missing or not an active admin, startup fails loudly—fix the config or run the command below.
+- Operator fallback on the API host: `pnpm --filter @rbm/api admin:assign-owner -- --email <email>` (or set `ADMIN_OWNER_EMAIL`). The target must already be an active admin; the command audits the assignment and never logs a password or token. Use it only to recover from zero active Owners, not as routine provisioning.
+- Do not create admins or change `admin_role_id`/`access_version` directly in SQL; sessions, audit and forced-change state would drift. Use Team & Access or the Owner command.
+
+### 10.4 Audit log
+
+- `/admin/audit-logs` (`SCR-A-29`, 7.16 endpoints 154-155) requires Owner or custom role with fixed `audit_log`. List supports `page`/`limit` and filters `q`, `category`, `action`, `actor_user_id`, `entity_type`, `entity_id`, `date_from`, `date_to` (ISO datetimes with offset); detail 155 returns `before_data`, `after_data`, `ip_address`, `user_agent` and `request_id`. Sensitive keys matching `/(password|token|secret|authorization|cookie|hash|credential)/i` are redacted, while boolean/null metadata values are preserved.
+- Admin writes and changes are recorded explicitly in services or by the generic admin-mutation fallback (admin mutations outside `/v1/admin`, excluding `/v1/auth/*`, `/v1/notifications/*` and `/v1/admin/audit-logs`). Admin login/logout, failed login, own password change, invite acceptance, admin inbox thread viewed/marked-seen and sensitive admin reads are audited. A member marking their own notification read is not audited.
+- Audit rows are retained for 2 years; the daily job purges older rows and reports `audit_logs_purged`. Treat the log as append-only evidence: never edit rows in SQL, and never paste secrets into a reason/note that could be captured in metadata.
+- Use the audit log to trace role/member changes, permission edits, forced password resets, Owner/Admin assignments, invite resends/cancels, admin inbox mark-seen events and sensitive reads.
+
+### 10.5 Admin messages inbox
+
+- `/admin/messages` (`SCR-A-12`; 8.23-8.24, endpoints 156-157) lists existing marketplace message threads only; it never starts a new thread. Start new threads from the relevant requirement or candidate screen.
+- Access requires the `admin_messages` page permission or Owner; the inbox routes are guarded separately from teacher pages and do not grant teacher or pipeline permissions.
+- Unread state for admin recipients is shared: `messages.seen_at` on `to_role = 'admin'` rows. Use the explicit mark-seen action, which calls 8.24 `POST /v1/admin/messages/threads/seen`; it marks matching unread messages with one `seen_at`, is idempotent and writes `messages.thread_marked_seen` audit. Listing/fetching the thread (8.23) does not mark it seen and writes `messages.thread_viewed` audit. Marking seen is not a pipeline, trust or money action and does not change stage.
+- The inbox is separate from Notifications > Delivery failures: delivery failures are redacted system notification attempts; inbox messages are user-visible conversation threads.
 
 ## 11. Rules to never break
 
 - Never reveal school identity to a teacher before `joined`; teacher templates never contain the school name.
 - Never auto-approve teachers; approval is manual.
 - Never strike for expiry or for declining a request or interview.
-- Never set a `replacement` or `left` pipeline status. Record departure on the commission; re-source manually on the same requirement. Never auto-source.
+- Never set a `replacement` or `left` pipeline status. Record departure on the commission; re-source manually on the same requirement to a different teacher with no existing row there. Never resend an existing teacher and never auto-source.
 - Never send a candidate to an unverified school. Never confuse block with verification.
 - Never rely on a school block to stop an admin send; the current API does not gate that send.
 - Never let a `left_within_30_days` strike create, preserve or increase a payable commission.
@@ -298,6 +346,7 @@ The OTP verification message is the unresolved exception: `docs/MESSAGES.md` rec
 - Never cancel a commission without `cancel_reason`, `cancelled_at` and `cancelled_by`.
 - Never charge, invoice or imply a charge to a school. The school's liability is INR 0.
 - Never send a request to a teacher who has not accepted the current commission agreement.
+- Never send the same teacher more than once for a requirement; rejected, expired and joined rows are never reused.
 - Never confirm a commission before both first salary and 30-day retention are recorded.
 - Never raise an invoice on an unconfirmed commission.
 - Never mark a commission paid directly. Payment is recorded against the invoice and requires a mode, transaction reference and verifier.
@@ -305,6 +354,10 @@ The OTP verification message is the unresolved exception: `docs/MESSAGES.md` rec
 - Never send WhatsApp to a number with `whatsapp_verified = false`.
 - Never give tax advice; refer to the accountant.
 - Never ban by editing one table. Use endpoint 6 so sessions are revoked.
+- Never demote, suspend or revoke the last active Owner; never manage your own admin role/member access. Use another Owner and keep at least one active Owner.
+- Never edit the Owner role or change the built-in Admin role name/description; only Owner may change built-in Admin permissions.
+- Never assign an archived role or archive a role still assigned to any user (including revoked users).
+- Never create admins or edit `admin_role_id`/`access_version` directly in SQL; use Team & Access or `admin:assign-owner` for Owner recovery.
 
 ## 12. Open items
 
@@ -323,7 +376,7 @@ The OTP verification message is the unresolved exception: `docs/MESSAGES.md` rec
 | Author | owner (unnamed - fill at sign-off) |
 | Reviewers | team (unnamed - fill at sign-off) |
 | Status | Draft - blocked on accountant review (section 12) |
-| References | `docs/API.md` v1.5, `docs/SCHEMA.md` v1.6, `docs/PRD.md` v1.5, `docs/PERMISSIONS.md` v1.7, `docs/MESSAGES.md` v1.4, `docs/JOBS.md` v1.4, `docs/PIPELINE.md` v1.2, `docs/DECISIONS.md` v1.6, `docs/API_ERROR_SPECIFICATION.md` v2.7, `apps/api/prisma/migrations/0001_baseline/migration.sql` v9, `apps/api/prisma/seed.sql` v8 |
+| References | `docs/API.md` v1.14, `docs/SCHEMA.md` v1.14, `docs/PRD.md` v1.7, `docs/PERMISSIONS.md` v1.14, `docs/MESSAGES.md` v1.11, `docs/JOBS.md` v1.8, `docs/PIPELINE.md` v1.5, `docs/DECISIONS.md` v1.13, `docs/API_ERROR_SPECIFICATION.md` v2.14, `docs/SCREENS.md` v2.6, `docs/UI_DESIGN.md` v2.2, `docs/TECHNOLOGY.md` v1.6, `apps/api/prisma/migrations/0001_baseline/migration.sql` v9, `apps/api/prisma/seed.sql` v8, `apps/api/prisma/migrations/20261226100000_admin_rbac_audit/migration.sql` |
 
 ### 13.1 Conversion reconciliation
 
@@ -331,14 +384,21 @@ This Markdown was converted from the ADMIN_SOP v2.7 source and reconciled to the
 
 - Supabase ban steps were replaced with endpoint 6 and local session revocation.
 - Old API section numbers were replaced with current endpoint numbers and paths.
-- Template inventory moved from 15 keys / 11 WhatsApp to 22 keys / 50 rows, with 11 WhatsApp templates.
-- Blocked-school behavior was aligned to `docs/API.md` v1.5: block stops marketplace writes but not profile/contact/document evidence writes, and does not gate admin sends or change verification.
+- Template inventory moved from 15 keys / 11 WhatsApp to the current 25 keys / 56 rows (11 WhatsApp, 24 email, 21 in-app).
+- Blocked-school behavior is aligned to `docs/API.md` v1.14: block stops marketplace writes but not profile/contact/document evidence writes, and does not gate admin sends or change verification.
 - The funnel now names all 11 statuses, including optional `sourced`.
 
 ### 13.2 Change log
 
 | Version | Date | Change |
 | --- | --- | --- |
+| v1.8 (admin RBAC, Team & Access, audit and inbox) | 2026-12-26 | Added Owner/Admin/custom-role operations, fixed `team_access`/`audit_log` capabilities, invite/direct create, resend/cancel, suspend/reactivate/revoke/reset, self/last-Owner guards, Owner bootstrap/recovery via `ADMIN_OWNER_EMAIL`/`admin:assign-owner`, audit log usage/retention and admin inbox shared unread behavior. Updated template inventory to 25 keys / 56 rows (11 WhatsApp, 24 email, 21 in-app). Re-pinned sources. |
+| v1.7 (notification history read state) | 2026-12-25 | Documented that 10.1 returns rendered own in-app history with allowlisted relative deep links, `read_at` and total `unread_count`; 10.1a/10.1b mark own rows read. Admin delivery log remains redacted and separate. Re-pinned sources. |
+| v1.6 (experience month bands and bulk-source districts) | 2026-12-25 | Documented unique experience-level starting months (0–1200), six active yearly bands, requirement snapshot behavior, and Bulk source experience plus state-first multi-district filtering; re-pinned sources. |
+| v1.5 (requirement master options) | 2026-12-25 | Added hiring-type and experience-level master maintenance, required requirement selections, rename snapshot synchronization and inactive saved-option behavior; re-pinned sources. |
+| v1.4 (strict single-request rule) | 2026-12-24 | 8.1 rejects every existing `(requirement, teacher)` row, including rejected/expired/joined, with `ALREADY_REQUESTED`; no row reuse or re-send; replacement must be a different teacher. |
+| v1.3 (notification management) | 2026-12-22 | Added role channel settings, protected-key notes, redacted delivery log, email-only same-row retry and explicit no automatic fallback; no new template or WhatsApp submission. |
+| v1.2 (8.6 school interview response) | 2026-12-22 | Added `school_interview_response` (email + in-app, school audience only) for 8.6 accept/decline; counts to 23/52. No new WhatsApp template or Meta submission. |
 | v1.2 | 2026-12-06 | School verification gate: verified contacts, optional documents, draft/publish, critical-edit re-review and verification history; counts to 120 operations and 22/50 templates. |
 | v1.1 | 2026-12-05 | Onboarding review loop: document preview, bulk decisions, 24-business-hour SLA, approval/rejection templates; counts to 110 operations and 20/47 templates. |
 | v1.0 | 2026-11-30 | Markdown conversion of the ADMIN_SOP v2.7 source; custom-auth ban, current endpoints, 18/43 templates and API v2.9 block behavior reconciled |

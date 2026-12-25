@@ -1,6 +1,8 @@
-import type { SessionUser } from '@rbm/contracts';
+import type { AdminAccess, SessionUser } from '@rbm/contracts';
 
-export function roleHome(role: SessionUser['role']): string {
+import { adminLandingPath } from '@/lib/admin-permissions';
+
+export function roleHome(role: SessionUser['role'], admin?: AdminAccess): string {
   if (role === 'teacher') {
     return '/teacher';
   }
@@ -9,7 +11,11 @@ export function roleHome(role: SessionUser['role']): string {
     return '/school';
   }
 
-  return '/admin';
+  if (admin?.must_change_password === true) {
+    return '/auth/change-password';
+  }
+
+  return adminLandingPath(admin) ?? '/admin';
 }
 
 export function roleLabel(role: SessionUser['role']): string {
@@ -44,4 +50,17 @@ export function safeNextPath(value: string | null, fallback: string): string {
   }
 
   return value;
+}
+
+export function postAuthDestination(
+  user: Pick<SessionUser, 'role' | 'admin'>,
+  next: string | null,
+): string {
+  const home = roleHome(user.role, user.admin);
+
+  if (user.role === 'admin' && user.admin?.must_change_password === true) {
+    return '/auth/change-password';
+  }
+
+  return safeNextPath(next, home);
 }

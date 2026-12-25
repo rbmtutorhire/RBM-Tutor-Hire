@@ -122,13 +122,22 @@ function ContactVerifyContent() {
 
 export default function SchoolContactVerifyPage() {
   return (
-    <div className="min-h-dvh bg-canvas">
-      <header className="flex items-center border-b border-line bg-surface px-5 py-4">
-        <Logo href="/auth/login" />
+    <div className="school-app school-ambient min-h-dvh bg-canvas">
+      <header className="school-topbar border-b">
+        <div className="mx-auto flex w-full max-w-[68rem] items-center justify-between gap-3 px-4 py-3 sm:px-6">
+          <Logo href="/auth/login" />
+          <span className="text-xs font-medium text-ink-muted">School contact verification</span>
+        </div>
       </header>
-      <main className="flex justify-center px-5 py-8 sm:px-8 lg:py-12">
-        <div className="w-full max-w-md">
-          <Suspense fallback={<PageLoader label="Preparing contact verification" />}>
+      <main className="flex justify-center px-4 py-8 sm:px-6 sm:py-12 lg:py-16">
+        <div className="w-full max-w-lg">
+          <Suspense
+            fallback={
+              <div className="rounded-card border border-line bg-surface p-6">
+                <PageLoader label="Preparing contact verification" />
+              </div>
+            }
+          >
             <ContactVerifyContent />
           </Suspense>
         </div>

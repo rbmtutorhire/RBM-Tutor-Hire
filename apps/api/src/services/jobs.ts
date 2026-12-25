@@ -1,6 +1,8 @@
 ﻿import type { Prisma } from '../generated/prisma/client.js';
 import { webBaseUrl } from '../config.js';
 import { getDb } from '../lib/db.js';
+import { purgeExpiredAdminAuditLogs } from './audit.js';
+import { notificationChannelAllowed } from './notifications.js';
 
 const otpRetentionMs = 48 * 60 * 60 * 1000;
 const rateEventRetentionMs = 24 * 60 * 60 * 1000;
@@ -25,6 +27,7 @@ export type DailyJobResult = {
     expired_requests: number;
     retention_completed: number;
     reminders_enqueued: number;
+    audit_logs_purged: number;
   };
 };
 
@@ -145,7 +148,15 @@ export async function runDailyJob(): Promise<DailyJobResult> {
       };
       const rows: Prisma.notification_logsCreateManyInput[] = [];
 
-      if (invoice.teacher_mobile !== null && invoice.teacher_mobile.length > 0) {
+      if (
+        invoice.teacher_mobile !== null &&
+        invoice.teacher_mobile.length > 0 &&
+        (await notificationChannelAllowed(tx, {
+          role: 'teacher',
+          channel: 'whatsapp',
+          templateKey: 'teacher_commission_reminder',
+        }))
+      ) {
         rows.push({
           user_id: invoice.teacher_user_id,
           channel: 'whatsapp',
@@ -158,7 +169,14 @@ export async function runDailyJob(): Promise<DailyJobResult> {
         });
       }
 
-      if (invoice.teacher_email.length > 0) {
+      if (
+        invoice.teacher_email.length > 0 &&
+        (await notificationChannelAllowed(tx, {
+          role: 'teacher',
+          channel: 'email',
+          templateKey: 'teacher_commission_reminder',
+        }))
+      ) {
         rows.push({
           user_id: invoice.teacher_user_id,
           channel: 'email',
@@ -171,16 +189,24 @@ export async function runDailyJob(): Promise<DailyJobResult> {
         });
       }
 
-      rows.push({
-        user_id: invoice.teacher_user_id,
-        channel: 'in_app',
-        template_key: 'teacher_commission_reminder',
-        to_address: invoice.teacher_user_id,
-        payload,
-        status: 'pending',
-        entity_ref: entityRef,
-        created_at: now,
-      });
+      if (
+        await notificationChannelAllowed(tx, {
+          role: 'teacher',
+          channel: 'in_app',
+          templateKey: 'teacher_commission_reminder',
+        })
+      ) {
+        rows.push({
+          user_id: invoice.teacher_user_id,
+          channel: 'in_app',
+          template_key: 'teacher_commission_reminder',
+          to_address: invoice.teacher_user_id,
+          payload,
+          status: 'pending',
+          entity_ref: entityRef,
+          created_at: now,
+        });
+      }
 
       const result = await tx.notification_logs.createMany({
         data: rows,
@@ -192,6 +218,8 @@ export async function runDailyJob(): Promise<DailyJobResult> {
     return inserted;
   });
 
+  const auditLogsPurged = await purgeExpiredAdminAuditLogs(now);
+
   return {
     job: 'daily',
     started_at: startedAt,
@@ -200,6 +228,7 @@ export async function runDailyJob(): Promise<DailyJobResult> {
       expired_requests: expiredRequests.count,
       retention_completed: retention.count,
       reminders_enqueued: remindersEnqueued,
+      audit_logs_purged: auditLogsPurged,
     },
   };
 }

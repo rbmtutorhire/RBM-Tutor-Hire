@@ -2,13 +2,15 @@
 
 import type { MeResponse, TeacherDomainRequest } from '@rbm/contracts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronDown } from 'lucide-react';
+import { ChevronDown, Search, X } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
+import { FormField } from '@/components/ui/form-field';
+import { Input } from '@/components/ui/input';
 import { PageLoader } from '@/components/ui/page-loader';
 import { api } from '@/lib/api-client';
 import { revealFirstError } from '@/lib/form-feedback';
@@ -40,6 +42,7 @@ export function SubjectsStep() {
   const teacher = meQuery.data?.teacher;
   const [selections, setSelections] = useState<Record<string, string[]>>({});
   const [expandedClassId, setExpandedClassId] = useState<string | null>(null);
+  const [search, setSearch] = useState('');
   const [validationError, setValidationError] = useState<string | null>(null);
   const initializedFor = useRef<string | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -165,6 +168,20 @@ export function SubjectsStep() {
     });
   }
 
+  function setShownSubjects(classId: string, subjectIds: string[], clear: boolean): void {
+    setValidationError(null);
+    setSelections((current) => {
+      const selected = current[classId] ?? [];
+
+      return {
+        ...current,
+        [classId]: clear
+          ? selected.filter((id) => !subjectIds.includes(id))
+          : [...selected, ...subjectIds.filter((id) => !selected.includes(id))],
+      };
+    });
+  }
+
   if (
     meQuery.isLoading ||
     subjectsQuery.isLoading ||
@@ -202,10 +219,10 @@ export function SubjectsStep() {
     allowedByClass.set(mapping.class_id, allowed);
   }
 
-  const selectedClasses = classes.filter((item) => selections[item.id] !== undefined);
   const pairs = Object.entries(selections).flatMap(([classId, subjectIds]) =>
     subjectIds.map((subjectId) => ({ class_id: classId, subject_id: subjectId })),
   );
+  const selectedClassCount = Object.keys(selections).length;
   const hasEmptyClass = Object.values(selections).some((subjectIds) => subjectIds.length === 0);
   const canSave = pairs.length > 0 && !hasEmptyClass;
   const hint =
@@ -214,6 +231,25 @@ export function SubjectsStep() {
       : hasEmptyClass
         ? 'Every selected class needs at least one subject.'
         : undefined;
+  const query = search.trim().toLowerCase();
+  const classViews = classes
+    .map((item) => {
+      const allowed = allowedByClass.get(item.id) ?? new Set<string>();
+      const visibleSubjects = subjects.filter((subject) => allowed.has(subject.id));
+      const classNameMatches = query.length === 0 || item.name.toLowerCase().includes(query);
+      const shownSubjects =
+        query.length === 0 || classNameMatches
+          ? visibleSubjects
+          : visibleSubjects.filter((subject) => subject.name.toLowerCase().includes(query));
+
+      return {
+        item,
+        visibleSubjects,
+        shownSubjects,
+        matches: query.length === 0 || classNameMatches || shownSubjects.length > 0,
+      };
+    })
+    .filter((view) => view.matches);
 
   return (
     <div ref={rootRef} className="space-y-6">
@@ -233,150 +269,199 @@ export function SubjectsStep() {
         <CardHeader>
           <h2 className="text-lg font-semibold text-ink">What can you teach?</h2>
           <p className="text-sm leading-6 text-ink-secondary">
-            Select your classes first. Then open each class and choose every subject you can teach
-            in it.
+            Choose every class you can teach, then open it to select its valid subjects. Every
+            selected class needs at least one subject.
           </p>
         </CardHeader>
-        <CardContent className="space-y-6">
-          <fieldset className="space-y-3">
-            <legend className="text-sm font-semibold text-ink">Classes</legend>
-            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-              {classes.map((item) => {
-                const selected = selections[item.id] !== undefined;
-
-                return (
-                  <label
-                    key={item.id}
-                    className={`flex min-h-11 items-center gap-3 rounded-control border px-3 text-sm ${
-                      selected
-                        ? 'border-accent bg-accent-soft text-accent-text'
-                        : 'border-line bg-surface text-ink'
-                    }`}
-                  >
-                    <input
-                      type="checkbox"
-                      className="size-5"
-                      checked={selected}
-                      onChange={() => toggleClass(item.id)}
-                    />
-                    {item.name}
-                  </label>
-                );
-              })}
+        <CardContent className="space-y-5">
+          <FormField id="class-search" label="Search classes or subjects">
+            <div className="relative">
+              <Search
+                aria-hidden="true"
+                className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-ink-muted"
+              />
+              <Input
+                id="class-search"
+                type="search"
+                className="pl-9 pr-12"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder="e.g. Class 10 or Mathematics"
+              />
+              {search.length > 0 ? (
+                <button
+                  type="button"
+                  aria-label="Clear class search"
+                  className="absolute right-1 top-1/2 inline-flex size-11 -translate-y-1/2 items-center justify-center rounded-control text-ink-muted hover:bg-subtle hover:text-ink"
+                  onClick={() => setSearch('')}
+                >
+                  <X aria-hidden="true" className="size-4" />
+                </button>
+              ) : null}
             </div>
-          </fieldset>
+          </FormField>
 
           <div className="space-y-3">
             <div className="flex flex-wrap items-end justify-between gap-2">
-              <h3 className="text-sm font-semibold text-ink">Subjects by class</h3>
+              <h3 className="text-sm font-semibold text-ink">Classes and subjects</h3>
               <p className="text-xs text-ink-secondary">
-                {selectedClasses.length} {selectedClasses.length === 1 ? 'class' : 'classes'} ·{' '}
+                {selectedClassCount} {selectedClassCount === 1 ? 'class' : 'classes'} &middot;{' '}
                 {pairs.length} {pairs.length === 1 ? 'subject pair' : 'subject pairs'}
               </p>
             </div>
 
-            {selectedClasses.length === 0 ? (
-              <p className="rounded-control border border-dashed border-line p-4 text-sm text-ink-secondary">
-                Select at least one class to choose its subjects.
-              </p>
+            {classViews.length === 0 ? (
+              <div className="space-y-3 rounded-control border border-dashed border-line p-4">
+                <p className="text-sm text-ink-secondary">
+                  No classes or subjects match &ldquo;{search.trim()}&rdquo;.
+                </p>
+                <Button type="button" variant="outline" size="sm" onClick={() => setSearch('')}>
+                  Clear search
+                </Button>
+              </div>
             ) : (
               <div className="space-y-3">
-                {selectedClasses.map((item) => {
+                {classViews.map(({ item, visibleSubjects, shownSubjects }) => {
+                  const selected = selections[item.id] !== undefined;
                   const selectedSubjectIds = selections[item.id] ?? [];
-                  const allowed = allowedByClass.get(item.id) ?? new Set<string>();
-                  const visibleSubjects = subjects.filter((subject) => allowed.has(subject.id));
                   const open = expandedClassId === item.id;
-                  const allSelected =
-                    visibleSubjects.length > 0 &&
-                    visibleSubjects.every((subject) => selectedSubjectIds.includes(subject.id));
+                  const panelId = `subjects-${item.id}`;
+                  const allShownSelected =
+                    shownSubjects.length > 0 &&
+                    shownSubjects.every((subject) => selectedSubjectIds.includes(subject.id));
+                  const shownIds = shownSubjects.map((subject) => subject.id);
+                  const selectedLabel =
+                    selectedSubjectIds.length === 0
+                      ? 'Select at least one subject'
+                      : `${selectedSubjectIds.length} ${
+                          selectedSubjectIds.length === 1 ? 'subject' : 'subjects'
+                        } selected`;
 
                   return (
                     <section
                       key={item.id}
-                      className="overflow-hidden rounded-control border border-line"
+                      className={`overflow-hidden rounded-control border bg-surface ${
+                        selected ? 'border-primary' : 'border-line'
+                      }`}
                       aria-label={`Subjects for ${item.name}`}
                     >
                       <div className="flex items-stretch">
-                        <button
-                          type="button"
-                          className="flex min-h-14 flex-1 items-center justify-between gap-3 px-4 py-3 text-left hover:bg-subtle"
-                          aria-expanded={open}
-                          onClick={() => setExpandedClassId(open ? null : item.id)}
-                        >
-                          <span>
+                        <label className="flex min-h-14 min-w-0 flex-1 cursor-pointer items-center gap-3 px-4 py-3">
+                          <input
+                            type="checkbox"
+                            className="size-5 shrink-0 accent-primary"
+                            checked={selected}
+                            aria-label={`Select ${item.name}`}
+                            onChange={() => toggleClass(item.id)}
+                          />
+                          <span className="min-w-0">
                             <span className="block text-sm font-semibold text-ink">
                               {item.name}
                             </span>
-                            <span className="mt-0.5 block text-xs text-ink-secondary">
-                              {selectedSubjectIds.length} selected
+                            <span
+                              className={`mt-0.5 block text-xs ${
+                                selected && selectedSubjectIds.length === 0
+                                  ? 'font-medium text-danger'
+                                  : 'text-ink-secondary'
+                              }`}
+                            >
+                              {selected
+                                ? selectedLabel
+                                : `${visibleSubjects.length} ${
+                                    visibleSubjects.length === 1 ? 'subject' : 'subjects'
+                                  } available`}
                             </span>
                           </span>
-                          <ChevronDown
-                            aria-hidden="true"
-                            className={`size-4 shrink-0 text-ink-muted transition-transform ${
-                              open ? 'rotate-180' : ''
-                            }`}
-                          />
-                        </button>
+                        </label>
                         <button
                           type="button"
-                          className="min-h-14 border-l border-line px-4 text-sm font-semibold text-primary underline"
-                          onClick={() => toggleClass(item.id)}
+                          className="inline-flex min-h-14 min-w-14 shrink-0 items-center justify-center border-l border-line px-4 text-ink-secondary hover:bg-subtle hover:text-primary"
+                          aria-label={`${open ? 'Hide' : 'Show'} subjects for ${item.name}`}
+                          aria-expanded={open}
+                          aria-controls={panelId}
+                          onClick={() => setExpandedClassId(open ? null : item.id)}
                         >
-                          Remove
+                          <ChevronDown
+                            aria-hidden="true"
+                            className={`size-4 transition-transform ${open ? 'rotate-180' : ''}`}
+                          />
                         </button>
                       </div>
 
                       {open ? (
-                        <div className="space-y-3 border-t border-line p-4">
+                        <div id={panelId} className="space-y-3 border-t border-line p-4">
                           {visibleSubjects.length === 0 ? (
                             <p className="text-sm text-ink-secondary">
                               No subjects are available for this class. Remove it and choose
                               another.
                             </p>
+                          ) : shownSubjects.length === 0 ? (
+                            <div className="space-y-3">
+                              <p className="text-sm text-ink-secondary">
+                                No subjects in {item.name} match &ldquo;{search.trim()}&rdquo;.
+                              </p>
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                onClick={() => setSearch('')}
+                              >
+                                Clear search
+                              </Button>
+                            </div>
                           ) : (
                             <>
-                              <div className="flex items-center justify-between gap-3">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
                                 <p className="text-xs text-ink-secondary">
-                                  Valid subjects for {item.name}
+                                  {selected
+                                    ? `Valid subjects for ${item.name}`
+                                    : 'Selecting a subject also selects this class.'}
                                 </p>
                                 <Button
                                   type="button"
                                   variant="ghost"
                                   size="sm"
-                                  onClick={() => {
-                                    setValidationError(null);
-                                    setSelections((current) => ({
-                                      ...current,
-                                      [item.id]: allSelected
-                                        ? []
-                                        : visibleSubjects.map((subject) => subject.id),
-                                    }));
-                                  }}
+                                  onClick={() =>
+                                    setShownSubjects(item.id, shownIds, allShownSelected)
+                                  }
                                 >
-                                  {allSelected ? 'Clear all' : 'Select all'}
+                                  {allShownSelected
+                                    ? query.length > 0
+                                      ? 'Clear shown'
+                                      : 'Clear all'
+                                    : query.length > 0
+                                      ? 'Select shown'
+                                      : 'Select all'}
                                 </Button>
                               </div>
                               <div className="grid gap-2 sm:grid-cols-2">
-                                {visibleSubjects.map((subject) => (
-                                  <label
-                                    key={subject.id}
-                                    className="flex min-h-11 items-center gap-3 rounded-control border border-line px-3 text-sm"
-                                  >
-                                    <input
-                                      type="checkbox"
-                                      className="size-5"
-                                      checked={selectedSubjectIds.includes(subject.id)}
-                                      onChange={() => toggleSubject(item.id, subject.id)}
-                                    />
-                                    {subject.name}
-                                  </label>
-                                ))}
+                                {shownSubjects.map((subject) => {
+                                  const checked = selectedSubjectIds.includes(subject.id);
+
+                                  return (
+                                    <label
+                                      key={subject.id}
+                                      className={`flex min-h-11 items-center gap-3 rounded-control border px-3 text-sm ${
+                                        checked
+                                          ? 'border-primary bg-primary-soft text-ink'
+                                          : 'border-line bg-surface text-ink'
+                                      }`}
+                                    >
+                                      <input
+                                        type="checkbox"
+                                        className="size-5 shrink-0 accent-primary"
+                                        checked={checked}
+                                        onChange={() => toggleSubject(item.id, subject.id)}
+                                      />
+                                      {subject.name}
+                                    </label>
+                                  );
+                                })}
                               </div>
                             </>
                           )}
 
-                          {visibleSubjects.length > 0 && selectedSubjectIds.length === 0 ? (
+                          {selected && selectedSubjectIds.length === 0 ? (
                             <p className="text-sm font-medium text-danger">
                               Select at least one subject for {item.name}.
                             </p>
@@ -397,6 +482,10 @@ export function SubjectsStep() {
             primaryDisabled={!canSave}
             hint={hint}
             onPrimary={() => {
+              if (mutation.isPending) {
+                return;
+              }
+
               const payload = buildPayload();
 
               if (payload !== null) {

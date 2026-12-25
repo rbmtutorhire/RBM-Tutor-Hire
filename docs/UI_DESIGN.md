@@ -1,14 +1,14 @@
 # UI Design Specification
 
-Version: Final v1.8 (2026-12-22)
+Version: Final v2.2 (2026-12-26)
 
 | Field | Value |
 | --- | --- |
-| Status | Final v1.8. This document owns the Phase 1 visual system, design tokens, component rules, layout patterns and interaction standards. |
+| Status | Final v2.2. This document owns the Phase 1 visual system, design tokens, component rules, layout patterns and interaction standards. |
 | Scope | Light-mode English UI for the public, auth, teacher, school and admin surfaces defined in `docs/SCREENS.md`. |
 | One line | Modern edtech navy and amber, spacious for teachers, compact for admin, accessible by default, and honest about missing product surfaces. |
 | Authority | `docs/SCREENS.md` owns screen inventory and states. `docs/API.md` owns routes and data. `docs/PERMISSIONS.md` owns role projections. This document owns visual and interaction design. |
-| Derived from | `docs/SCREENS.md` v1.7; `docs/TECHNOLOGY.md` v1.0; `docs/API.md` 125 endpoint ids; `docs/PERMISSIONS.md` v1.7; `docs/MESSAGES.md` v1.4; `docs/PIPELINE.md` v1.2; `docs/PRD.md` v1.5; `docs/SCHEMA.md` v1.6; `docs/DECISIONS.md` v1.6. |
+| Derived from | `docs/SCREENS.md` v2.6; `docs/TECHNOLOGY.md` v1.6; `docs/API.md` v1.14 (157 endpoint ids; 156 live); `docs/PERMISSIONS.md` v1.14; `docs/MESSAGES.md` v1.11; `docs/PIPELINE.md` v1.5; `docs/PRD.md` v1.7; `docs/SCHEMA.md` v1.14 (46 tables); `docs/DECISIONS.md` v1.13 (A25); `docs/BUSINESS_RULES.md` v1.4; `docs/ADMIN_SOP.md` v1.8; `docs/JOBS.md` v1.8; `docs/API_ERROR_SPECIFICATION.md` v2.14. |
 
 ## 0. How to use this document
 
@@ -66,7 +66,7 @@ Version: Final v1.8 (2026-12-22)
 - School surfaces feel efficient and professional.
 - Admin surfaces feel dense, precise and audit-friendly.
 - Rounded geometry, warm amber highlights and simple illustrations are allowed.
-- No neon, glassmorphism, heavy decorative gradients, hype language or mascot-led UI.
+- Frosted glass cards are allowed through the shared Card surface: a translucent white gradient, strong backdrop blur with saturation, a white highlight border and a solid fallback. No neon, heavy decorative gradients, hype language, mascot-led UI or fully clear glass that undermines text contrast.
 
 ### 1.2 Placeholder brand
 
@@ -230,6 +230,8 @@ Borders are 1 pixel. Use `color.border.default` for structure and `color.border.
 
 Prefer borders over shadows. Do not stack multiple shadows.
 
+- The shared Card uses a frosted glass surface: a translucent white gradient, strong backdrop blur (`28px`) with saturation, a white highlight border, soft layered elevation and opaque text. Provide an opaque fallback when backdrop blur is unavailable or `prefers-reduced-transparency: reduce`, `prefers-contrast: more` or forced colors is active.
+
 ### 2.7 Layout
 
 | Token | Value |
@@ -298,6 +300,8 @@ Rules:
 - Content max width 720.
 - Primary actions sit in a sticky bottom action bar when the page has one main action.
 - Cards are full width with 16-pixel gutters.
+- Dashboard, request and response sections use a navy/amber ambient color wash with a subtle dot texture behind glass cards so the blur reads. Keep it light enough that all text contrast is unchanged, and remove it for reduced transparency, high contrast or forced colors.
+- On teacher desktop, the wordmark/account row and a centered pill tab row sit in a frosted header. Keep primary tabs limited to must-reach destinations; extra sections belong in More, and any tab overflow scrolls inside the pill row with active-link reveal rather than compressing labels.
 - No sidebar on mobile.
 - At tablet and above, the bottom navigation may become a top navigation, but the mobile layout remains the reference.
 
@@ -312,10 +316,12 @@ Rules:
 
 ### 3.4 Admin shell
 
-- Left sidebar 248 pixels with Dashboard, Approvals, Teachers, Schools, Requirements, Pipeline, Commissions, Invoices, Content and Notifications.
+- Left sidebar 248 pixels. Navigation is permission-aware and built from `admin.permissions`/`admin.capabilities` returned by 4.2: Dashboard (`dashboard`); Approvals (`teachers_pending`, `onboarding_funnel`); Teachers (`teachers`); Schools (`schools`); Requirements (`requirements`); Pipeline (`pipeline`); Commissions (`commissions`); Invoices (`invoices`); Content (`master_data`, `terms`); Notifications (`templates`, `channel_settings`, `email_delivery`, `delivery_failures`, `admin_notifications`); Messages (`admin_messages`); Team & Access (`team_access` fixed capability: Members and Roles & permissions); Audit log (`audit_log` fixed capability); WhatsApp Marketing (`whatsapp_marketing`). Hide groups/items the member lacks; no general Settings entry exists.
 - Approvals contains the pending teacher queue and the onboarding funnel.
-- Content contains Templates, Master data and Terms.
-- Top bar with environment badge, search where supported and account menu.
+- Content contains Master data and Terms.
+- A direct visit to a route the admin lacks permission for renders the permission-denied state (`403 FORBIDDEN`) with no page data, not a blank shell or redirect loop. The live session is refreshed after any role/permission change, and a stale session (`401 AUTH_INVALID`) goes through refresh/sign-in again.
+- If `admin.must_change_password` is true, the shell routes to the forced password-change screen before rendering any admin page; no navigation items or data load until 4.14 succeeds.
+- Top bar with environment badge from `NEXT_PUBLIC_APP_ENV` (`local`, `staging` and `production` map to Local, Staging and Production; any other trimmed label up to 24 characters shows as entered; blank, unset or too long shows Admin console) and account menu. The badge is hidden in the compact phone top bar and shown in the mobile navigation sheet header below `sm`.
 - Content max width 1440.
 - Dense tables use 44-pixel rows and 12-pixel cell padding.
 - Sidebar collapses to a sheet below 1024 pixels.
@@ -390,16 +396,24 @@ Rules:
 
 ### 4.4 Cards
 
+All cards use the shared soft frosted Card surface and an opaque fallback. Dense admin tables and controls stay solid.
+
 Teacher request card:
 
-- Status badge.
-- Subject and class.
-- District.
-- Salary range.
-- Expiry countdown.
-- Short code.
-- Primary action “View request.”
+- Action variant (Teaching Requests and dashboard Next request):
+  - Status badge and expiry countdown in a top row separated by a divider.
+  - Icon tile, title and salary pill.
+  - Tinted class, subject and district chips using existing soft tokens.
+  - Short code with copy action and primary View request action in the bottom row.
+  - Closed-without-reply requests are read-only cards in Teaching Requests: status badge, closed timestamp, requirement details, reason when provided and an outline View request action. No expiry countdown or short code.
+- Outcome variant (My Responses):
+  - Status badge and responded timestamp in a top row separated by a divider.
+  - Icon tile, title and salary pill.
+  - Tinted class, subject and district chips using existing soft tokens.
+  - Interview cue with date, time and mode when scheduled.
+  - Outline View request action in the bottom row. No short code or expiry countdown.
 - No school identity before joined.
+- At mobile width, salary and chips wrap and actions stack with a full-width button.
 
 School candidate card:
 
@@ -662,11 +676,13 @@ Every badge has text. Never use color alone. Pipeline badges use the same labels
 
 ### 5.8 Notifications
 
-- Simple list with title, body, time and optional link.
-- No unread badge.
-- No read-all action.
-- No OTP content.
-- Pagination, not infinite scroll.
+- Own history (`SCR-T-12`, `SCR-S-11`, `SCR-A-22`) is a simple paginated list (not infinite scroll) with server-rendered title/body, time, distinct read/unread state, optional approved relative deep-link and mark-read/mark-all-read actions. Never render raw payload, OTP content, absolute/scheme-relative links or dead routes; when `deep_link` is null show no link.
+- The teacher and school shell bell badge shows server `unread_count` only: hidden at zero, exact count 1–9, `9+` above 9. Never derive it from the current page or fake it. No optimistic updates: mark-read/read-all update UI only after the API response; opening an unread item with a deep link marks it read first, then navigates.
+- At 360 px the history list stays single-column without horizontal scroll; read/unread and mark-read controls keep 44 by 44 px touch targets, visible focus and announced status changes.
+- Admin `SCR-A-24` channel settings is desktop-first: three role cards (`admin`, `teacher`, `school`) each with `email`, `in_app` and `whatsapp` toggles. Save waits for the response; never optimistically flip a toggle. Show loading, inline field error, saved confirmation and retry on error. Persistent note: the five protected verification keys ignore these settings. No per-user or per-template control and no template approval.
+- Admin `SCR-A-25` delivery failures is a compact paginated table with server filters for `status`, `channel`, `template_key` and `role`; columns show id, user_id, role, template_key, channel, status, attempts, error_message, created_at, sent_at and `can_retry`. The only row action is “Retry email” when `can_retry` is true. Never render `to_address`, `payload`, template body or provider request/response bodies. No bulk, WhatsApp or in-app retry; pending, sent, delivered and non-email rows are read-only.
+- Admin `SCR-A-26` email delivery settings is one global settings form: active provider (`Resend` or `Amazon SES`), shared From address and provider credential fields, with a configured/unconfigured status badge. Stored credentials are shown only as masked presence indicators; credential inputs are write-only and blank means keep the stored value, never echo the secret back. Save waits for the response, disables double-submit and shows loading, inline field errors, saved confirmation and retry on failure. Note that changing provider affects pending rows and manual retries only and never requeues failed rows or falls back automatically.
+- At `sm` and below the admin notification screens stack cards or a scroll-contained list while keeping id, status and the primary action visible; filters, long template/error values and provider fields wrap without horizontal page scroll. The email delivery form stacks to one column on mobile and keeps every control at least 44 by 44 pixels with keyboard focus and inline error announcements.
 
 ### 5.9 Teacher onboarding wizard
 
@@ -706,6 +722,14 @@ Every badge has text. Never use color alone. Pipeline badges use the same labels
 - Show submitted, approved, rejected and resubmitted totals.
 - No PII and no drill-down to a named teacher.
 - When the denominator is zero, show “Not enough data” instead of a percentage.
+
+### 5.13 Admin Team & Access, audit log and inbox
+
+- **`SCR-A-27` Team & Access members (`/admin/team`):** desktop-first dense table with server search, status/role filters and pagination. Columns: member (name or "Profile incomplete", email read-only, mobile), role, status badge (`invited`, `active`, `suspended`, `revoked`), profile completeness, pending-invite expiry where applicable, and row actions. Header action opens invite/direct-create modal; mode switch shows invite email explanation vs temporary-password field with one-time reveal and copy. Row actions are permission- and state-aware: edit name/mobile/role, suspend, reactivate, revoke (role + temporary password), reset password, resend/cancel invite. Disable impossible/self actions and explain why; still handle `409 SELF_ACTION_NOT_ALLOWED`, `409 LAST_OWNER_REQUIRED`, `409 INVALID_MEMBER_TRANSITION`, `409 ROLE_ARCHIVED`, `409 ALREADY_EXISTS` inline. On `<md`, table becomes stacked cards with primary identity and primary action visible; modals become full-height sheets and never lose the generated temporary password before the admin confirms it was copied.
+- **`SCR-A-28` Roles & permissions (`/admin/team/roles`):** role cards/table with name, description, built-in/custom badge, member count and archived state. Create/edit opens a drawer or modal with name, description and a checkbox group of the 18 `permission_catalog.pages` keys; fixed capabilities render as read-only explanatory badges, never checkboxes. Validate at least one page permission for custom roles, show duplicate-name `409 ROLE_NAME_EXISTS` at the name field, disable archive while `member_count > 0` (and show `409 ROLE_IN_USE` if raced), disable edit/assign for archived roles, and show built-in protections as disabled controls with helper text (Owner immutable; built-in Admin name/description locked and permissions editable only by Owner). Restore is explicit; successful changes show confirmation and refresh the current session when self-role was affected.
+- **`SCR-A-29` Audit log (`/admin/audit-logs`):** read-only desktop-first table with URL-backed server filters (`q`, category, action, actor, entity type/id, date range) and pagination resetting to page 1 on filter change. Columns: time, actor, action, category, entity, summary. Row opens a detail drawer with actor metadata, IP, user agent, request id and pretty-printed redacted `before_data`/`after_data`; no un-redact, edit, delete or export action exists. Long JSON scrolls within the drawer, wraps on mobile and never causes page-level horizontal scroll; loading, empty, filtered-empty, error and not-found states are distinct.
+- **`SCR-A-12` Admin inbox (`/admin/messages`):** master-detail layout on desktop (thread list with search/filter/pagination and unread indicator; selected thread pane with read-only history and message list), stacked list-to-detail on mobile/tablet. Lists existing conversations only; no new-thread button. Mark seen is an explicit action on the thread (`POST /v1/admin/messages/threads/seen`); never auto-mark on list fetch. Lists refresh after mark-seen; failures leave the unread badge unchanged. New messages are composed only from requirement/candidate screens via 8.8. Use the same message bubble, time, role and empty/error patterns as teacher/school threads; no attachments, typing or presence.
+- **Shared responsive and accessibility rules:** these screens use solid dense surfaces (not frosted cards), 44×44 px minimum controls, visible keyboard focus, labelled filters and announced errors. Check at 360, 390, 768, 1024 and 1440 px plus 200% zoom. Tables scroll horizontally or stack cards while keeping identity and primary action reachable; sticky bars never cover fields or the on-screen keyboard.
 
 ## 6. Content and microcopy
 
@@ -902,7 +926,7 @@ Rules:
 | AC-DS-36 | Toast is shown | One at a time; success auto-dismisses |
 | AC-DS-37 | Stage history is shown | Label is Stage history; no audit claim |
 | AC-DS-38 | Teacher thread is opened | No composer |
-| AC-DS-39 | Admin failed-notification link is sought | No link and no screen |
+| AC-DS-39 | Admin opens Notification delivery failures | Redacted log only; no address, payload, template body or provider bodies |
 | AC-DS-40 | Dark mode is requested | Not available in Phase 1; tokens are prepared for later |
 | AC-DS-41 | Non-English copy is requested | English only in Phase 1 |
 | AC-DS-42 | School contact is sought by teacher | No field and no masked placeholder |
@@ -934,13 +958,13 @@ Rules:
 | 11.8 | Data visualization palette | Dashboards use counts, not charts | Add a chart palette only with a real chart requirement |
 | 11.9 | Admin card shape under-specified | Kanban card fields uncertain | Confirm before visual lock |
 | 11.10 | Dashboard aggregates absent | Counts composed from lists | Do not fake totals |
-| 11.11 | Admin failed-notification screen absent | No visual surface | Do not design |
-| 11.12 | Settings screen absent | No visual surface | Do not design |
+| 11.11 | Admin failed-notification screen was absent | Now contracted | Build only `SCR-A-25` redacted log and single email retry; no bulk or non-email retry |
+| 11.12 | General settings screen absent | No visual surface | Do not design; only role-level channel settings `SCR-A-24` exist |
 | 11.13 | Sourced pool absent | No visual surface | Do not design |
 | 11.14 | Admin agreement reader absent | No visual surface | Do not design |
 | 11.15 | Teacher unban absent | No visual action | Show status only |
 | 11.16 | Document download absent | Preview exists; no download | Do not design a download control |
-| 11.17 | Notification unread state absent | No unread badge | Do not fake one |
+| 11.17 | Notification unread state | Resolved by `notification_logs.read_at` and 10.1 `unread_count` | Show server-backed unread badge and 10.1a/10.1b read actions; never fake counts |
 | 11.18 | Interview feedback persistence absent | Do not show as saved | Display as notification-only |
 | 11.19 | Date and money display approval | Formatting may change | Confirm with product and copy |
 | 11.20 | Accessibility audit pending | WCAG claim untested | Run axe and manual keyboard and screen-reader checks before launch |
@@ -963,26 +987,30 @@ Rules:
 
 | Document | Version | Role |
 | --- | --- | --- |
-| `docs/UI_DESIGN.md` | v1.6 | This document |
-| `docs/SCREENS.md` | v1.7 | Screen inventory, states and navigation |
-| `docs/API.md` | 125 endpoint ids (124 live) | Routes, data and errors |
-| `docs/PERMISSIONS.md` | v1.7 | Role scopes and projections |
-| `docs/MESSAGES.md` | v1.4 | Notification content |
-| `docs/PIPELINE.md` | v1.2 | Stage meaning and labels |
-| `docs/TECHNOLOGY.md` | v1.0 | Frontend stack and accessibility target |
-| `docs/PRD.md` | v1.5 | Product intent |
-| `docs/SCHEMA.md` | v1.6 | v9 baseline schema reference |
-| `docs/JOBS.md` | v1.4 | Delivery and health reference |
-| `docs/DECISIONS.md` | v1.6 | Decision register |
-| `docs/PRD.md` | v1.5 | Product requirements |
-| `docs/BUSINESS_RULES.md` | v1.2 | Business constraints |
-| `docs/ADMIN_SOP.md` | v1.2 | Admin operations |
+| `docs/UI_DESIGN.md` | v2.2 | This document |
+| `docs/SCREENS.md` | v2.6 | Screen inventory, states and navigation |
+| `docs/API.md` | v1.14 (157 endpoint ids; 156 live) | Routes, data and errors |
+| `docs/PERMISSIONS.md` | v1.14 | Dynamic admin RBAC, role scopes and projections |
+| `docs/MESSAGES.md` | v1.11 | Notification content |
+| `docs/PIPELINE.md` | v1.5 | Stage meaning and labels |
+| `docs/TECHNOLOGY.md` | v1.6 | Frontend stack and accessibility target |
+| `docs/PRD.md` | v1.7 | Product requirements |
+| `docs/SCHEMA.md` | v1.14 | v9 baseline and approved 46-table target schema |
+| `docs/JOBS.md` | v1.8 | Delivery and health reference |
+| `docs/DECISIONS.md` | v1.13 | Decision register |
+| `docs/BUSINESS_RULES.md` | v1.4 | Business constraints |
+| `docs/ADMIN_SOP.md` | v1.8 | Admin operations |
+| `docs/API_ERROR_SPECIFICATION.md` | v2.14 | Error envelope and 101-code registry |
 | `SYSTEM_ARCHITECTURE.md` | v1.1 | Superseded; historical only |
 
 ### 12.3 Change log
 
 | Version | Date | Change |
 | --- | --- | --- |
+| v2.2 (admin RBAC, Team & Access, audit and inbox UI) | 2026-12-26 | Made the admin shell permission-aware from live `admin.permissions`/`admin.capabilities`, added forced change-password routing, permission-denied state, Team & Access members `SCR-A-27`, Roles & permissions `SCR-A-28`, Audit log `SCR-A-29` and admin inbox `SCR-A-12` patterns (including fixed-capability badges, no auto mark-seen, read-only redacted audit JSON and responsive/accessibility rules). Re-pinned SCREENS v2.6, API v1.14, PERMISSIONS v1.14, MESSAGES v1.11, TECHNOLOGY v1.6, SCHEMA v1.14, JOBS v1.8, DECISIONS v1.13, ADMIN_SOP v1.8 and error spec v2.14. No teacher or school screen change. |
+| v2.1 (notification history read UI) | 2026-12-25 | Replaced the no-unread-badge rule with server-backed `unread_count` bell badges (hidden at 0, exact 1–9, `9+`), read/unread history states, mark-read/read-all actions without optimistic updates, and safe relative deep links only. Updated item 11.17, pins and mobile rules; no new screen route. |
+| v2.0 (email delivery settings UI) | 2026-12-23 | Added admin global email delivery settings (`SCR-A-26`), Notifications navigation entry and masked/write-only credential rules; aligned pins and responsive behavior. |
+| v1.9 (notification management UI) | 2026-12-22 | Added admin role channel settings (`SCR-A-24`) and redacted delivery-failure log with single email retry (`SCR-A-25`), Notifications navigation group and responsive rules; removed no-screen contradiction; updated shared pins. |
 | v1.8 (WhatsApp admin header) | 2026-12-22 | Documented the WhatsApp Marketing header layout: wordmark to Overview, account menu for email/Back to Marketplace/Sign out, inline account and audience selectors from `sm`, compact context sheet below `sm`, auto-revealed active nav with an amber underline, and overflow-only edge fades. No route, field, permission or screen was added. |
 | v1.7 (inline error visibility) | 2026-12-18 | Validation and save failures now scroll the first inline error message (or error summary) into view and focus its field. Documented the teacher locations step requirement for a home address and 6-digit home PIN that locks state and district. |
 | v1.6 (admin master filters UI) | 2026-12-06 | Added the admin Masters filter toolbar, stable facets, 50-row pagination, URL-backed filter state and mobile filter sheet. Updated shared references to `SCREENS.md` v1.7, `API.md` 125 endpoint ids and `PERMISSIONS.md` v1.7. |
