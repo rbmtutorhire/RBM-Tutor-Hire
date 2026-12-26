@@ -20,6 +20,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { NotificationBellLink } from '@/components/notifications/notification-bell';
 import { SchoolAccountMenu } from '@/components/school/school-account-menu';
 import { SchoolStatusBadge } from '@/components/school/school-status-badge';
+import { SchoolStatusCard } from '@/components/school/school-status-card';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -146,7 +147,7 @@ function SchoolNavLinks({
               href={item.href}
               aria-current={isActive ? 'page' : undefined}
               className={cn(
-                'group relative flex min-h-14 items-center gap-3 rounded-card px-3 py-2.5 transition-colors',
+                'group relative flex min-h-12 items-center gap-3 rounded-card px-3 py-2 transition-colors',
                 isActive
                   ? 'bg-primary text-ink-inverse shadow-[0_8px_20px_rgb(18_59_102/0.18)]'
                   : 'text-ink hover:bg-primary-soft/70',
@@ -161,7 +162,7 @@ function SchoolNavLinks({
               ) : null}
               <span
                 className={cn(
-                  'flex size-9 shrink-0 items-center justify-center rounded-control transition-colors',
+                  'flex size-8 shrink-0 items-center justify-center rounded-control transition-colors',
                   isActive
                     ? 'bg-white/14 text-ink-inverse'
                     : 'bg-primary-soft text-primary group-hover:bg-surface',
@@ -169,17 +170,7 @@ function SchoolNavLinks({
               >
                 <Icon aria-hidden="true" className="size-[1.15rem]" />
               </span>
-              <span className="min-w-0 flex-1">
-                <span className="block text-sm font-semibold">{item.label}</span>
-                <span
-                  className={cn(
-                    'mt-0.5 block text-xs',
-                    isActive ? 'text-ink-inverse/75' : 'text-ink-muted',
-                  )}
-                >
-                  {item.description}
-                </span>
-              </span>
+              <span className="min-w-0 flex-1 text-sm font-semibold">{item.label}</span>
             </Link>
           </li>
         );
@@ -251,12 +242,12 @@ export function SchoolShell({
           <p className="mt-1 pl-0.5 text-xs font-medium text-ink-muted">School workspace</p>
         </div>
 
-        <div className="mx-4 rounded-card border border-white/80 bg-surface/80 p-3.5 shadow-[0_8px_24px_rgb(15_23_42/0.05)]">
+        <div className="mx-4 rounded-card border border-white/80 bg-surface/80 p-3 shadow-[0_8px_24px_rgb(15_23_42/0.05)]">
           <SchoolIdentity school={school} loading={schoolLoading} />
         </div>
 
-        <nav aria-label="School navigation" className="mt-6 min-h-0 flex-1 overflow-y-auto px-3">
-          <p className="px-3 pb-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-ink-muted">
+        <nav aria-label="School navigation" className="mt-4 min-h-0 flex-1 overflow-y-auto px-3">
+          <p className="px-3 pb-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-ink-muted">
             Workspace
           </p>
           <SchoolNavLinks items={items} pathname={pathname} />
@@ -317,6 +308,12 @@ export function SchoolShell({
             />
           </div>
         </header>
+
+        {school === undefined ? null : (
+          <div className="mx-auto w-full max-w-[1200px] px-4 pt-4 sm:px-6 lg:px-8">
+            <SchoolStatusCard school={school} />
+          </div>
+        )}
 
         <main
           id="school-main-content"

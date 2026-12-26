@@ -69,7 +69,7 @@ function statusCopy(teacher: TeacherSummary): StatusCopy {
 
   if (teacher.approval_status === 'rejected') {
     return {
-      tone: 'warning',
+      tone: 'danger',
       icon: ShieldAlert,
       title: 'Corrections required',
       body: 'The admin team asked for changes before approval. Review the corrections, update the flagged sections and resubmit. You keep access and your progress is saved.',
@@ -146,6 +146,7 @@ export function TeacherStatusCard({
           : null
       }
       steps={rejected && showSteps ? correctionSteps : undefined}
+      compact={rejected}
     />
   );
 }

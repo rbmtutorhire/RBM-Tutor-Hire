@@ -415,7 +415,7 @@ function AdminRolesContent() {
 
   return (
     <AppShell>
-      <div className="space-y-8">
+      <div className="space-y-5">
         <header className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
           <div className="space-y-3">
             <p className="text-sm font-semibold uppercase tracking-[0.16em] text-accent-text">

@@ -751,6 +751,8 @@ Shared supporting reads are gated by the permission of the page that needs them.
 | 155 | GET | `/v1/admin/audit-logs/{id}` | admin (`audit_log`) | Read one admin audit log with redacted before/after data. |
 | 156 | GET | `/v1/admin/messages/threads` | admin (`admin_messages`) | List existing admin message threads with shared unread counts. |
 | 157 | POST | `/v1/admin/messages/threads/seen` | admin (`admin_messages`) | Mark admin-target messages in a thread seen. |
+| 158 | POST | `/v1/admin/requests/source` | admin (`pipeline`) | Add an approved teacher to the Sourced stage. |
+| 159 | POST | `/v1/admin/requests/{id}/send` | admin (`pipeline`) | Send a Sourced card as a request. |
 
 Endpoint numbers 94–102 were appended to preserve every existing endpoint id. Endpoint 103 is the public legal-document read. Endpoints 104–110 are the onboarding-improvement additions. Endpoint 111 is the class-subject master read. Endpoints 112–120 are the school onboarding and verification additions. Endpoints 121–125 are the admin master-data and filter additions. Endpoint 126 resolves one PIN; endpoint 127 lists a district's PINs. Endpoint 128 lists requirement-level notes visible to the school. Endpoints 129–132 are the notification-management additions. Endpoints 133–134 are the admin email-delivery-settings additions. Endpoints 135–136 are the public active hiring-type and experience-level master reads. Endpoints 137–138 are the notification-history read-state additions. Endpoints 139–153 are Team & Access members and roles; 154–155 are admin audit log reads; 156–157 are the shared admin message inbox. The auth group is 16 operations, the profile/master-data/terms/legal/onboarding group is 46, the admin RBAC/audit group is 17, and the contract total is 157 ids (156 live).
 
@@ -2059,13 +2061,29 @@ The school scope rule is absolute on every `/v1/school/*` route:
 
 **Block:** v2.9 does not assign `SCHOOL_BLOCKED` to this admin action; a blocked but approved school can still be sent a request. The block stops the school's own enumerated writes, not the admin's send. This is a source gap; do not add an unregistered code.
 
+### 8.1a `POST /v1/admin/requests/source` — add a teacher to Sourced
+
+**Role:** admin. **Endpoint:** 158.
+
+Adds an approved teacher to a requirement's `sourced` pool. Same guards and duplicate rule as 8.1, but creates the row with `status = 'sourced'`, no `short_code`, no `expires_at`, no `source_count` increment and no notification.
+
+**Success:** `201` with `{ id, status: "sourced" }`.
+
+### 8.1b `POST /v1/admin/requests/{id}/send` — send a Sourced card
+
+**Role:** admin. **Endpoint:** 159.
+
+Moves a `sourced` row to `sent`. Requires the same school, teacher, agreement and requirement gates as 8.1 and the row must currently be `sourced`, else `409 INVALID_STAGE_TRANSITION`. Sets `short_code`, `expires_at = now() + 48h`, increments `source_count` and enqueues `teacher_new_request`.
+
+**Success:** `201` with `{ id, status: "sent", short_code, expires_at }`.
+
 ### 8.2 `GET /v1/admin/requests` — all requests
 
 **Role:** admin. **Endpoint:** 47.
 
 **Filters:** `status`, `requirement_id`, `teacher_id`, `date_from`, `date_to`, `page`, `limit`. The date range filters `created_at`.
 
-**Success:** `200` with the list envelope; `items` are Pipeline cards. The admin view may include the school and teacher identities. Admin request cards include nullable `interview_notes` and `interview_feedback` and persisted newest-first `status_history` (`{ previous_status, new_status, changed_by, created_at }`) alongside synthesised `stage_history`.
+**Success:** `200` with the list envelope; `items` are Pipeline cards and `status_counts` gives the server total per pipeline status for the active filters (ignoring the status filter). The admin view may include the school and teacher identities. Admin request cards include nullable `interview_notes` and `interview_feedback` and persisted newest-first `status_history` (`{ previous_status, new_status, changed_by, created_at }`) alongside synthesised `stage_history`.
 
 **Errors:** `401 AUTH_INVALID` / `AUTH_EXPIRED`; `403 NO_LOCAL_ACCOUNT`; `403 FORBIDDEN` for a non-admin.
 

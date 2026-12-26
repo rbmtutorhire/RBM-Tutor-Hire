@@ -6,7 +6,6 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 
 import { useOnboardingSaveExit } from '@/components/onboarding/save-exit';
-import { SchoolStatusCard } from '@/components/school/school-status-card';
 import { Card, CardContent } from '@/components/ui/card';
 import { REVIEW_SLA_HOURS } from '@/lib/schools';
 
@@ -45,7 +44,6 @@ export function SubmittedState({ school }: { school: SchoolSummary }) {
         </p>
       </header>
 
-      <SchoolStatusCard school={school} />
 
       <Card>
         <CardContent className="space-y-4">

@@ -13,6 +13,7 @@ import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { FilterPanel } from '@/components/ui/filter-panel';
+import { Tab, Tabs } from '@/components/ui/tabs';
 import { FormField } from '@/components/ui/form-field';
 import { Input } from '@/components/ui/input';
 import { PageLoader } from '@/components/ui/page-loader';
@@ -121,7 +122,7 @@ function AdminSchoolsContent() {
 
   return (
     <AppShell>
-      <div className="space-y-8">
+      <div className="space-y-5">
         <header className="space-y-3">
           <p className="text-sm font-semibold uppercase tracking-[0.16em] text-accent-text">
             Admin
@@ -132,9 +133,7 @@ function AdminSchoolsContent() {
           </p>
         </header>
 
-        <div
-          className="flex flex-wrap gap-2"
-          role="tablist"
+        <Tabs
           aria-label="School views"
           onKeyDown={(event) =>
             handleTabListKeyDown(
@@ -146,19 +145,16 @@ function AdminSchoolsContent() {
           }
         >
           {schoolViews.map((tab) => (
-            <Button
+            <Tab
               key={tab.label}
-              type="button"
-              variant={approvalStatus === tab.key ? 'secondary' : 'outline'}
-              role="tab"
-              aria-selected={approvalStatus === tab.key}
+              active={approvalStatus === tab.key}
               tabIndex={approvalStatus === tab.key ? 0 : -1}
               onClick={() => changeApproval(tab.key)}
             >
               {tab.label}
-            </Button>
+            </Tab>
           ))}
-        </div>
+        </Tabs>
 
         {approvalStatus === 'pending' ? (
           <Alert variant="info" title="Pending queue, oldest first">

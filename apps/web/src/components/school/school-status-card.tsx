@@ -69,7 +69,7 @@ function statusCopy(school: SchoolSummary, hideCompletionWarning: boolean): Stat
 
   if (school.approval_status === 'rejected') {
     return {
-      tone: 'warning',
+      tone: 'danger',
       icon: ShieldAlert,
       title: 'Verification not approved',
       body: verifiedFlow
@@ -178,6 +178,7 @@ export function SchoolStatusCard({
           : null
       }
       steps={rejected && showSteps ? correctionSteps : undefined}
+      compact={rejected}
     />
   );
 }

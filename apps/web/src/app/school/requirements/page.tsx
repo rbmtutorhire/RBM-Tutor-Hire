@@ -11,7 +11,6 @@ import { AppShell } from '@/components/app-shell';
 import { RoleGuard } from '@/components/auth-guard';
 import { StateDistrictFields } from '@/components/location/state-district-fields';
 import { RequirementStatusBadge } from '@/components/requirements/requirement-status-badge';
-import { SchoolStatusCard } from '@/components/school/school-status-card';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -129,7 +128,6 @@ function SchoolRequirementsContent() {
           )}
         </header>
 
-        {school === undefined ? null : <SchoolStatusCard school={school} />}
 
         {created === 'open' ? (
           <Alert variant="success" title="Requirement posted">

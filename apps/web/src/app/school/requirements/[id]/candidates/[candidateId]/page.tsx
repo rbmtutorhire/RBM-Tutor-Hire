@@ -14,7 +14,6 @@ import { MessageItem } from '@/components/messages/message-item';
 import { CandidateActionPanel } from '@/components/school/candidate-action-panel';
 import { CandidateAvatar } from '@/components/school/candidate-avatar';
 import { SchoolCandidateStatusBadge } from '@/components/school/school-candidate-status-badge';
-import { SchoolStatusCard } from '@/components/school/school-status-card';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -326,7 +325,6 @@ function CandidateDetailContent() {
         </p>
       </header>
 
-      <SchoolStatusCard school={school} />
 
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(280px,340px)] lg:items-start">
         <div className="min-w-0 lg:col-start-1 lg:row-start-1">

@@ -13,7 +13,6 @@ import { MessageComposer } from '@/components/messages/message-composer';
 import { MessageItem } from '@/components/messages/message-item';
 import { RequirementStatusBadge } from '@/components/requirements/requirement-status-badge';
 import { PipelineCandidateCard } from '@/components/school/pipeline-candidate-card';
-import { SchoolStatusCard } from '@/components/school/school-status-card';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -226,7 +225,6 @@ function SchoolRequirementPipelineContent() {
         </p>
       </header>
 
-      <SchoolStatusCard school={school} />
 
       <Card className="max-w-3xl">
         <CardContent className="space-y-4 p-5 sm:p-6">

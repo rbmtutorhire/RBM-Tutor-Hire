@@ -307,6 +307,11 @@
   button {
     font: inherit;
   }
+
+  input[type='date'] {
+    min-width: 0;
+    width: 100%;
+  }
 }
 
 /* Compact density for the whole site. */

@@ -10,7 +10,6 @@ import { AppShell } from '@/components/app-shell';
 import { RoleGuard } from '@/components/auth-guard';
 import { RequirementForm } from '@/components/requirements/requirement-form';
 import { RequirementStatusBadge } from '@/components/requirements/requirement-status-badge';
-import { SchoolStatusCard } from '@/components/school/school-status-card';
 import { Alert } from '@/components/ui/alert';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { PageLoader } from '@/components/ui/page-loader';
@@ -108,7 +107,6 @@ function EditRequirementContent() {
         </p>
       </header>
 
-      <SchoolStatusCard school={school} />
 
       {statusMutation.isError ? (
         <Alert variant="error" title="Could not change the status">

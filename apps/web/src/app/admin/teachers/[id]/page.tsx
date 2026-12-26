@@ -213,7 +213,7 @@ function AdminTeacherDetailContent() {
     <AppShell>
       <div
         className={
-          teacher.approval_status === 'pending' ? 'space-y-8 pb-24 lg:pb-0' : 'space-y-8'
+          teacher.approval_status === 'pending' ? 'space-y-5 pb-24 lg:pb-0' : 'space-y-5'
         }
       >
         <Link

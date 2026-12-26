@@ -82,7 +82,7 @@ function AdminEditRequirementContent() {
   const closed = requirement.status === 'closed';
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-5">
       <header className="space-y-3">
         <Link
           className="inline-flex min-h-11 items-center text-sm font-semibold text-primary underline"

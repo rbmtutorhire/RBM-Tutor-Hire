@@ -16,6 +16,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { FormField } from '@/components/ui/form-field';
 import { Input } from '@/components/ui/input';
+import { DatePicker } from '@/components/ui/date-picker';
 import { Label } from '@/components/ui/label';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useSnackbar } from '@/components/ui/snackbar';
@@ -714,11 +715,9 @@ export default function WhatsAppSettingsPage() {
                       hint={sourceLabel(settings, 'warmup_started_at')}
                       error={errors.warmup_started_at}
                     >
-                      <Input
-                        id="settings-warmup-started-at"
-                        type="date"
+                      <DatePicker
                         value={form.warmup_started_at}
-                        onChange={(event) => setField('warmup_started_at', event.target.value)}
+                        onChange={(value) => setField('warmup_started_at', value)}
                       />
                     </FormField>
                   </div>

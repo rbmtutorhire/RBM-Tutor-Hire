@@ -81,7 +81,7 @@ function AdminRequirementsContent() {
 
   return (
     <AppShell>
-      <div className="space-y-8">
+      <div className="space-y-5">
         <header className="space-y-3">
           <p className="text-sm font-semibold uppercase tracking-[0.16em] text-accent-text">
             Admin

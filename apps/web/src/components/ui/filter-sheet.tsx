@@ -66,7 +66,7 @@ export function FilterSheet({
           size === 'wide' ? 'sm:max-w-5xl' : 'sm:max-w-lg',
         )}
       >
-        <div className="flex shrink-0 items-start justify-between gap-4 border-b border-line p-5">
+        <div className="flex shrink-0 items-start justify-between gap-3 border-b border-line p-4">
           <div className="space-y-1">
             <DialogTitle>{title}</DialogTitle>
             <DialogDescription>{description}</DialogDescription>
@@ -87,8 +87,8 @@ export function FilterSheet({
             onSubmit();
           }}
         >
-          <div className="min-h-0 flex-1 overflow-y-auto p-5">{children}</div>
-          <div className="flex shrink-0 flex-col-reverse gap-3 border-t border-line p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:flex-row sm:justify-end">
+          <div className="min-h-0 flex-1 overflow-y-auto p-4">{children}</div>
+          <div className="flex shrink-0 flex-col-reverse gap-3 border-t border-line p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:flex-row sm:justify-end">
             <Button type="button" variant="outline" className="min-h-11" onClick={onReset}>
               {resetLabel}
             </Button>

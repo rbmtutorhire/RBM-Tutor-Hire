@@ -3,12 +3,13 @@ import type {
   AdminRequestCardListResponse,
   RequestCreateResponse,
   RequestListQuery,
+  RequestSourceResponse,
   RequestRespondRequest,
   TeacherInterviewResponseRequest,
   TeacherRequest,
   TeacherRequestListResponse,
 } from '@rbm/contracts';
-import { requestCreateRequestSchema } from '@rbm/contracts';
+import { requestCreateRequestSchema, requestSourceRequestSchema } from '@rbm/contracts';
 import { randomInt } from 'node:crypto';
 import { z } from 'zod';
 
@@ -740,6 +741,225 @@ export async function sendTeacherRequest(
   throw new ApiError('INTERNAL_ERROR', 'Could not create the request.');
 }
 
+export async function sourceTeacherRequest(
+  rawBody: unknown,
+): Promise<{ created: boolean; data: RequestSourceResponse }> {
+  const db = getDb();
+  const parsed = requestSourceRequestSchema.safeParse(rawBody);
+
+  if (!parsed.success) {
+    throw ApiError.validation(validationFields(parsed.error));
+  }
+
+  const requirement = await db.requirements.findUnique({
+    where: { id: parsed.data.requirement_id },
+    include: { schools: true },
+  });
+
+  if (requirement === null) {
+    throw ApiError.notFound('Requirement not found.');
+  }
+
+  if (requirement.schools === null || requirement.schools.approval_status !== 'approved') {
+    throw new ApiError('SCHOOL_NOT_VERIFIED', 'This school is not verified.');
+  }
+
+  const teacher = await db.teachers.findUnique({
+    where: { id: parsed.data.teacher_id },
+    select: { id: true, approval_status: true, is_deleted: true },
+  });
+
+  if (teacher === null) {
+    throw ApiError.notFound('Teacher not found.');
+  }
+
+  if (teacher.approval_status !== 'approved') {
+    throw new ApiError('TEACHER_NOT_APPROVED', 'This teacher is not approved.');
+  }
+
+  if (teacher.is_deleted === true) {
+    throw new ApiError('TEACHER_DELETED', 'This teacher profile has been deleted.');
+  }
+
+  if (requirement.status !== 'open') {
+    throw new ApiError('REQUIREMENT_CLOSED', 'This requirement is not open.');
+  }
+
+  const existingRow = await db.requirement_teachers.findUnique({
+    where: {
+      requirement_id_teacher_id: {
+        requirement_id: requirement.id,
+        teacher_id: teacher.id,
+      },
+    },
+    select: { id: true },
+  });
+
+  if (existingRow !== null) {
+    throw new ApiError(
+      'ALREADY_REQUESTED',
+      'This teacher has already been requested for this requirement.',
+    );
+  }
+
+  try {
+    const row = await db.requirement_teachers.create({
+      data: {
+        requirement_id: requirement.id,
+        teacher_id: teacher.id,
+        status: 'sourced',
+        created_at: new Date(),
+      },
+      select: { id: true },
+    });
+
+    return { created: true, data: { id: row.id, status: 'sourced' } };
+  } catch (error) {
+    if (isUniqueConstraintError(error)) {
+      throw new ApiError(
+        'ALREADY_REQUESTED',
+        'This teacher has already been requested for this requirement.',
+      );
+    }
+
+    throw error;
+  }
+}
+
+export async function sendSourcedRequest(
+  id: string,
+): Promise<{ created: boolean; data: RequestCreateResponse }> {
+  const db = getDb();
+  const row = await db.requirement_teachers.findUnique({
+    where: { id },
+    include: requirementInclude,
+  });
+
+  if (row === null) {
+    throw ApiError.notFound('Request not found.');
+  }
+
+  if (row.status !== 'sourced') {
+    throw new ApiError(
+      'INVALID_STAGE_TRANSITION',
+      'Only a sourced card can be sent as a request.',
+    );
+  }
+
+  const requirement = row.requirements;
+
+  if (requirement === null) {
+    throw ApiError.notFound('Requirement not found.');
+  }
+
+  if (requirement.schools === null || requirement.schools.approval_status !== 'approved') {
+    throw new ApiError('SCHOOL_NOT_VERIFIED', 'This school is not verified.');
+  }
+
+  const teacher = row.teachers;
+
+  if (teacher === null) {
+    throw ApiError.notFound('Teacher not found.');
+  }
+
+  if (teacher.approval_status !== 'approved') {
+    throw new ApiError('TEACHER_NOT_APPROVED', 'This teacher is not approved.');
+  }
+
+  if (teacher.is_deleted === true) {
+    throw new ApiError('TEACHER_DELETED', 'This teacher profile has been deleted.');
+  }
+
+  const settings = await db.platform_settings.findUnique({ where: { id: 1 } });
+  const acceptance =
+    settings === null
+      ? null
+      : await db.teacher_agreement_acceptances.findUnique({
+          where: {
+            teacher_id_terms_version: {
+              teacher_id: teacher.id,
+              terms_version: settings.terms_version,
+            },
+          },
+          select: { id: true },
+        });
+
+  if (acceptance === null) {
+    throw new ApiError(
+      'AGREEMENT_REQUIRED',
+      'The teacher must accept the current commission agreement.',
+    );
+  }
+
+  if (requirement.status !== 'open') {
+    throw new ApiError('REQUIREMENT_CLOSED', 'This requirement is not open.');
+  }
+
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + requestExpiryMs);
+
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const shortCode = await uniqueShortCode();
+
+    try {
+      const result = await db.$transaction(async (tx) => {
+        const updated = await tx.requirement_teachers.updateMany({
+          where: { id, status: 'sourced' },
+          data: {
+            status: 'sent',
+            short_code: shortCode,
+            expires_at: expiresAt,
+          },
+        });
+
+        if (updated.count !== 1) {
+          throw new ApiError(
+            'INVALID_STAGE_TRANSITION',
+            'Only a sourced card can be sent as a request.',
+          );
+        }
+
+        await tx.requirements.update({
+          where: { id: requirement.id },
+          data: { source_count: { increment: 1 } },
+        });
+
+        const updatedRow = await tx.requirement_teachers.findUniqueOrThrow({
+          where: { id },
+          include: requirementInclude,
+        });
+
+        await enqueueTeacherNewRequest(tx, {
+          row: updatedRow,
+          requirement,
+          now,
+          personalNote: undefined,
+        });
+
+        return updatedRow;
+      });
+
+      return {
+        created: true,
+        data: {
+          id: result.id,
+          status: 'sent',
+          short_code: result.short_code ?? shortCode,
+          expires_at: (result.expires_at ?? expiresAt).toISOString(),
+        },
+      };
+    } catch (error) {
+      if (isUniqueConstraintError(error) && attempt < 7) {
+        continue;
+      }
+
+      throw error;
+    }
+  }
+
+  throw new ApiError('INTERNAL_ERROR', 'Could not send the request.');
+}
+
 async function ownTeacher(userId: string): Promise<{ id: string }> {
   const teacher = await getDb().teachers.findUnique({
     where: { user_id: userId },
@@ -958,8 +1178,11 @@ export async function listAdminRequests(query: RequestListQuery): Promise<AdminR
     };
   }
 
+  const countWhere: Prisma.requirement_teachersWhereInput = { ...where };
+  delete countWhere.status;
+
   const skip = (query.page - 1) * query.limit;
-  const [rows, total] = await db.$transaction([
+  const [rows, total, grouped] = await db.$transaction([
     db.requirement_teachers.findMany({
       where,
       include: requirementInclude,
@@ -968,7 +1191,33 @@ export async function listAdminRequests(query: RequestListQuery): Promise<AdminR
       take: query.limit,
     }),
     db.requirement_teachers.count({ where }),
+    db.requirement_teachers.groupBy({
+      by: ['status'],
+      where: countWhere,
+      orderBy: { status: 'asc' },
+      _count: { _all: true },
+    }),
   ]);
+
+  const statusCounts: Record<PipelineStatus, number> = {
+    sourced: 0,
+    sent: 0,
+    interested: 0,
+    sent_to_school: 0,
+    selected: 0,
+    interview_scheduled: 0,
+    interview_completed: 0,
+    final_selected: 0,
+    joined: 0,
+    rejected: 0,
+    expired: 0,
+  };
+
+  for (const group of grouped) {
+    const key = pipelineStatus(group.status);
+    const count = (group._count as { _all?: number } | undefined)?._all ?? 0;
+    statusCounts[key] += count;
+  }
 
   return {
     items: rows.map((row) => serializePipelineCard(row)),
@@ -978,5 +1227,6 @@ export async function listAdminRequests(query: RequestListQuery): Promise<AdminR
       total,
       total_pages: Math.ceil(total / query.limit),
     },
+    status_counts: statusCounts,
   };
 }

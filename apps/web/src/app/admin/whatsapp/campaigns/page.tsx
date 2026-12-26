@@ -16,6 +16,7 @@ import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
+import { DatePicker } from '@/components/ui/date-picker';
 import { Select } from '@/components/ui/select';
 import { useSnackbar } from '@/components/ui/snackbar';
 import { CampaignNoteBadge, CampaignStatusPill } from '@/components/whatsapp/campaign-status';
@@ -384,12 +385,9 @@ export default function WhatsAppCampaignsPage() {
                   >
                     Created from
                   </label>
-                  <Input
-                    id="campaign-created-from"
-                    className="mt-1"
-                    type="date"
+                  <DatePicker
                     value={createdFrom}
-                    onChange={(event) => setCreatedFrom(event.target.value)}
+                    onChange={(value) => setCreatedFrom(value)}
                   />
                 </div>
                 <div>
@@ -399,14 +397,11 @@ export default function WhatsAppCampaignsPage() {
                   >
                     Created to
                   </label>
-                  <Input
-                    id="campaign-created-to"
-                    className="mt-1"
-                    type="date"
+                  <DatePicker
                     value={createdTo}
                     aria-invalid={createdRangeError ? true : undefined}
                     aria-describedby={createdRangeError ? 'campaign-date-range-error' : undefined}
-                    onChange={(event) => setCreatedTo(event.target.value)}
+                    onChange={(value) => setCreatedTo(value)}
                   />
                 </div>
                 <div>
@@ -416,12 +411,9 @@ export default function WhatsAppCampaignsPage() {
                   >
                     Scheduled from
                   </label>
-                  <Input
-                    id="campaign-scheduled-from"
-                    className="mt-1"
-                    type="date"
+                  <DatePicker
                     value={scheduledFrom}
-                    onChange={(event) => setScheduledFrom(event.target.value)}
+                    onChange={(value) => setScheduledFrom(value)}
                   />
                 </div>
                 <div>
@@ -431,14 +423,11 @@ export default function WhatsAppCampaignsPage() {
                   >
                     Scheduled to
                   </label>
-                  <Input
-                    id="campaign-scheduled-to"
-                    className="mt-1"
-                    type="date"
+                  <DatePicker
                     value={scheduledTo}
                     aria-invalid={scheduledRangeError ? true : undefined}
                     aria-describedby={scheduledRangeError ? 'campaign-date-range-error' : undefined}
-                    onChange={(event) => setScheduledTo(event.target.value)}
+                    onChange={(value) => setScheduledTo(value)}
                   />
                 </div>
                 {dateRangeError === null ? null : (

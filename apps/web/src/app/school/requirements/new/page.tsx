@@ -8,7 +8,6 @@ import { useRouter } from 'next/navigation';
 import { AppShell } from '@/components/app-shell';
 import { RoleGuard } from '@/components/auth-guard';
 import { RequirementForm } from '@/components/requirements/requirement-form';
-import { SchoolStatusCard } from '@/components/school/school-status-card';
 import { Alert } from '@/components/ui/alert';
 import { Card, CardContent } from '@/components/ui/card';
 import { PageLoader } from '@/components/ui/page-loader';
@@ -68,7 +67,6 @@ function NewRequirementContent() {
         </div>
       </header>
 
-      <SchoolStatusCard school={school} />
 
       {blocked ? null : (
         <Card>

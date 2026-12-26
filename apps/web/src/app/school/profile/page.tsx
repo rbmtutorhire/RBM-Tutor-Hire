@@ -13,7 +13,6 @@ import {
   SchoolProfileForm,
   type SchoolProfileSection,
 } from '@/components/school/school-profile-form';
-import { SchoolStatusCard } from '@/components/school/school-status-card';
 import { SchoolSubmitPanel } from '@/components/school/school-submit-panel';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -81,7 +80,6 @@ function SchoolProfileContent() {
         </p>
       </header>
 
-      <SchoolStatusCard school={school} showSteps={false} />
 
       <div className="sticky top-16 z-20 -mx-4 border-y border-white/80 bg-canvas/85 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8">
         <div

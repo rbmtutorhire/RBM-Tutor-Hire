@@ -39,7 +39,7 @@ Version: Final v1.5 (2026-12-24)
 | Item | Handling in this document |
 | --- | --- |
 | `docs/BUSINESS_RULES.md` says any stage may move to `rejected`. | The API is narrower. A school may reject only shared, pre-joined stages; a teacher may reject only from `sent` or `interview_scheduled`; a no-show is system-issued; an admin may set `rejected` only through 8.22, without a persisted reason. The matrix in section 5 governs. |
-| `docs/PRD.md` ADM-3 says an admin adds a teacher to a requirement pool as `sourced`. | No API route creates `sourced`. 8.1 creates `sent` directly. `sourced` is an optional schema state with no send path; do not invent a route or use 8.22 to fake one. |
+| `docs/PRD.md` ADM-3 says an admin adds a teacher to a requirement pool as `sourced`. | Resolved by 8.1a (`POST /v1/admin/requests/source`) and 8.1b (`POST /v1/admin/requests/{id}/send`): bulk source creates `sourced`, then a Sourced card is sent to `sent` with a short code and 48h expiry. |
 | `docs/BUSINESS_RULES.md` 3.7 and 11.1, `docs/PRD.md` and API 9.15 say the replacement teacher carries no new commission. | API 8.21 creates a commission for every `final_selected -> joined` row. This is unresolved. Do not implement replacement-specific suppression until decided; section 8 follows 8.21 as written and flags the conflict. |
 | API 8.16 calls a `joined` candidate a shared-stage row and also refuses an already terminal row. | This document treats `joined` as terminal success. A school cannot reject a joined row; post-join departure is a commission action through 9.15. Needs confirmation; recorded in API section 16.1. |
 | `docs/BUSINESS_RULES.md` requires `salary_confirmed = true` at mark-joined; API 8.21 accepts a boolean. | Service must refuse `false`. With no dedicated code in the registry, use `400 VALIDATION_ERROR`. Flagged in section 14. |
@@ -173,7 +173,7 @@ An unlisted transition is illegal. Where an API route applies, an illegal move r
 | From | To | Actor | Route or job | Notes |
 | --- | --- | --- | --- | --- |
 | none | `sent` | Admin | 8.1 | New row. Creates `expires_at`, `short_code` and increments `source_count`. |
-| `sourced` | `sent` | None | No route | Not implemented. Do not use 8.22 to fake a send. |
+| `sourced` | `sent` | Admin | 8.1b | Sets `short_code`, `expires_at = now() + 48h`, increments `source_count` and enqueues `teacher_new_request`. |
 | `sent` | `interested` | Teacher | 8.5 `yes` or inbound `YES <code>` | Sets `response = yes`, `responded_at`, clears `expires_at`. |
 | `sent` | `rejected` | Teacher | 8.5 `no` or inbound `NO <code>` | Reason `declined by teacher`, `reason_source = teacher`; no strike. |
 | `sent` | `expired` | System | Daily expiry job | `expires_at < now()`; no strike; job is idempotent. |

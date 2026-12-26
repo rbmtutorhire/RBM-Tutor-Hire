@@ -19,7 +19,6 @@ import type { ReactNode } from 'react';
 
 import { AppShell } from '@/components/app-shell';
 import { useAuth } from '@/components/auth-provider';
-import { SchoolStatusCard } from '@/components/school/school-status-card';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -274,6 +273,7 @@ export function SchoolDashboard() {
   return (
     <AppShell>
       <div className="space-y-5">
+
         <header className="space-y-1.5">
           <h1 className="font-serif text-4xl font-semibold leading-tight text-primary">
             Dashboard
@@ -282,8 +282,6 @@ export function SchoolDashboard() {
             {dashboardSummary(school)}
           </p>
         </header>
-
-        <SchoolStatusCard school={school} />
 
         {countsError ? (
           <Alert variant="error" title="Could not load requirement counts">

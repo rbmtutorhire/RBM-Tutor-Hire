@@ -196,6 +196,8 @@ export function TeacherDashboard() {
   return (
     <AppShell>
       <div className="space-y-5">
+        <TeacherStatusCard teacher={teacher} profileCompleted={user.profile_completed} />
+
         <header className="space-y-1.5">
           <p className="text-sm font-semibold uppercase tracking-[0.16em] text-accent-text">
             Hello, {firstName}
@@ -207,8 +209,6 @@ export function TeacherDashboard() {
             {teacherDashboardSummary(teacher, user.profile_completed)}
           </p>
         </header>
-
-        <TeacherStatusCard teacher={teacher} profileCompleted={user.profile_completed} />
 
         <section aria-label="Teacher summary">
           <Card className="overflow-hidden">

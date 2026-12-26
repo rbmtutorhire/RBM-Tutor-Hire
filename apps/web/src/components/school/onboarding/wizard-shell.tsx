@@ -13,7 +13,6 @@ import {
   useOnboardingNavigationGuard,
   useOnboardingSaveExitControls,
 } from '@/components/onboarding/save-exit';
-import { SchoolStatusCard } from '@/components/school/school-status-card';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Logo } from '@/components/ui/logo';
@@ -267,7 +266,6 @@ export function SchoolOnboardingShell({
   }
 
   const documentCount = documentsQuery.data?.items.length ?? 0;
-  const progress = schoolOnboardingProgress({ school, documentCount });
 
   return (
     <OnboardingSaveExitProvider>
@@ -300,7 +298,6 @@ export function SchoolOnboardingShell({
               </header>
 
               <div className="min-w-0 xl:col-start-1 xl:row-start-2">
-                <SchoolStatusCard school={school} hideCompletionWarning={progress.allComplete} />
               </div>
 
               <aside className="min-w-0 xl:sticky xl:top-24 xl:col-start-2 xl:row-span-3 xl:row-start-1 xl:self-start">

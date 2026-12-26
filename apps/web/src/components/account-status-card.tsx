@@ -1,4 +1,4 @@
-import type { LucideIcon } from 'lucide-react';
+import { FileText, type LucideIcon } from 'lucide-react';
 import Link from 'next/link';
 
 import { Card } from '@/components/ui/card';
@@ -16,22 +16,26 @@ export interface StatusCardStep {
   description: string;
 }
 
-const toneClasses: Record<StatusCardTone, { strip: string; icon: string }> = {
+const toneClasses: Record<StatusCardTone, { strip: string; icon: string; surface: string }> = {
   success: {
     strip: 'border-l-success',
     icon: 'bg-success-soft text-success',
+    surface: 'bg-success-soft/60',
   },
   info: {
     strip: 'border-l-info',
     icon: 'bg-info-soft text-info',
+    surface: 'bg-info-soft/60',
   },
   warning: {
     strip: 'border-l-warning',
     icon: 'bg-warning-soft text-warning',
+    surface: 'bg-warning-soft/70',
   },
   danger: {
     strip: 'border-l-danger',
     icon: 'bg-danger-soft text-danger',
+    surface: 'bg-danger-soft/70',
   },
 };
 
@@ -48,6 +52,7 @@ export function AccountStatusCard({
   action,
   note,
   steps,
+  compact = false,
 }: {
   regionLabel: string;
   tone: StatusCardTone;
@@ -58,8 +63,68 @@ export function AccountStatusCard({
   action?: StatusCardAction | null;
   note?: { label: string; text: string } | null;
   steps?: readonly StatusCardStep[];
+  compact?: boolean;
 }) {
   const toneClass = toneClasses[tone];
+
+  if (compact) {
+    return (
+      <Card
+        role="region"
+        aria-label={regionLabel}
+        className={cn('overflow-hidden border-l-4', toneClass.strip, toneClass.surface)}
+      >
+        <div className="p-3 sm:p-4">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+            <div className="flex min-w-0 items-start gap-2.5">
+              <span
+                className={cn(
+                  'flex size-8 shrink-0 items-center justify-center rounded-control',
+                  toneClass.icon,
+                )}
+              >
+                <Icon aria-hidden="true" className="size-4" />
+              </span>
+              <div className="min-w-0">
+                <h2 className="text-base font-semibold leading-snug text-ink">{title}</h2>
+                <p className="mt-0.5 text-sm leading-5 text-ink-secondary">{body}</p>
+                {detail === undefined ? null : (
+                  <p className="mt-0.5 text-sm leading-5 text-ink-secondary">{detail}</p>
+                )}
+                {note === undefined || note === null ? null : (
+                  <div className="mt-2 flex items-start gap-2 rounded-control border border-danger/30 bg-danger-soft/70 px-3 py-2">
+                    <FileText aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-danger" />
+                    <p className="text-sm leading-5 text-ink">
+                      <span className="font-semibold text-danger">{note.label}:</span> {note.text}
+                    </p>
+                  </div>
+                )}
+                {steps === undefined || steps.length === 0 ? null : (
+                  <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-ink-secondary">
+                    <span className="font-semibold text-ink-secondary">Next:</span>
+                    {steps.map((step, index) => (
+                      <span
+                        key={step.label}
+                        className="inline-flex items-center rounded-full bg-subtle px-2.5 py-1 text-xs font-semibold text-ink-secondary"
+                      >
+                        {index + 1}. {step.label}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {action === undefined || action === null ? null : (
+              <Link className={primaryActionClass} href={action.href}>
+                {action.label}
+              </Link>
+            )}
+          </div>
+        </div>
+      </Card>
+    );
+  }
 
   return (
     <Card

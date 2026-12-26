@@ -24,6 +24,7 @@ import {
 import { FilterPanel } from '@/components/ui/filter-panel';
 import { FormField } from '@/components/ui/form-field';
 import { Input } from '@/components/ui/input';
+import { DatePicker } from '@/components/ui/date-picker';
 import { PageLoader } from '@/components/ui/page-loader';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { ApiError, api } from '@/lib/api-client';
@@ -338,7 +339,7 @@ function AdminAuditLogContent() {
 
   return (
     <AppShell>
-      <div className="space-y-8">
+      <div className="space-y-5">
         <header className="space-y-3">
           <p className="text-sm font-semibold uppercase tracking-[0.16em] text-accent-text">
             Admin
@@ -436,18 +437,16 @@ function AdminAuditLogContent() {
               }}
             />
           </FormField>
-          <FormField id="audit-filter-from" label="From date">
-            <Input
-              type="date"
+          <FormField id="audit-filter-from" label="From date" hint="IST date.">
+            <DatePicker
               value={filters.date_from}
-              onChange={(event) => updateFilters({ date_from: event.target.value })}
+              onChange={(value) => updateFilters({ date_from: value })}
             />
           </FormField>
-          <FormField id="audit-filter-to" label="To date">
-            <Input
-              type="date"
+          <FormField id="audit-filter-to" label="To date" hint="IST date.">
+            <DatePicker
               value={filters.date_to}
-              onChange={(event) => updateFilters({ date_to: event.target.value })}
+              onChange={(value) => updateFilters({ date_to: value })}
             />
           </FormField>
         </FilterPanel>

@@ -12,6 +12,7 @@ import { Alert } from '@/components/ui/alert';
 import { Card, CardContent } from '@/components/ui/card';
 import { FormField } from '@/components/ui/form-field';
 import { Input } from '@/components/ui/input';
+import { DatePicker } from '@/components/ui/date-picker';
 import { PageLoader } from '@/components/ui/page-loader';
 import { Select } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
@@ -185,11 +186,10 @@ export function PersonalStep() {
                   required
                   error={errors.date_of_birth?.message}
                 >
-                  <Input
-                    type="date"
+                  <DatePicker
+                    value={form.watch('date_of_birth') ?? ''}
                     max={new Date().toISOString().slice(0, 10)}
-                    required
-                    {...form.register('date_of_birth', optionalValue)}
+                    onChange={(value) => form.setValue('date_of_birth', value, { shouldValidate: true })}
                   />
                 </FormField>
                 <FormField

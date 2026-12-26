@@ -331,7 +331,7 @@ function AdminSchoolDetailContent() {
     approveMutation.error ?? rejectMutation.error ?? blockMutation.error ?? unblockMutation.error;
 
   return (
-    <div className={canReview ? 'space-y-8 pb-24 lg:pb-0' : 'space-y-8'}>
+    <div className={canReview ? 'space-y-5 pb-24 lg:pb-0' : 'space-y-5'}>
       <header className="space-y-3">
         <Link
           className="inline-flex min-h-11 items-center text-sm font-semibold text-primary underline"

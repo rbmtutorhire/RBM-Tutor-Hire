@@ -1,22 +1,32 @@
 'use client';
 
 import type { AdminRequestCard, PipelineStatus, RequestListQuery } from '@rbm/contracts';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { RefreshCw, Send } from 'lucide-react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ChevronLeft, ChevronRight, RefreshCw, Send, X } from 'lucide-react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Suspense, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 
 import { AppShell } from '@/components/app-shell';
 import { RoleGuard } from '@/components/auth-guard';
 import { useAuth } from '@/components/auth-provider';
-import { AdminRequestCardView } from '@/components/requests/admin-request-card';
+import {
+  AdminRequestCardDetails,
+  AdminRequestCardView,
+} from '@/components/requests/admin-request-card';
 import { BulkSourceSheet } from '@/components/requests/bulk-source-sheet';
 import { SendRequestSheet } from '@/components/requests/send-request-sheet';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { FilterPanel } from '@/components/ui/filter-panel';
 import { FormField } from '@/components/ui/form-field';
-import { Input } from '@/components/ui/input';
+import { DatePicker } from '@/components/ui/date-picker';
 import { PageLoader } from '@/components/ui/page-loader';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useSnackbar } from '@/components/ui/snackbar';
@@ -24,6 +34,7 @@ import { adminHasPermission } from '@/lib/admin-permissions';
 import { api } from '@/lib/api-client';
 import {
   adminStatusLabels,
+  contactLine,
   dateInputToEndIso,
   dateInputToStartIso,
   formatIstDateTime,
@@ -31,6 +42,17 @@ import {
 } from '@/lib/requests';
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function stageAccent(status: PipelineStatus): string {
+  if (status === 'sourced') return 'border-t-ink-muted';
+  if (status === 'sent') return 'border-t-info';
+  if (status === 'interested' || status === 'selected') return 'border-t-accent';
+  if (status === 'interview_scheduled') return 'border-t-warning';
+  if (status === 'interview_completed') return 'border-t-info';
+  if (status === 'sent_to_school') return 'border-t-primary';
+  if (status === 'final_selected' || status === 'joined') return 'border-t-success';
+  return 'border-t-danger';
+}
 
 function AdminRequestsContent() {
   const queryClient = useQueryClient();
@@ -52,6 +74,24 @@ function AdminRequestsContent() {
   const [page, setPage] = useState(1);
   const [sendOpen, setSendOpen] = useState(false);
   const [bulkOpen, setBulkOpen] = useState(false);
+  const [selectedCard, setSelectedCard] = useState<AdminRequestCard | null>(null);
+  const [visibleByStatus, setVisibleByStatus] = useState<Partial<Record<PipelineStatus, number>>>(
+    {},
+  );
+  const [columnData, setColumnData] = useState<
+    Partial<Record<PipelineStatus, AdminRequestCard[]>>
+  >({});
+  const [columnLoading, setColumnLoading] = useState<PipelineStatus | null>(null);
+  const boardRef = useRef<HTMLDivElement>(null);
+
+  function scrollBoard(direction: 'left' | 'right'): void {
+    boardRef.current?.scrollBy({ left: direction === 'left' ? -320 : 320, behavior: 'smooth' });
+  }
+
+  function jumpToStage(status: string): void {
+    const target = document.getElementById(`pipeline-column-${status}`);
+    target?.scrollIntoView({ behavior: 'smooth', inline: 'start', block: 'nearest' });
+  }
 
   function updateRequirementParam(value: string): void {
     const params = new URLSearchParams(searchParams.toString());
@@ -94,9 +134,69 @@ function AdminRequestsContent() {
     limit: 100,
   };
 
+  const boardFilters: RequestListQuery = {
+    ...(requirementId === '' ? {} : { requirement_id: requirementId }),
+    ...(teacherId === '' ? {} : { teacher_id: teacherId }),
+    ...(dateFromIso === undefined ? {} : { date_from: dateFromIso }),
+    ...(dateToIso === undefined ? {} : { date_to: dateToIso }),
+    page: 1,
+    limit: query.limit,
+  };
+  const filterSignature = JSON.stringify({
+    requirementId,
+    teacherId,
+    dateFromIso,
+    dateToIso,
+    status,
+  });
+
+  useEffect(() => {
+    setColumnData({});
+    setVisibleByStatus({});
+  }, [filterSignature]);
+
+  async function loadMoreColumn(
+    pipelineStatus: PipelineStatus,
+    currentLoaded: number,
+  ): Promise<void> {
+    if (columnLoading !== null) return;
+    const nextLimit = Math.min(currentLoaded + 10, 200);
+    setColumnLoading(pipelineStatus);
+
+    try {
+      const result = await api.admin.requests.list({
+        ...boardFilters,
+        status: pipelineStatus,
+        page: 1,
+        limit: nextLimit,
+      });
+      setColumnData((current) => ({ ...current, [pipelineStatus]: result.items }));
+      setVisibleByStatus((current) => ({
+        ...current,
+        [pipelineStatus]: result.items.length,
+      }));
+    } catch {
+      snackbar.error('Could not load more cards', 'Try again.');
+    } finally {
+      setColumnLoading(null);
+    }
+  }
+
   const requestsQuery = useQuery({
     queryKey: ['admin', 'requests', query],
     queryFn: () => api.admin.requests.list(query),
+  });
+
+  const sendSourcedMutation = useMutation({
+    mutationFn: (id: string) => api.admin.requests.sendSourced(id),
+    onSuccess: async (result) => {
+      snackbar.success(
+        'Request sent',
+        `Short code ${result.short_code}. Reply deadline ${formatIstDateTime(result.expires_at) ?? result.expires_at} IST.`,
+      );
+      setSelectedCard(null);
+      await queryClient.invalidateQueries({ queryKey: ['admin', 'requests'] });
+    },
   });
   const requirementsQuery = useQuery({
     queryKey: ['requirements', 'admin', 'request-options'],
@@ -137,6 +237,7 @@ function AdminRequestsContent() {
 
   const items = requestsQuery.data?.items ?? [];
   const pagination = requestsQuery.data?.pagination;
+  const statusCounts = requestsQuery.data?.status_counts;
   const grouped = new Map<PipelineStatus, AdminRequestCard[]>(
     pipelineStatuses.map((pipelineStatus) => [pipelineStatus, []]),
   );
@@ -164,7 +265,7 @@ function AdminRequestsContent() {
 
   return (
     <AppShell>
-      <div className="space-y-8">
+      <div className="space-y-5">
         <header className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div className="space-y-3">
             <p className="text-sm font-semibold uppercase tracking-[0.16em] text-accent-text">
@@ -218,7 +319,6 @@ function AdminRequestsContent() {
           title="Filters"
           description="Narrow requests by status, requirement, teacher or date. Changes apply as you edit."
         >
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
             <FormField id="admin-request-filter-status" label="Status">
               <SearchableSelect
                 value={status}
@@ -302,29 +402,26 @@ function AdminRequestsContent() {
             ) : null}
 
             <FormField id="admin-request-filter-from" label="From date" hint="IST calendar day.">
-              <Input
-                type="date"
+              <DatePicker
                 value={dateFrom}
                 max={dateTo === '' ? undefined : dateTo}
-                onChange={(event) => {
-                  setDateFrom(event.target.value);
+                onChange={(value) => {
+                  setDateFrom(value);
                   setPage(1);
                 }}
               />
             </FormField>
 
             <FormField id="admin-request-filter-to" label="To date" hint="IST calendar day.">
-              <Input
-                type="date"
+              <DatePicker
                 value={dateTo}
                 min={dateFrom === '' ? undefined : dateFrom}
-                onChange={(event) => {
-                  setDateTo(event.target.value);
+                onChange={(value) => {
+                  setDateTo(value);
                   setPage(1);
                 }}
               />
             </FormField>
-          </div>
         </FilterPanel>
 
         {optionsError ? (
@@ -401,48 +498,127 @@ function AdminRequestsContent() {
                 {pagination?.total === 1 ? '' : 's'}. Column counts reflect loaded cards.
               </p>
 
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="flex items-center gap-2 text-xs font-semibold text-ink-secondary">
+                  Jump to stage
+                  <select
+                    aria-label="Jump to pipeline stage"
+                    className="h-9 rounded-control border border-line-strong bg-surface px-2 text-sm font-semibold text-ink"
+                    defaultValue=""
+                    onChange={(event) => {
+                      if (event.target.value !== '') {
+                        jumpToStage(event.target.value);
+                      }
+                    }}
+                  >
+                    <option value="">Select stage</option>
+                    {pipelineStatuses.map((stage) => (
+                      <option key={stage} value={stage}>
+                        {adminStatusLabels[stage]}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    aria-label="Scroll pipeline left"
+                    onClick={() => scrollBoard('left')}
+                  >
+                    <ChevronLeft aria-hidden="true" className="size-4" />
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    aria-label="Scroll pipeline right"
+                    onClick={() => scrollBoard('right')}
+                  >
+                    <ChevronRight aria-hidden="true" className="size-4" />
+                  </Button>
+                </div>
+              </div>
+
               <div
+                ref={boardRef}
                 role="region"
                 aria-label="Requests pipeline board"
                 tabIndex={0}
-                className="max-h-[70dvh] overflow-auto overscroll-contain rounded-card border border-line bg-subtle/60 p-3"
+                className="overflow-x-auto overscroll-x-contain rounded-card border border-line bg-subtle/60 p-3 [scrollbar-width:thin]"
               >
                 <div className="flex min-w-max items-start gap-4">
                   {pipelineStatuses.map((pipelineStatus) => {
-                    const column = grouped.get(pipelineStatus) ?? [];
+                    const column = columnData[pipelineStatus] ?? grouped.get(pipelineStatus) ?? [];
                     const headingId = `pipeline-column-${pipelineStatus}`;
+                    const totalCount = statusCounts?.[pipelineStatus] ?? column.length;
+                    const visibleCount = visibleByStatus[pipelineStatus] ?? 10;
+                    const visibleCards = column.slice(0, visibleCount);
+                    const hasMoreServer = column.length < totalCount;
+                    const hasMoreLocal = visibleCards.length < column.length;
 
                     return (
                       <section
                         key={pipelineStatus}
                         aria-labelledby={headingId}
-                        className="flex w-72 shrink-0 flex-col rounded-card border border-line bg-subtle/70"
+                        className={`flex w-72 shrink-0 flex-col rounded-card border border-line border-t-4 bg-subtle/70 ${stageAccent(pipelineStatus)}`}
                       >
-                        <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-line bg-surface px-3 py-2.5">
+                        <div className="flex items-center justify-between gap-2 rounded-t-[calc(var(--radius-card)-4px)] border-b border-line bg-surface px-3 py-2.5">
                           <h2 id={headingId} className="text-sm font-semibold text-ink">
                             {adminStatusLabels[pipelineStatus]}
                           </h2>
                           <span
                             className="rounded-full bg-subtle px-2 py-0.5 text-xs font-semibold tabular-nums text-ink-secondary"
-                            aria-label={`${column.length} loaded card${column.length === 1 ? '' : 's'}`}
+                            aria-label={`${totalCount} card${totalCount === 1 ? '' : 's'}`}
                           >
-                            {column.length}
+                            {totalCount}
                           </span>
                         </div>
                         <div className="flex flex-1 flex-col gap-3 p-3">
                           {column.length === 0 ? (
                             <p className="rounded-control border border-dashed border-line-strong bg-surface p-3 text-xs text-ink-muted">
-                              No cards loaded.
+                              No cards.
                             </p>
                           ) : (
-                            column.map((card) => (
+                            visibleCards.map((card) => (
                               <AdminRequestCardView
                                 key={card.id}
                                 card={card}
-                                onExpired={() => void requestsQuery.refetch()}
+                                onOpen={() => setSelectedCard(card)}
+                                onSend={
+                                  card.status === 'sourced'
+                                    ? () => sendSourcedMutation.mutate(card.id)
+                                    : undefined
+                                }
+                                sending={
+                                  sendSourcedMutation.isPending &&
+                                  sendSourcedMutation.variables === card.id
+                                }
                               />
                             ))
                           )}
+                          {hasMoreServer || hasMoreLocal ? (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              loading={columnLoading === pipelineStatus}
+                              disabled={columnLoading !== null}
+                              onClick={() => {
+                                if (hasMoreServer) {
+                                  void loadMoreColumn(pipelineStatus, column.length);
+                                } else {
+                                  setVisibleByStatus((current) => ({
+                                    ...current,
+                                    [pipelineStatus]: visibleCards.length + 10,
+                                  }));
+                                }
+                              }}
+                            >
+                              Show more
+                            </Button>
+                          ) : null}
                         </div>
                       </section>
                     );
@@ -478,6 +654,47 @@ function AdminRequestsContent() {
             </div>
           )
         ) : null}
+
+        <Dialog
+          open={selectedCard !== null}
+          onOpenChange={(open) => {
+            if (!open) {
+              setSelectedCard(null);
+            }
+          }}
+        >
+          <DialogContent
+            showCloseButton={false}
+            className="max-h-[85dvh] p-0 sm:max-w-2xl"
+          >
+            {selectedCard === null ? (
+              <DialogTitle className="sr-only">Request details</DialogTitle>
+            ) : (
+              <>
+                <div className="flex shrink-0 items-start justify-between gap-3 border-b border-line p-4">
+                  <div className="min-w-0">
+                    <DialogTitle className="break-words">
+                      {selectedCard.teacher.full_name}
+                    </DialogTitle>
+                    <DialogDescription className="break-words">
+                      {selectedCard.teacher.teacher_code} ·{' '}
+                      {contactLine(selectedCard.teacher.email, selectedCard.teacher.mobile)}
+                    </DialogDescription>
+                  </div>
+                  <DialogClose
+                    aria-label="Close request details"
+                    className="-mr-1 inline-flex size-11 shrink-0 items-center justify-center rounded-full text-ink-muted hover:bg-subtle hover:text-ink"
+                  >
+                    <X aria-hidden="true" className="size-5" />
+                  </DialogClose>
+                </div>
+                <div className="min-h-0 flex-1 overflow-y-auto p-4">
+                  <AdminRequestCardDetails card={selectedCard} />
+                </div>
+              </>
+            )}
+          </DialogContent>
+        </Dialog>
 
         {canUsePipeline ? (
           <>

@@ -21,8 +21,10 @@ import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { FilterPanel } from '@/components/ui/filter-panel';
+import { Tab, Tabs } from '@/components/ui/tabs';
 import { FormField } from '@/components/ui/form-field';
 import { Input } from '@/components/ui/input';
+import { DatePicker } from '@/components/ui/date-picker';
 import { PageLoader } from '@/components/ui/page-loader';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useSnackbar } from '@/components/ui/snackbar';
@@ -451,7 +453,7 @@ function AdminTeachersContent() {
 
   return (
     <AppShell>
-      <div className="space-y-8">
+      <div className="space-y-5">
         <header className="space-y-3">
           <p className="text-sm font-semibold uppercase tracking-[0.16em] text-accent-text">
             Admin
@@ -473,9 +475,7 @@ function AdminTeachersContent() {
         ) : null}
 
         {canSeeAllTeachers ? (
-          <div
-            className="flex flex-wrap gap-2"
-            role="tablist"
+          <Tabs
             aria-label="Teacher views"
             onKeyDown={(event) =>
               handleTabListKeyDown(
@@ -489,21 +489,18 @@ function AdminTeachersContent() {
             }
           >
             {visibleViews.map((tab) => (
-              <Button
+              <Tab
                 key={tab.key}
-                type="button"
-                variant={view === tab.key ? 'secondary' : 'outline'}
-                role="tab"
-                aria-selected={view === tab.key}
+                active={view === tab.key}
                 tabIndex={view === tab.key ? 0 : -1}
                 onClick={() => {
                   selectView(tab.key);
                 }}
               >
                 {tab.label}
-              </Button>
+              </Tab>
             ))}
-          </div>
+          </Tabs>
         ) : null}
 
         {view === 'rejected' ? (
@@ -515,7 +512,7 @@ function AdminTeachersContent() {
 
         {view === 'pending' && items.length > 0 ? (
           <Card>
-            <CardContent className="space-y-3 pt-5">
+            <CardContent className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <p className="text-sm font-semibold text-ink">{selectedIds.length} selected</p>
                 <div className="flex flex-wrap gap-2">
@@ -744,12 +741,11 @@ function AdminTeachersContent() {
                       />
                     </FormField>
                   ) : null}
-                  <FormField id="teacher-filter-submitted" label="Submitted before">
-                    <Input
-                      type="date"
+                  <FormField id="teacher-filter-submitted" label="Submitted before" hint="IST date.">
+                    <DatePicker
                       value={submittedBefore}
-                      onChange={(event) => {
-                        setSubmittedBefore(event.target.value);
+                      onChange={(value) => {
+                        setSubmittedBefore(value);
                         setPage(1);
                       }}
                     />
@@ -866,7 +862,7 @@ function AdminTeachersContent() {
             <div className="grid gap-4 lg:hidden">
               {items.map((teacher) => (
                 <Card key={teacher.teacher_id}>
-                  <CardContent className="space-y-3 pt-5">
+                  <CardContent className="space-y-3">
                     <div className="flex items-start justify-between gap-3">
                       <div>
                         <Link

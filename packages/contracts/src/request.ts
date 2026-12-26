@@ -38,6 +38,20 @@ export const requestCreateRequestSchema = z.object({
 
 export type RequestCreateRequest = z.infer<typeof requestCreateRequestSchema>;
 
+export const requestSourceRequestSchema = z.object({
+  requirement_id: z.uuid(),
+  teacher_id: z.uuid(),
+});
+
+export type RequestSourceRequest = z.infer<typeof requestSourceRequestSchema>;
+
+export const requestSourceResponseSchema = z.object({
+  id: z.uuid(),
+  status: z.literal('sourced'),
+});
+
+export type RequestSourceResponse = z.infer<typeof requestSourceResponseSchema>;
+
 export const requestCreateResponseSchema = z.object({
   id: z.uuid(),
   status: z.literal('sent'),
@@ -174,6 +188,7 @@ export const adminRequestCardListResponseSchema = z.object({
     total: z.number().int().nonnegative(),
     total_pages: z.number().int().nonnegative(),
   }),
+  status_counts: z.record(pipelineStatusSchema, z.number().int().nonnegative()),
 });
 
 export type AdminRequestCardListResponse = z.infer<typeof adminRequestCardListResponseSchema>;

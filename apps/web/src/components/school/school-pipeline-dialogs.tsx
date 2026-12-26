@@ -7,6 +7,7 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { FilterSheet } from '@/components/ui/filter-sheet';
 import { FormField } from '@/components/ui/form-field';
 import { Input } from '@/components/ui/input';
+import { DatePicker } from '@/components/ui/date-picker';
 import { Select } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { indiaDateTimeToIso, isIsoDateInput } from '@/lib/school-pipeline';
@@ -282,13 +283,11 @@ export function ScheduleInterviewDialog({
         ) : null}
 
         <FormField id={`${baseId}-date`} label="Date" required error={dateError}>
-          <Input
-            ref={dateRef}
-            type="date"
+          <DatePicker
             value={date}
             disabled={loading}
-            onChange={(event) => {
-              setDate(event.target.value);
+            onChange={(value) => {
+              setDate(value);
               setLocalErrors({});
               onClearError();
             }}
@@ -614,13 +613,11 @@ export function MarkJoinedDialog({
         ) : null}
 
         <FormField id={`${baseId}-joined-on`} label="Joining date" required error={joinedOnError}>
-          <Input
-            ref={dateRef}
-            type="date"
+          <DatePicker
             value={joinedOn}
             disabled={loading}
-            onChange={(event) => {
-              setJoinedOn(event.target.value);
+            onChange={(value) => {
+              setJoinedOn(value);
               setLocalErrors({});
               onClearError();
             }}

@@ -1890,7 +1890,7 @@ function AdminMastersContent() {
 
   return (
     <AppShell>
-      <div className="space-y-8">
+      <div className="space-y-5">
         <header className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div className="min-w-0 flex-1 space-y-3">
             <p className="text-sm font-semibold uppercase tracking-[0.16em] text-accent-text">

@@ -78,7 +78,7 @@ export function FilterPanel({
           onReset={onClear}
           onSubmit={() => setSheetOpen(false)}
         >
-          <div className="grid gap-4">{children}</div>
+          <div className="grid gap-3">{children}</div>
         </FilterSheet>
       </div>
     );
@@ -86,16 +86,16 @@ export function FilterPanel({
 
   return (
     <Card>
-      <CardHeader className={desktopOpen ? undefined : 'pb-6'}>
+      <CardHeader className={desktopOpen ? 'px-4 pt-4 pb-3' : 'px-4 pt-4 pb-6'}>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <button
             type="button"
-            className="inline-flex min-h-11 items-center gap-2 text-left text-lg font-semibold text-ink"
+            className="inline-flex min-h-9 items-center gap-2 text-left text-base font-semibold text-ink"
             aria-expanded={desktopOpen}
             aria-controls={contentId}
             onClick={() => setDesktopOpen((current) => !current)}
           >
-            <Search aria-hidden="true" className="size-5" />
+            <Search aria-hidden="true" className="size-4" />
             {title}
             {activeCount > 0 ? (
               <span className="rounded-full bg-primary-soft px-2 py-0.5 text-xs font-semibold text-primary">
@@ -117,8 +117,8 @@ export function FilterPanel({
           ) : null}
         </div>
       </CardHeader>
-      <CardContent id={contentId} hidden={!desktopOpen}>
-        <div className="grid gap-4 md:grid-cols-3">{children}</div>
+      <CardContent id={contentId} hidden={!desktopOpen} className="px-4 pb-4 pt-0">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{children}</div>
       </CardContent>
     </Card>
   );

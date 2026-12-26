@@ -23,7 +23,6 @@ import { ApiError, api } from '@/lib/api-client';
 import {
   adminStatusLabels,
   contactLine,
-  formatIstDateTime,
 } from '@/lib/requests';
 import {
   fetchRequirementHistory,
@@ -38,7 +37,7 @@ interface BulkSourceSheetProps {
 }
 
 type BulkSourceStage = 'select' | 'confirm' | 'results';
-type BulkResultStatus = 'sent' | 'skipped' | 'failed';
+type BulkResultStatus = 'sourced' | 'skipped' | 'failed';
 
 interface BulkResult {
   teacherId: string;
@@ -90,10 +89,6 @@ function bulkSendError(error: unknown): string {
     default:
       return error.message;
   }
-}
-
-function pluralRequests(count: number): string {
-  return count === 1 ? 'request' : 'requests';
 }
 
 function pluralTeachers(count: number): string {
@@ -461,7 +456,7 @@ export function BulkSourceSheet({
       if (teacher === undefined) continue;
 
       try {
-        const result = await api.admin.requests.create({
+        await api.admin.requests.source({
           requirement_id: requirementId,
           teacher_id: teacher.teacher_id,
         });
@@ -469,10 +464,8 @@ export function BulkSourceSheet({
           teacherId: teacher.teacher_id,
           teacherName: teacher.full_name,
           teacherCode: teacher.teacher_code,
-          status: 'sent',
-          message: 'Request sent.',
-          shortCode: result.short_code,
-          expiresAt: result.expires_at,
+          status: 'sourced',
+          message: 'Added to Sourced. Send the request from the Sourced card.',
         });
       } catch (error) {
         const alreadyRequested = error instanceof ApiError && error.code === 'ALREADY_REQUESTED';
@@ -497,21 +490,21 @@ export function BulkSourceSheet({
       queryClient.invalidateQueries({ queryKey: ['requirements'] }),
     ]);
 
-    const sentCount = batchResults.filter((result) => result.status === 'sent').length;
+    const sourcedCount = batchResults.filter((result) => result.status === 'sourced').length;
     const skippedCount = batchResults.filter((result) => result.status === 'skipped').length;
     const failedCount = batchResults.filter((result) => result.status === 'failed').length;
 
-    if (sentCount > 0) {
+    if (sourcedCount > 0) {
       const leftovers =
         skippedCount + failedCount > 0
           ? ` ${skippedCount} skipped and ${failedCount} failed.`
           : '';
       snackbar.success(
-        'Bulk requests sent',
-        `${sentCount} ${pluralRequests(sentCount)} sent.${leftovers}`,
+        'Bulk source complete',
+        `${sourcedCount} ${pluralTeachers(sourcedCount)} added to Sourced.${leftovers}`,
       );
     } else {
-      snackbar.warning('No requests sent', 'Review the results for details.');
+      snackbar.warning('Nothing sourced', 'Review the results for details.');
     }
 
     setSending(false);
@@ -546,8 +539,8 @@ export function BulkSourceSheet({
     stage === 'select'
       ? 'Bulk source teachers'
       : stage === 'confirm'
-        ? 'Confirm bulk requests'
-        : 'Bulk request results';
+        ? 'Confirm bulk source'
+        : 'Bulk source results';
   const description =
     stage === 'select'
       ? 'Choose an open requirement, filter approved teachers, and select one or more teachers.'
@@ -562,8 +555,8 @@ export function BulkSourceSheet({
         : `Review ${selectedCount} ${pluralTeachers(selectedCount)}`
       : stage === 'confirm'
         ? sending
-          ? `Sending ${progress.completed}/${progress.total}`
-          : `Send ${selectedCount} ${pluralRequests(selectedCount)}`
+          ? `Adding ${progress.completed}/${progress.total}`
+          : `Add ${selectedCount} ${pluralTeachers(selectedCount)} to Sourced`
         : 'Done';
   const submitDisabled =
     stage === 'select'
@@ -572,7 +565,7 @@ export function BulkSourceSheet({
         ? selectedCount === 0 || !historyReady || sending
         : sending;
 
-  const sentCount = results.filter((result) => result.status === 'sent').length;
+  const sourcedCount = results.filter((result) => result.status === 'sourced').length;
   const skippedCount = results.filter((result) => result.status === 'skipped').length;
   const failedCount = results.filter((result) => result.status === 'failed').length;
 
@@ -1094,8 +1087,8 @@ export function BulkSourceSheet({
           ) : null}
 
           <Alert variant="info" title={`${selectedCount} ${pluralTeachers(selectedCount)} selected`}>
-            Each teacher gets 48 hours to reply. Teachers already requested for this requirement
-            are excluded and will never be sent again here.
+            Selected teachers are added to the Sourced stage. Send each request from its Sourced
+            card. Teachers already requested for this requirement are excluded.
           </Alert>
 
           <ul className="divide-y divide-line rounded-card border border-line">
@@ -1115,13 +1108,13 @@ export function BulkSourceSheet({
           </ul>
 
           {sending ? (
-            <Alert variant="info" title="Sending requests">
+            <Alert variant="info" title="Adding to Sourced">
               {progress.completed} of {progress.total} finished. Keep this window open.
             </Alert>
           ) : null}
 
           {sendError !== null ? (
-            <Alert variant="error" title="Could not send bulk requests">
+            <Alert variant="error" title="Could not add teachers to Sourced">
               {sendError}
             </Alert>
           ) : null}
@@ -1137,22 +1130,17 @@ export function BulkSourceSheet({
         <div className="space-y-4">
           <Alert
             variant={failedCount > 0 || skippedCount > 0 ? 'warning' : 'success'}
-            title={`Sent: ${sentCount} / Skipped: ${skippedCount} / Failed: ${failedCount}`}
+            title={`Sourced: ${sourcedCount} / Skipped: ${skippedCount} / Failed: ${failedCount}`}
           >
-            {sentCount} {pluralRequests(sentCount)} sent.
+            {sourcedCount} {pluralTeachers(sourcedCount)} added to Sourced.
             {skippedCount > 0
-              ? ` ${skippedCount} skipped so the same teacher is not requested twice.`
+              ? ` ${skippedCount} skipped so the same teacher is not added twice.`
               : ''}
             {failedCount > 0 ? ` ${failedCount} failed.` : ''}
           </Alert>
 
           <ul className="divide-y divide-line rounded-card border border-line">
             {results.map((result) => {
-              const deadline =
-                result.expiresAt === undefined
-                  ? null
-                  : (formatIstDateTime(result.expiresAt) ?? result.expiresAt);
-
               return (
                 <li key={result.teacherId} className="space-y-1 p-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1164,25 +1152,21 @@ export function BulkSourceSheet({
                     </p>
                     <span
                       className={`inline-flex rounded-full px-2 py-1 text-xs font-semibold ${
-                        result.status === 'sent'
+                        result.status === 'sourced'
                           ? 'bg-success-soft text-success'
                           : result.status === 'skipped'
                             ? 'bg-warning-soft text-warning'
                             : 'bg-danger-soft text-danger'
                       }`}
                     >
-                      {result.status === 'sent'
-                        ? 'Sent'
+                      {result.status === 'sourced'
+                        ? 'Sourced'
                         : result.status === 'skipped'
                           ? 'Skipped'
                           : 'Failed'}
                     </span>
                   </div>
-                  <p className="text-sm text-ink-secondary">
-                    {result.status === 'sent'
-                      ? `Code ${result.shortCode ?? ''}${deadline === null ? '' : ` - reply by ${deadline} IST`}`
-                      : result.message}
-                  </p>
+                  <p className="text-sm text-ink-secondary">{result.message}</p>
                 </li>
               );
             })}

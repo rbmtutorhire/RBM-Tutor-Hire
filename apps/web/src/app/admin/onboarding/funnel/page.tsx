@@ -7,7 +7,7 @@ import { AppShell } from '@/components/app-shell';
 import { RoleGuard } from '@/components/auth-guard';
 import { Alert } from '@/components/ui/alert';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
-import { Input } from '@/components/ui/input';
+import { DatePicker } from '@/components/ui/date-picker';
 import { PageLoader } from '@/components/ui/page-loader';
 import { api } from '@/lib/api-client';
 
@@ -46,7 +46,7 @@ function FunnelContent() {
 
   return (
     <AppShell>
-      <div className="space-y-8">
+      <div className="space-y-5">
         <header className="space-y-3">
           <p className="text-sm font-semibold uppercase tracking-[0.16em] text-accent-text">
             Admin
@@ -68,20 +68,18 @@ function FunnelContent() {
             <div className="grid gap-4 sm:grid-cols-2">
               <label className="space-y-2 text-sm font-semibold text-ink">
                 From
-                <Input
-                  type="date"
+                <DatePicker
                   value={from}
                   max={to}
-                  onChange={(event) => setFrom(event.target.value)}
+                  onChange={(value) => setFrom(value)}
                 />
               </label>
               <label className="space-y-2 text-sm font-semibold text-ink">
                 To
-                <Input
-                  type="date"
+                <DatePicker
                   value={to}
                   min={from}
-                  onChange={(event) => setTo(event.target.value)}
+                  onChange={(value) => setTo(value)}
                 />
               </label>
             </div>

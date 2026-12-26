@@ -108,6 +108,8 @@ import type {
   RequestCreateResponse,
   RequestListQuery,
   RequestRespondRequest,
+  RequestSourceRequest,
+  RequestSourceResponse,
   RequirementCreateRequest,
   RequirementListQuery,
   RequirementListResponse,
@@ -964,6 +966,12 @@ export const api = {
         request<AdminRequestCardListResponse>(`/v1/admin/requests?${toQueryString(query)}`),
       create: (body: RequestCreateRequest) =>
         request<RequestCreateResponse>('/v1/admin/requests', { method: 'POST', body }),
+      source: (body: RequestSourceRequest) =>
+        request<RequestSourceResponse>('/v1/admin/requests/source', { method: 'POST', body }),
+      sendSourced: (id: string) =>
+        request<RequestCreateResponse>(`/v1/admin/requests/${id}/send`, {
+          method: 'POST',
+        }),
     },
     master: {
       list: () => request<AdminMasterListResponse>('/v1/admin/master'),
